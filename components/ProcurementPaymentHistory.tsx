@@ -41,7 +41,7 @@ function stamp(value?: string) {
   return m ? `${m[3]}-${m[2]}-${m[1]}` : "";
 }
 
-export function ProcurementPaymentHistory({ plans, hidden = false, showManager = false, splitView = false, compactBuyer = false, adminDialogs = false, searchQuery, receiptCounts={}, receiptLoadState='loading',openItemId }: { openItemId?:string;plans: HistoryPlan[]; hidden?: boolean; showManager?: boolean; splitView?: boolean; compactBuyer?: boolean;adminDialogs?:boolean;searchQuery?:string;receiptCounts?:Record<string,number>;receiptLoadState?:'loading'|'ready'|'error' }) {
+export function ProcurementPaymentHistory({ plans, hidden = false, showManager = false, splitView = false, compactBuyer = false, adminDialogs = false, searchQuery, receiptCounts={}, receiptLoadState='loading',openItemId,paymentActions }: { openItemId?:string;paymentActions?:Record<string, React.ReactNode>;plans: HistoryPlan[]; hidden?: boolean; showManager?: boolean; splitView?: boolean; compactBuyer?: boolean;adminDialogs?:boolean;searchQuery?:string;receiptCounts?:Record<string,number>;receiptLoadState?:'loading'|'ready'|'error' }) {
   const dialogList=adminDialogs||compactBuyer;
   const List=dialogList?ProcurementAdminList:ProcurementSplitList;
   const compact = compactBuyer && !showManager;
@@ -93,6 +93,7 @@ export function ProcurementPaymentHistory({ plans, hidden = false, showManager =
           {completion?<><p>Без доплаты: {completion.remainingForeignAmount!=null?`${completion.remainingForeignAmount.toLocaleString('ru-RU',{maximumFractionDigits:4})} USDT`:rub.format(completion.remainingAmount)}.</p><p>Причина: {completion.reason}</p>{!dialogList?<p>Оплата указана на дату завершения. Долг в 1С не изменён.</p>:null}</>:smallRemainder&&!dialogList?<><p>Завершена автоматически: недоплата не больше 500 ₽ и 2% заявки.</p><p>Долг в 1С не изменён.</p></>:!dialogList?<p>Заявка оплачена полностью. Общий долг поставщику учитывается отдельно.</p>:null}
         </div></PaymentDetails>
         {(splitView || dialogList) && plan.condition ? <div className="col-span-2"><ProcurementAdminComment value={dialogList?historicalComment.comment:plan.condition} historical /></div> : null}
+        {paymentActions?.[plan.id] && <div className="col-span-2">{paymentActions[plan.id]}</div>}
         {!plainDetails&&changeHistory}
         {visualPreview?.detail ? <div className="col-span-2">{visualPreview.detail(plan.id)}</div> : null}
         {!visualPreview || visualPreview.persistedReceipts ? <div className="col-span-2"><ProcurementReceipts plans={[plan]} single inline={splitView||dialogList} admin={showManager} onBusyChange={setDocumentBusy}/></div> : null}

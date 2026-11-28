@@ -192,7 +192,7 @@ const nextDayKey = (value: string) => {
 
 export default function AdminProcurementClient({
   initialPlans, forecastInput, refreshState = 'ready',
-  revisionReview, revisionCount = 0, paymentLinks, paymentLinkHistory,
+  revisionReview, revisionCount = 0, paymentLinks, paymentCardActions, paymentHistoryActions,
   sourceCheckedAt,
   sourceWarnings,
   missingOrderRefs = [],
@@ -218,7 +218,7 @@ export default function AdminProcurementClient({
   initialPlans: Plan[];
   refreshState?: 'loading' | 'ready' | 'error';
   forecastInput?: AdminForecastInput;
-  revisionReview?: ReactNode; revisionCount?: number; paymentLinks?: ReactNode; paymentLinkHistory?: ReactNode;
+  revisionReview?: ReactNode; revisionCount?: number; paymentLinks?: ReactNode; paymentCardActions?: Record<string, ReactNode>; paymentHistoryActions?: Record<string, ReactNode>;
   sourceCheckedAt: string;
   sourceWarnings: string[];
   missingOrderRefs?: string[];
@@ -620,9 +620,9 @@ export default function AdminProcurementClient({
           const deferred=activePaymentDeferral(plan);
           const deadline = paymentPreparationDate(plan)||'9999-12-31';
           const priority = stage(plan)?'later':deadline < todayKey ? "overdue" : deadline === todayKey ? "today" : deadline === nextDayKey(todayKey) ? "tomorrow" : "later";
-          const needsCheck = plan.evidence.paymentAmountNeedsConfirmation || plan.evidence.state === "MISMATCH" || ["PARTIALLY_ISSUED", "PARTIALLY_PAID_BY_ONE_C"].includes(plan.evidence.state);
+          const needsCheck = !!paymentCardActions?.[id] || plan.evidence.paymentAmountNeedsConfirmation || plan.evidence.state === "MISMATCH" || ["PARTIALLY_ISSUED", "PARTIALLY_PAID_BY_ONE_C"].includes(plan.evidence.state);
           return (<><div className="procurement-payment-deadline" data-priority={priority}>
-            <div className="flex items-center gap-2">{priority === "overdue" ? <AlertTriangle className="h-5 w-5 shrink-0"/> : <CalendarDays className="h-5 w-5 shrink-0"/>}<strong>{stage(plan)||paymentScheduleLabel(plan)|| (priority === "overdue" ? "Срок оплаты прошёл" : priority === "today" ? "Оплата сегодня" : priority === "tomorrow" ? "Оплата завтра" : "Предстоящая оплата")}</strong></div>
+            <div className="flex items-center gap-2">{priority === "overdue" ? <AlertTriangle className="h-5 w-5 shrink-0"/> : <CalendarDays className="h-5 w-5 shrink-0"/>}<strong>{stage(plan)||paymentScheduleLabel(plan)|| (paymentCardActions?.[id] ? 'Сверка расходника' : priority === "overdue" ? "Срок оплаты прошёл" : priority === "today" ? "Оплата сегодня" : priority === "tomorrow" ? "Оплата завтра" : "Предстоящая оплата")}</strong></div>
             <p>{stage(plan)?stage(plan)==='Ожидает чека'?'Деньги переданы в подотчёт. После оплаты Астемир добавит чек.':'Чек добавлен. Оформите оплату поставщику в 1С.':<>{deferred?paymentScheduleDetail(plan):date(plan.plannedDate)} · {refreshState!=='ready' ? "Статус оплаты уточняется" : plan.evidence.collection ? "Выдача из кассы назначена" : needsCheck ? "Проверьте найденную оплату и остаток" : deferred ? (deferred.comment||'Согласование сохраняется') : priority === "overdue" ? "Проверьте оплату — срок уже прошёл" : priority === "today" ? "Подготовьте деньги к оплате сегодня" : priority === "tomorrow" ? "Подготовьте деньги заранее" : "Подготовьте деньги к указанной дате"}</>}</p>
             {deferred?<p>В заявке: подготовить к {date(plan.plannedDate)}</p>:null}
             <ProcurementQrTransferDetails funding={plan.evidence?.qrFunding} plannedAmount={Number(plan.plannedAmount)}/>
@@ -630,7 +630,11 @@ export default function AdminProcurementClient({
           </div><article key={plan.id} data-confirmed-only={!needsCheck} className="procurement-detail procurement-approved-detail">
                     {plan.evidence.paymentAmountNeedsConfirmation ? <p className="rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900 sm:col-span-4">Оплата найдена: {plan.evidence.paidForeignAmount.toLocaleString('ru-RU')} USDT. Рублёвый эквивалент не подтверждён — проверьте выполнение заявки перед повторной оплатой.</p> : null}
                     <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="font-black text-slate-950">{plan.supplierPartner}</p><span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${plan.evidence.state === "MISMATCH" ? "bg-red-100 text-red-800" : plan.evidence.state === "PARTIALLY_PAID_BY_ONE_C" ? "bg-blue-100 text-blue-800" : plan.evidence.state === "ISSUED_BY_ONE_C" ? "bg-blue-100 text-blue-800" : plan.evidence.state === "PARTIALLY_ISSUED" ? "bg-amber-100 text-amber-900" : "bg-green-100 text-green-800"}`}>{plan.evidence.state === "MISMATCH" ? "НЕ СОВПАДАЕТ С 1С" : plan.evidence.state === "ISSUED_BY_ONE_C" ? "ОПЛАЧЕНО ПО 1С" : plan.evidence.state === "PARTIALLY_PAID_BY_ONE_C" ? "ЧАСТИЧНО ОПЛАЧЕНО" : plan.evidence.state === "PARTIALLY_ISSUED" ? "ЧАСТИЧНО ПО 1С" : "СОГЛАСОВАНО"}</span></div><p className="mt-0.5 text-xs font-semibold leading-relaxed text-slate-500">{orderLabel(plan)}</p>{plan.evidence.state === "MISMATCH" ? <p className="mt-1 text-xs font-black text-red-700">В заявке: {plan.supplierPartner} · в 1С: {plan.evidence.actualSupplier || "другой поставщик"}</p> : plan.evidence.state === "PARTIALLY_ISSUED" ? <p className="mt-1 text-xs font-bold text-amber-800">По 1С оплачено {rub.format(plan.evidence.issuedAmount)} из {rub.format(Number(plan.plannedAmount))}</p> : plan.evidence.state === "PARTIALLY_PAID_BY_ONE_C" ? <p className="mt-1 text-xs font-bold text-blue-800">Оплачено {plan.evidence.paidForeignAmount.toLocaleString("ru-RU", { maximumFractionDigits: 4 })} USDT · осталось {plan.evidence.remainingForeignAmount != null ? `${plan.evidence.remainingForeignAmount.toLocaleString("ru-RU", { maximumFractionDigits: 4 })} USDT` : rub.format(plan.evidence.remainingAmount)}</p> : null}</div>
-                    <ProcurementApprovedEdit basisLocked={!!visualPreview||plan.evidence.state!=='NO_EVIDENCE'||!!plan.evidence.collection||plan.evidence.qrFunding?.state==='confirmed'} plan={plan} today={todayKey} pending={!!readPaymentRevision(plan.oneCCashEvidence)} disabled={plan.evidence.verification==='current'&&['MISMATCH','NEEDS_REVIEW'].includes(plan.evidence.state)} onStateChange={setRescheduleState} onSaved={saved=>setPlans(current=>current.map(row=>row.id===saved.id?{...row,...saved}:row))}/>
+                    {paymentCardActions?.[id] && <div className="sm:col-span-4">{paymentCardActions[id]}</div>}
+                    {paymentCardActions?.[id] && <div className="sm:col-span-4"><ProcurementPartialCashDetails evidence={plan.evidence} plannedAmount={Number(plan.plannedAmount)} showDuringReview /></div>}
+                    {!paymentCardActions?.[id] && plan.paymentMethod === 'CASH' && plan.evidence.state === 'PARTIALLY_ISSUED' &&
+                      <p className="text-sm font-semibold">Доплатить {rub.format(plan.evidence.remainingAmount)}</p>}
+                    <ProcurementApprovedEdit inlineCashReview={!!paymentCardActions?.[id]} paidRubles={plan.paymentMethod==='CASH'&&plan.evidence.verification==='current'?plan.evidence.issuedAmount+plan.evidence.paidAmount:undefined} basisLocked={!!visualPreview||plan.evidence.state!=='NO_EVIDENCE'||!!plan.evidence.collection||plan.evidence.qrFunding?.state==='confirmed'} plan={plan} today={todayKey} pending={!!readPaymentRevision(plan.oneCCashEvidence)} disabled={plan.evidence.verification==='current'&&['MISMATCH','NEEDS_REVIEW'].includes(plan.evidence.state)} onStateChange={setRescheduleState} onSaved={saved=>setPlans(current=>current.map(row=>row.id===saved.id?{...row,...saved}:row))}/>
                     {!visualPreview&&plan.evidence.state==='NO_EVIDENCE'&&!plan.evidence.collection&&plan.evidence.qrFunding?.state!=='confirmed'&&<ProcurementCancelAction admin id={plan.id} version={plan.updatedAt} disabled={rescheduleState.dirty||rescheduleState.busy||documentBusy||!!readPaymentRevision(plan.oneCCashEvidence)} onSaved={updated=>{setPlans(rows=>rows.map(p=>p.id===updated.id?{...p,...updated}:p));router.refresh();}}/>}
                     <div><p className="text-xs font-bold text-slate-500">Сумма заявки</p><p className="mt-0.5 font-extrabold text-slate-950">{amountLabel(plan)}</p><ProcurementFxBudget method={plan.paymentMethod} foreignAmount={Number(plan.foreignAmount)} rubles={Number(plan.plannedAmount)} rate={Number(plan.exchangeRate)}/>{plan.paymentMethod === "USDT" && !Number(plan.foreignAmount || 0) ? <ProcurementUsdtEstimate amount={Number(plan.plannedAmount)} rate={usdtRateReference?.rate} conversionAt={usdtRateReference?.conversionAt} /> : null}</div>
                     <div><p className="text-xs font-bold text-slate-400">Способ</p><p className="mt-0.5 font-extrabold text-slate-800">{methodLabel(plan)}</p></div>
@@ -641,18 +645,18 @@ export default function AdminProcurementClient({
                     </div>:null}
                     <ProcurementCollectionNotice collection={plan.evidence.collection} today={todayKey} />
                     <div className="procurement-comment-section"><ProcurementAdminComment value={planComment(plan)} /></div>
-                    {plan.evidence.state === "PARTIALLY_ISSUED" && <div className="sm:col-span-4"><ProcurementPartialCashDetails evidence={plan.evidence}/></div>}
+                    {!paymentCardActions?.[id] && plan.evidence.state === "PARTIALLY_ISSUED" && <div className="sm:col-span-4"><ProcurementPartialCashDetails evidence={plan.evidence}/></div>}
                     {visualPreview?.detail ? <div className="sm:col-span-4">{visualPreview.detail(plan.id)}</div> : null}
                     {!visualPreview || visualPreview.persistedReceipts ? <div className="procurement-document-section"><ProcurementReceipts admin plans={[plan]} single inline onBusyChange={setDocumentBusy}/></div> : null}
+                    {paymentHistoryActions?.[id] && <div className="sm:col-span-4">{paymentHistoryActions[id]}</div>}
                     <div className="sm:col-span-4"><ProcurementChangeHistory events={plan.events} /></div>
                   </article></>);
         }}/>
         {paymentLinks}
       </section>
       <section hidden={tab !== "history"} className="space-y-4">
-        <ProcurementPaymentHistory openItemId={entryPlanId} plans={completedPlans} receiptCounts={receiptCounts} receiptLoadState={receiptLoadState} showManager splitView adminDialogs searchQuery={searchQuery}/>
+        <ProcurementPaymentHistory openItemId={entryPlanId} plans={completedPlans} receiptCounts={receiptCounts} receiptLoadState={receiptLoadState} showManager splitView adminDialogs paymentActions={paymentHistoryActions} searchQuery={searchQuery}/>
         <ProcurementCancelledHistory plans={plans} query={searchQuery}/>
-        {paymentLinkHistory}
       </section>
     </div>
   );

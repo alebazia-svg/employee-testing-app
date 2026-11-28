@@ -9,8 +9,10 @@ type Evidence = {
 const rubles = new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', minimumFractionDigits: 0, maximumFractionDigits: 2});
 const day = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', timeZone: 'UTC'});
 
-export function ProcurementPartialCashDetails({evidence, plannedAmount}: {evidence?: Evidence; plannedAmount?: number}) {
-  if (evidence?.state !== 'PARTIALLY_ISSUED' || !evidence.cashOrders?.length) return null;
+export function ProcurementPartialCashDetails({evidence, plannedAmount, showDuringReview = false}: {evidence?: Evidence; plannedAmount?: number; showDuringReview?: boolean}) {
+  if (!evidence?.cashOrders?.length || (evidence.state !== 'PARTIALLY_ISSUED' &&
+      !(showDuringReview && evidence.state === 'NEEDS_REVIEW' && evidence.issuedAmount > 0 &&
+        evidence.cashOrders.reduce((sum, order) => sum + (order.amount || 0), 0) === evidence.issuedAmount))) return null;
   return <section className="space-y-2 border-t border-slate-200 pt-3 text-sm">
     {plannedAmount !== undefined && <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
       <dt>Сумма заявки</dt><dd className="text-right tabular-nums">{rubles.format(plannedAmount)}</dd>

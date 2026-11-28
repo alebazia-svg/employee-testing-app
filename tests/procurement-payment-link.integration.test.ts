@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { PrismaClient } from '@prisma/client';
+import { describePayment } from '../lib/procurement-confirmed-payment';
+import { matchProcurementPaymentEvidence } from '../lib/procurement-currency-payment-evidence';
+import { manualPaymentLinks } from '../lib/procurement-manual-payment-links';
 
 test('manual payment route: real PostgreSQL persistence, concurrency, auth, revoke and stale source', async () => {
   assert.equal(process.env.DATABASE_URL, 'postgresql://postgres:local-test-only@127.0.0.1:55437/payment_test', 'isolated disposable DB only');
@@ -71,6 +74,43 @@ test('manual payment route: real PostgreSQL persistence, concurrency, auth, revo
     g.paymentTestSource.payments[0].posted=true;
     g.paymentTestSource.payments[0].documentCurrency='RUB';
     assert.equal((await send(winner.id)).status,200,'RUB alias is supported');
+    assert.equal((await send(winner.id, 'UNLINK')).status, 200);
+    await db.supplierPaymentPlan.update({ where: { id: winner.id }, data: { plannedAmount: 358000, paymentMethod: 'CASH' } });
+    const first = { ...g.paymentTestSource.payments[0], number: '00OF-002138', date: '18.11.2026 12:09:38', documentAmount: 94000 };
+    const second = { ...first, ref: '33333333-3333-3333-3333-333333333333', number: '00OF-002203', date: '27.11.2026 23:59:59', documentAmount: 21000 };
+    const finalRef = '22222222-2222-2222-2222-222222222222';
+    const final = { ...first, ref: finalRef, number: '00OF-002204', date: '28.11.2026 13:40:39', documentAmount: 306000 };
+    g.paymentTestSource.payments = [first, second, final];
+    const confirmedSupplierPayments = [first, second].map(describePayment);
+    await db.supplierPaymentPlan.update({ where: { id: winner.id }, data: {
+      createdAt: new Date('2026-11-14T12:00:03Z'),
+      oneCCashEvidence: { confirmedSupplierPayments, manualRubleLinks: [] },
+    } });
+    const before = await db.supplierPaymentPlan.findUniqueOrThrow({ where: { id: winner.id } });
+    const close = (version: string) => POST(new Request('http://localhost/test', {
+      method: 'POST', body: JSON.stringify({ ref: finalRef, action: 'LINK', finalCash: true, version }),
+    }), { params: Promise.resolve({ id: winner.id }) });
+    assert.equal((await close('stale')).status, 409);
+    const result = await close(before.updatedAt.toISOString());
+    assert.equal(result.status, 200, await result.text());
+    const after = await db.supplierPaymentPlan.findUniqueOrThrow({ where: { id: winner.id } });
+    assert.equal(Number(after.plannedAmount), 421000);
+    assert.deepEqual((after.oneCCashEvidence as any).confirmedSupplierPayments, confirmedSupplierPayments);
+    assert.equal(manualPaymentLinks(after.oneCCashEvidence).length, 1);
+    assert.equal((await close(before.updatedAt.toISOString())).status, 200, 'retry does not add a duplicate link');
+    const plan = {
+      ...after, orderRefs: [], orderNumbers: [], createdAt: after.createdAt.toISOString(),
+      plannedDate: after.plannedDate.toISOString(), plannedAmount: Number(after.plannedAmount),
+      foreignAmount: null, managerName: user.name, manualRubleLinks: manualPaymentLinks(after.oneCCashEvidence),
+    };
+    const evidence = matchProcurementPaymentEvidence([plan], [], [first, second, final], []).get(plan.id)!;
+    assert.equal(evidence.state, 'ISSUED_BY_ONE_C');
+    assert.equal(evidence.issuedAmount, 421000);
+    assert.equal(evidence.remainingAmount, 0);
+    assert.deepEqual(evidence.cashOrders.map(row => [row.number, row.amount]), [
+      ['00OF-002138', 94000], ['00OF-002203', 21000], ['00OF-002204', 306000],
+    ]);
+
   } finally {
     await db.supplierPaymentPlan.deleteMany({ where: { managerUserId: user.id } });
     await db.user.delete({ where: { id: user.id } });
