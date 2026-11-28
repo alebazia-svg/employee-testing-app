@@ -61,7 +61,7 @@ export async function loadFiscalReviewData(id:string,currentUserId:number) {
     } catch { chainUnavailable = true; }
   }
 
-  const cashier = match?.oneCCashierRef ? await prisma.userOneCCashboxMapping.findUnique({where:{oneCCashierRef:match.oneCCashierRef},select:{isActive:true,user:{select:{name:true}}}}) : null;
+  const cashier = match?.reasonCode!=='ONE_C_CHECK_REUSED' && match?.oneCCashierRef ? await prisma.userOneCCashboxMapping.findUnique({where:{oneCCashierRef:match.oneCCashierRef},select:{isActive:true,user:{select:{name:true}}}}) : null;
   let googleHint:ReturnType<typeof retailWorkplaceHint>=null;
   const dateKey=(at:Date)=>at.toLocaleDateString('en-CA',{timeZone:'Europe/Moscow'});
   if(!cashier?.isActive && responsibility.confidence !== 'high' && !resolved && review.mapping && dateKey(review.bankOperationAt)===dateKey(new Date())) {
