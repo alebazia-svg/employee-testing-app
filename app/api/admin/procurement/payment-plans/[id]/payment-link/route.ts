@@ -20,6 +20,7 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
   if (!payload || !['LINK', 'UNLINK'].includes(payload.action) || typeof payload.ref !== 'string' ||
       !/^[a-f0-9-]{36}$/i.test(payload.ref)) return Response.json({ error: 'Выберите расходник.' }, { status: 400 });
   const ref = payload.ref.toLowerCase();
+  const finalCash = payload.action === "LINK" && payload.finalCash === true;
   try {
     const initial = await prisma.supplierPaymentPlan.findMany();
     const to = expenseRequestMoscowDayEnd();
@@ -38,6 +39,7 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
       if (!plan) throw new Error('Заявка не найдена.');
       if (plan.status === COMPLETED_WITHOUT_TOPUP) throw new Error('Сначала верните заявку в активные.');
       const links = manualPaymentLinks(plan.oneCCashEvidence);
+      let finalTotal: number | undefined;
       let next = links.filter((link) => link.ref.toLowerCase() !== ref);
       if (payload.action === 'LINK') {
         if (plan.status !== 'APPROVED') throw new Error('Выберите согласованную заявку.');
@@ -65,12 +67,34 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
         if ([...evidence.values()].some((row) => [...row.cashOrders, ...row.currencyPayments].some((order) => order.ref.toLowerCase() === ref))) {
           throw new Error('Расходник уже связан с заявкой по данным 1С.');
         }
-        const proposed = matchProcurementPaymentEvidence(evidencePlans.map((row) => row.id === id ? { ...row, manualRubleLinks: [...next, { ref, fingerprint }] } : row), requests!.rows, source!.payments, source!.conversions, {allowSmallRemainder:source!.rubPaymentsSupported === true}).get(id)!;
-        const remaining = evidence.get(id)?.remainingAmount || 0;
+        const current = evidence.get(id)!;
+        const remaining = current.remainingAmount;
+        if (finalCash) {
+          if (plan.paymentMethod !== 'CASH' || !['RUB', 'РУБ'].includes(payment.documentCurrency) ||
+              payload.version !== plan.updatedAt.toISOString() || readPaymentRevision(plan.oneCCashEvidence) ||
+              current.collection || current.state === 'MISMATCH' || !(remaining > 0)) {
+            throw new Error('Заявка изменилась или требует отдельной сверки. Обновите календарь.');
+          }
+          finalTotal = Math.round((current.issuedAmount + current.paidAmount + payment.documentAmount) * 100) / 100;
+        }
+        const proposedEvidence = matchProcurementPaymentEvidence(evidencePlans.map((row) => row.id === id ? {
+          ...row, plannedAmount: finalTotal ?? row.plannedAmount,
+          manualRubleLinks: [...next, { ref, fingerprint }],
+        } : row), requests!.rows, source!.payments, source!.conversions, {
+          allowSmallRemainder: source!.rubPaymentsSupported === true,
+        });
+        const proposed = proposedEvidence.get(id)!;
+        if (finalCash && [...evidence].some(([ownerId, previous]) => previous.cashOrders.some(old =>
+            !proposedEvidence.get(ownerId)?.cashOrders.some(row => row.ref === old.ref && row.amount === old.amount)))) {
+          throw new Error('Закрытие меняет ранее зачтённые оплаты. Проверьте сверку.');
+        }
+        if (finalCash && (proposed.state !== 'ISSUED_BY_ONE_C' || proposed.issuedAmount !== finalTotal)) {
+          throw new Error('Не удалось сохранить ранее зачтённые оплаты и закрыть заявку. Проверьте сверку.');
+        }
         const assignedForeign = proposed.currencyPayments.find((row) => row.ref.toLowerCase() === ref)?.foreignAmount || 0;
         if (payment.documentAmount <= 0 || (payment.documentCurrency === 'USDT'
           ? Math.abs(assignedForeign - payment.documentAmount) > 0.000001
-          : !rublePaymentFitsRemaining(remaining, payment.documentAmount, source!.rubPaymentsSupported === true && !readPaymentRevision(plan.oneCCashEvidence)))) {
+          : !finalCash && !rublePaymentFitsRemaining(remaining, payment.documentAmount, source!.rubPaymentsSupported === true && !readPaymentRevision(plan.oneCCashEvidence)))) {
           throw new Error('Сумма расходника больше остатка заявки. Такой платёж требует отдельного распределения.');
         }
         if (proposed.rubleAllocationNeedsReview || proposed.paymentAmountNeedsConfirmation || proposed.state === 'MISMATCH' ||
@@ -87,13 +111,13 @@ export async function POST(req: Request, props: { params: Promise<{ id: string }
           (!saved || saved.fingerprint !== payload.automaticFingerprint || links.some(link => link.ref.toLowerCase() === ref))) {
         throw new Error('Привязка изменилась. Обновите календарь перед отменой.');
       }
-      await tx.supplierPaymentPlan.update({ where: { id }, data: { oneCCashEvidence: {
+      await tx.supplierPaymentPlan.update({ where: { id }, data: { ...(finalTotal === undefined ? {} : { plannedAmount: finalTotal }), oneCCashEvidence: {
         ...previous, manualRubleLinks: next,
         ...(release ? {confirmedSupplierPayments: automatic.filter(link => link.ref !== ref)} : {}),
       } } });
       await tx.supplierPaymentPlanEvent.create({ data: { planId: id, actorUserId: access.user.id,
         action: payload.action === 'LINK' ? 'PAYMENT_LINKED' : 'PAYMENT_UNLINKED',
-        snapshot: { ref, manualRubleLinks: next, source: 'owner_confirmation_no_one_c_write' } } });
+        snapshot: { ref, manualRubleLinks: next, ...(finalTotal === undefined ? {} : { beforeAmount: String(plan.plannedAmount), afterAmount: finalTotal }), source: 'owner_confirmation_no_one_c_write' } } });
     });
     return Response.json({ ok: true });
   } catch (error) {

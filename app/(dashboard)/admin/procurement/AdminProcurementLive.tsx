@@ -230,25 +230,49 @@ async function readLive(initialPlans: AdminPlans, generation: string) {
   if (!sameAdminPlanVersions(initialPlans, latestPlans)) return <AdminProcurementUpdate generation={generation} failed />;
   const displayComplete = evidenceComplete && [...displayEvidence.values()].every(view => view.verification === 'current');
   const lastCheckedAt = [...displayEvidence.values()].flatMap(view => view.verifiedAt ? [view.verifiedAt] : []).sort()[0] || '';
+  const reviewPayments = uniqueSupplierPayments(attachRequestOrderLinks(currencySource?.complete ? currencySource.payments : [], requestsResult.status === 'fulfilled' ? requestsResult.value.rows : []))
+            .filter((payment) => ['РУБ', 'RUB', 'USDT'].includes(payment.documentCurrency) && payment.posted && !payment.deleted && payment.documentAmount > 0 &&
+              plans.some((plan) => plan.status === 'APPROVED' && samePaymentSupplier(plan, payment) && plan.createdAt.getTime() <= paymentTimestamp(payment.date) &&
+                !isFinishedPaymentState(paymentEvidence.get(plan.id)?.state)) &&
+              ![...paymentEvidence.values()].some((item) => [...item.cashOrders, ...item.currencyPayments].some((order) => order.ref === payment.ref)) &&
+              !plans.some((plan) => [...manualPaymentLinks(plan.oneCCashEvidence), ...confirmedPayments(plan.oneCCashEvidence)].some(link => link.ref.toLowerCase() === payment.ref.toLowerCase())))
+            .slice().reverse();
+  const linkPlans = plans.map((plan) => ({ id: plan.id, supplierPartner: plan.supplierPartner, paymentPurpose: plan.paymentPurpose,
+            supplierCounterparty: plan.supplierCounterparty, orderRefs: Array.isArray(plan.orderRefs) ? plan.orderRefs.map(String) : [], orderNumbers: Array.isArray(plan.orderNumbers) ? plan.orderNumbers.map(String) : [],
+            updatedAt: plan.updatedAt.toISOString(), creditedRubles: (paymentEvidence.get(plan.id)?.issuedAmount ?? 0) + (paymentEvidence.get(plan.id)?.paidAmount ?? 0), remaining: paymentEvidence.get(plan.id)?.remainingAmount || 0, remainingForeign: paymentEvidence.get(plan.id)?.remainingForeignAmount ?? null, status: plan.status, paymentMethod: plan.paymentMethod, hasPendingRevision: Boolean(readPaymentRevision(plan.oneCCashEvidence)) }));
+  const inlineOwners = new Map<string, string>();
+  for (const payment of reviewPayments) {
+    const candidates = linkPlans.filter(plan => plan.status === 'APPROVED' &&
+      plan.remaining > 0 && samePaymentSupplier(plan, payment));
+    if (['RUB', 'РУБ'].includes(payment.documentCurrency) && candidates.length === 1 &&
+        candidates[0].paymentMethod === 'CASH' && !candidates[0].hasPendingRevision &&
+        plans.some(plan => plan.id === candidates[0].id && plan.createdAt.getTime() <= paymentTimestamp(payment.date)) &&
+        !paymentEvidence.get(candidates[0].id)?.paymentReviewReasons?.length) {
+      inlineOwners.set(payment.ref, candidates[0].id);
+    }
+  }
+  const paymentCardActions = displayComplete ? Object.fromEntries(linkPlans.flatMap(plan => {
+    const payments = reviewPayments.filter(payment => inlineOwners.get(payment.ref) === plan.id);
+    if (!payments.length) return [];
+    return [[plan.id, <ProcurementUnlinkedPayments inline payments={payments} plans={[plan]} linked={[]}
+      allowSmallExcess={currencySource?.rubPaymentsSupported === true} />]];
+  })) : undefined;
+  const paymentHistoryActions = displayComplete ? Object.fromEntries(linkPlans.flatMap(plan => {
+    const linked = manualLinksForDisplay.filter(link => link.planId === plan.id && link.confirmed);
+    return linked.length ? [[plan.id, <ProcurementUnlinkedPayments inline view="history" payments={[]} plans={[]} linked={linked} />]] : [];
+  })) : undefined;
   return (
         <AdminProcurementUpdate generation={generation} refreshState={displayComplete ? "ready" : "error"}
           revisionCount={plans.filter(plan=>readPaymentRevision(plan.oneCCashEvidence)).length}
           revisionReview={<ProcurementRevisionReview items={plans.flatMap(plan => {const revision=readPaymentRevision(plan.oneCCashEvidence);return revision ? [{id:plan.id,supplierPartner:plan.supplierPartner,revision}] : [];})} />}
           paymentLinks={displayComplete ? <ProcurementUnlinkedPayments
           allowSmallExcess={currencySource?.rubPaymentsSupported === true}
-          payments={uniqueSupplierPayments(attachRequestOrderLinks(currencySource?.complete ? currencySource.payments : [], requestsResult.status === 'fulfilled' ? requestsResult.value.rows : []))
-            .filter((payment) => ['РУБ', 'RUB', 'USDT'].includes(payment.documentCurrency) && payment.posted && !payment.deleted && payment.documentAmount > 0 &&
-              plans.some((plan) => plan.status === 'APPROVED' && samePaymentSupplier(plan, payment) && plan.createdAt.getTime() <= paymentTimestamp(payment.date) &&
-                !isFinishedPaymentState(paymentEvidence.get(plan.id)?.state)) &&
-              ![...paymentEvidence.values()].some((item) => [...item.cashOrders, ...item.currencyPayments].some((order) => order.ref === payment.ref)) &&
-              !plans.some((plan) => [...manualPaymentLinks(plan.oneCCashEvidence), ...confirmedPayments(plan.oneCCashEvidence)].some(link => link.ref.toLowerCase() === payment.ref.toLowerCase())))
-            .slice().reverse()}
-          plans={plans.map((plan) => ({ id: plan.id, supplierPartner: plan.supplierPartner, paymentPurpose: plan.paymentPurpose,
-            supplierCounterparty: plan.supplierCounterparty, orderRefs: Array.isArray(plan.orderRefs) ? plan.orderRefs.map(String) : [], orderNumbers: Array.isArray(plan.orderNumbers) ? plan.orderNumbers.map(String) : [],
-            remaining: paymentEvidence.get(plan.id)?.remainingAmount || 0, remainingForeign: paymentEvidence.get(plan.id)?.remainingForeignAmount ?? null, status: plan.status, paymentMethod: plan.paymentMethod, hasPendingRevision: Boolean(readPaymentRevision(plan.oneCCashEvidence)) }))}
-          linked={[...manualLinksForDisplay, ...reviewLinks]}
+          payments={reviewPayments.filter(payment => !inlineOwners.has(payment.ref))}
+          plans={linkPlans}
+          linked={[...manualLinksForDisplay.filter(link => !link.confirmed), ...reviewLinks]}
         /> : null}
-          paymentLinkHistory={displayComplete ? <ProcurementUnlinkedPayments view="history" payments={[]} plans={[]} linked={manualLinksForDisplay} /> : null}
+          paymentCardActions={paymentCardActions}
+          paymentHistoryActions={paymentHistoryActions}
           initialPlans={plansWithOrderContext.map(plan => ({ ...plan, evidence: displayEvidence.get(plan.id)! }))}
           sourceCheckedAt={displayComplete ? new Date().toISOString() : lastCheckedAt}
           missingOrderRefs={currencySource?.missingOrderRefs}
