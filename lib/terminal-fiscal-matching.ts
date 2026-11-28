@@ -524,7 +524,8 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       isAcquiringOperation(check) && check.fiscalState === 'confirmed' && !check.fiscalConflict
       && canonicalFiscalKey(check) && check.kktRegistrationNumber
       && moscowDay(check.dateTime) === moscowDay(operation.transactionDate)
-      && difference <= TERMINAL_FISCAL_TIME_TOLERANCE_MS);
+      && (difference <= TERMINAL_FISCAL_TIME_TOLERANCE_MS
+        || (type === 'sale' && bankAt !== null && Date.parse(check.dateTime) > bankAt)));
     return { operation, operationType: type, mapping, mappingsCount: mappings.length, exactAcquiring,
       candidates, strictCandidateCount: candidates.length, dayCandidates };
   });
@@ -663,6 +664,18 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       const sameDay = context.dayCandidates.filter(({ check }) => moscowDay(check.dateTime) === moscowDay(context.operation.transactionDate));
       if (sameDay.some(({ check }) => !provenNative.has(check.sourceRef))) continue;
       const candidate = context.exactAcquiring[0];
+      if (candidate.difference > TERMINAL_FISCAL_TIME_TOLERANCE_MS) {
+        // A late 1C document can cover only one same-day payment across the shared terminal.
+        const acquiringTerminal = context.mapping?.oneCAcquiringTerminalRef;
+        const day = moscowDay(context.operation.transactionDate);
+        const competingPayment = contexts.some(peer => peer !== context
+          && peer.operationType === context.operationType
+          && peer.operation.amountKopecks === context.operation.amountKopecks
+          && moscowDay(peer.operation.transactionDate) === day
+          && activeMappings(peer.operation, input.mappings).some(mapping => mapping.oneCAcquiringTerminalRef === acquiringTerminal));
+        if (competingPayment || input.orderCompetition?.bankComplete !== true
+          || input.orderCompetition.ofdComplete !== true) continue;
+      }
       const key = canonicalFiscalKey(candidate.check);
       if (duplicateBankKeys.has(bankOperationKey(context.operation))
         || contexts.some(peer => peer !== context && peer.exactAcquiring.some(c => c.check.sourceRef === candidate.check.sourceRef))
