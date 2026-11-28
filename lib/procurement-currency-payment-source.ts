@@ -8,7 +8,7 @@ import {attachSettlementOrderLinks} from './procurement-settlement-payment-link'
 import { parseOneCDateTime } from './one-c-date';
 import { attachRegisterPaymentBasis } from './procurement-register-payment-basis';
 import { hasConfirmedPaymentBasis } from './procurement-payment-basis';
-import {manualPaymentLinks,samePaymentSupplier} from './procurement-manual-payment-links';
+import {manualPaymentLinks} from './procurement-manual-payment-links';
 
 export type SupplierCurrencyPaymentRow = {
   ref: string;
@@ -167,12 +167,13 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
       }
       return attachRegisterPaymentBasis(payment,proof,new Date());
     };
-    const manuallyLinkedPlans=input.plans.filter(p=>manualPaymentLinks(p.oneCCashEvidence).length);
+    const manuallyLinkedRefs = new Set(input.plans.flatMap(plan =>
+      manualPaymentLinks(plan.oneCCashEvidence).map(link => link.ref.trim().toLowerCase())));
     const contractCandidates=combined.filter(p=>p.posted&&!p.deleted&&['РУБ','RUB'].includes(p.documentCurrency)&&
       debtNames.has(normalize(p.supplier||''))&&!hasConfirmedPaymentBasis(p)&&
-      // Keep the old proof shape for manually bound suppliers: their immutable
-      // fingerprints must not change as a side effect of this read optimization.
-      !manuallyLinkedPlans.some(plan=>samePaymentSupplier({...plan,supplierCounterparty:plan.supplierCounterparty||''},p))&&
+      // Preserve the old proof path for this exact manual link. Other payments
+      // from the same supplier still need their own register proof.
+      !manuallyLinkedRefs.has(p.ref.trim().toLowerCase())&&
       (parseOneCDateTime(p.date)?.getTime()||0)>=from.getTime());
     if(contractCandidates.length>100)throw Error('PAYMENT_BASIS_SCOPE_LIMIT');
     const checkedContracts=new Map<SupplierCurrencyPaymentRow,SupplierCurrencyPaymentRow>();

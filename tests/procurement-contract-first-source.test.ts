@@ -16,12 +16,13 @@ test('contract-first reads preserve order allocation and manual links, and fail 
   const date=`${stamp.slice(8,10)}.${stamp.slice(5,7)}.${stamp.slice(0,4)} ${stamp.slice(11,19)}`;
   const dimensions={supplier_ref:ref(2),counterparty_ref:ref(3),organization_ref:ref(4),currency_ref:ref(5)};
   const raw={event_type:'supplier_payment',ref:ref(1),number:'TEST',date,currency_amount:100,base_document_ref:'',cashbox:'',partner:'Supplier',counterparty:'Company',contract:''};
+  const linkedNeighbor = {...raw, ref: ref(11), number:'FINAL', contract:'Contract'};
   const originalPayment={ref:raw.ref,number:raw.number,date,documentCurrency:'РУБ',documentAmount:100,baseDocumentRef:'',supplier:'Supplier',counterparty:'Company',contract:'',posted:true,deleted:false};
   const debt={id:'debt',planCode:'DEBT',status:'APPROVED',supplierPartner:'Supplier',supplierCounterparty:'Company',orderRefs:[],plannedAmount:100,paymentMethod:'CASH',createdAt:new Date(now.getTime()-2*86400000).toISOString()};
   const order={...debt,id:'order',planCode:'ORDER',orderRefs:[ref(9)]};
   const originalFetch=globalThis.fetch;
   try {
-    for(const scenario of ['contract','order','manual','unsupported','incomplete','mismatch','cancelled','missing-order','gateway-404','server-failure']) {
+    for(const scenario of ['contract','order','manual','manual-neighbor','unsupported','incomplete','mismatch','cancelled','missing-order','gateway-404','server-failure']) {
       const calls:string[]=[];
       globalThis.fetch=async(input)=>{
         const u=new URL(String(input));assert.equal(u.host,'fixture.invalid');
@@ -34,7 +35,7 @@ test('contract-first reads preserve order allocation and manual links, and fail 
         let payload:any;
         if(endpoint==='supplier-currency-payment-diagnostics')payload={ok:true,rows:[]};
         else if(endpoint==='currency-exchange-diagnostics')payload={ok:true,cash_expense_orders:[]};
-        else if(endpoint==='currency-cash-costing-plan')payload={ok:true,events:[raw]};
+        else if(endpoint==='currency-cash-costing-plan')payload={ok:true,events:scenario==='manual-neighbor'?[raw,linkedNeighbor]:[raw]};
         else if(endpoint==='supplier-order-finance-control')payload={ok:true,request_orders:[{ref:ref(9),supplier_partner:'Supplier'}]};
         else if(detail==='payment-basis')payload=scenario==='unsupported'?{ok:true,rows:[]}:{ok:true,complete:scenario!=='incomplete',write_operations:false,contract_version:'supplier-payment-basis-v1',as_of:new Date().toISOString(),
           payment:[{...dimensions,payment_ref:raw.ref,payment_number:raw.number,payment_date:date,amount:scenario==='mismatch'?99:100,supplier_name:'Supplier',counterparty_name:'Company',currency_name:'руб',posted:scenario!=='cancelled',deleted:false,supplier_payment:true,version_token:'v1'}],
@@ -48,7 +49,7 @@ test('contract-first reads preserve order allocation and manual links, and fail 
       const manual={...debt,oneCCashEvidence:{manualRubleLinks:[{ref:raw.ref,fingerprint:paymentFingerprint(originalPayment)}]}};
       const missingOrder = {...order,id:'missing',planCode:'MISSING',orderRefs:[ref(10)]};
       const withMissing = ['missing-order','gateway-404','server-failure'].includes(scenario);
-      const plans=withMissing?[missingOrder,debt,order]:scenario==='order'?[debt,order]:scenario==='manual'?[manual]:[debt];
+      const plans=withMissing?[missingOrder,debt,order]:scenario==='order'?[debt,order]:scenario==='manual'?[manual]:scenario==='manual-neighbor'?[{...debt,oneCCashEvidence:{manualRubleLinks:[{ref:linkedNeighbor.ref,fingerprint:'existing manual fingerprint'}]}}]:[debt];
       const read=()=>mod.exports.fetchSupplierCurrencyPaymentSnapshot({from:new Date(now.getTime()-3*86400000),to:now,plans});
       if(['incomplete','mismatch'].includes(scenario)){await assert.rejects(read,/PAYMENT_BASIS_/);continue;}
       if (['gateway-404','server-failure'].includes(scenario)) {
@@ -81,6 +82,11 @@ test('contract-first reads preserve order allocation and manual links, and fail 
         assert.ok(calls.includes('supplier-order-finance-control:'));
         assert.ok(!calls.includes('supplier-settlements:payment-basis'),'manual supplier keeps original proof path');
         assert.equal(paymentFingerprint(snapshot.payments[0]),paymentFingerprint(originalPayment));
+      }
+      if (scenario === 'manual-neighbor') {
+        assert.equal(snapshot.payments[0].registerContractBasis.contracts.length, 1);
+        assert.ok(calls.includes('supplier-settlements:payment-basis'));
+        assert.ok(!calls.includes('supplier-order-finance-control:'), 'a different RKO link must not force an order search');
       }
       if(scenario==='unsupported'){
         assert.ok(calls.includes('supplier-order-finance-control:'));
