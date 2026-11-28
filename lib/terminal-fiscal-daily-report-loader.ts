@@ -54,9 +54,10 @@ export async function loadDailyFiscalReport(day:string) {
   for(const transaction of report.transactions){
     // Resolve at each payment's actual instant. Grouped payments must agree.
     if(!transaction.bank.length)continue;
+    const trustedChecks=transaction.status==='matched'||transaction.status==='covered' ? transaction.oneC : [];
     const contexts=await Promise.all(transaction.bank.map(async bank=>{
       const mappingIds=[...new Set(results.flatMap((part,index)=>part.bankOperations.some(b=>bankOperationKey(b)===bank.key)?[mappings[index].id]:[]))];
-      return loadFiscalManager(prisma,{at:new Date(bank.at),mappingId:mappingIds.length===1?mappingIds[0]:null,cashiers:transaction.oneC.flatMap(cell=>results.flatMap(p=>p.oneCChecks).filter(c=>c.sourceRef===cell.key).map(c=>c.cashier))});
+      return loadFiscalManager(prisma,{at:new Date(bank.at),mappingId:mappingIds.length===1?mappingIds[0]:null,cashiers:trustedChecks.flatMap(cell=>results.flatMap(p=>p.oneCChecks).filter(c=>c.sourceRef===cell.key).map(c=>c.cashier))});
     }));
     const unique=new Set(contexts.map(c=>`${c.key}|${c.state}|${c.note}`));
     managers.set(transaction.key,unique.size===1?contexts[0]:{name:transaction.manager,key:'unassigned',state:'conflict' as const,note:'В группе оплат разные ответственные. Проверьте назначения на момент каждой оплаты.'});

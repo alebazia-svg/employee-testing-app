@@ -9,7 +9,7 @@ export async function syncFiscalManagerAlert(db:PrismaClient,record:MatchingAudi
   if(!Object.values(record.sourceCompleteness).every(Boolean))return;
   const at=new Date(record.evidence.bankTransactionDate);
   if(!Number.isFinite(+at))return;
-  const manager=await loadFiscalManager(db,{at,mappingId:record.mappingId,cashiers});
+  const manager=await loadFiscalManager(db,{at,mappingId:record.mappingId,cashiers:record.reasonCode==='ONE_C_CHECK_REUSED' ? [] : cashiers});
   const active=manager.state==='conflict'||manager.state==='unknown';
   // Normal source delay is not a configuration error.
   if(active&&+new Date(record.evaluatedAt)-+at<30*60000)return;

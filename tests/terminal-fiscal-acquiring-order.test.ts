@@ -182,3 +182,32 @@ test('same amount and time cannot replace the linked acquiring fiscal identity',
  f.receipt.fiscalSign='another';f.receipt.receiptAt=f.bank.transactionDate;
  assert.notEqual(reconcileTerminalFiscalMvp({now:'2026-10-27T18:00:00Z',sources,mappings:[f.mapping],bankOperations:[f.bank],oneCChecks:e.data,ofdReceipts:[f.receipt]}).records[0].status,'confirmed');
 });
+
+test('the exact acquiring receipt on a shared terminal supersedes a next-day receipt with its own payment',async()=>{
+ const f=realizationFiscalFixture();
+ const peer={...f.mapping,id:'peer',terminalKey:'peer-terminal',oneCCashRegisterRef:'peer-kkm',kktRegistrationNumber:'peer-kkt'};
+ f.operation.kkt_registration_number=f.receipt.kktRegistrationNumber=peer.kktRegistrationNumber;
+ const enriched=await enrichAcquiringOrders([f.check],period,f.read);
+ const originalBank={...f.bank,transactionDate:'2026-10-27T15:29:00Z'};
+ const laterBank={...f.bank,rrn:'later',transactionDate:'2026-10-28T14:35:00Z'};
+ const laterCheck:OneCCheck={...enriched.data[0],sourceRef:'later-check',sourceType:'sale_check',cashRegisterRef:f.mapping.oneCCashRegisterRef,
+  cashier:{ref:'later-cashier',name:'Другой кассир'},dateTime:'2026-10-28T14:40:30Z',kktRegistrationNumber:f.mapping.kktRegistrationNumber,
+  fiscalDocumentNumber:'896',items:f.receipt.items};
+ const laterReceipt={...f.receipt,fiscalDocumentNumber:'896',kktRegistrationNumber:f.mapping.kktRegistrationNumber,receiptAt:'2026-10-28T14:24:00Z'};
+ const input={now:'2026-10-28T17:00:00Z',sources,mappings:[f.mapping,peer],
+  bankOperations:[originalBank,laterBank],oneCChecks:[...enriched.data,laterCheck],ofdReceipts:[f.receipt,laterReceipt],
+  orderCompetition:{bankComplete:true,ofdComplete:true}};
+ const [original,later]=reconcileTerminalFiscalMvp(input).records;
+ assert.equal(original.status,'confirmed');
+ assert.equal(original.ofdReceiptKey,canonicalKey(f.receipt));
+ assert.equal(original.oneCCashierRef,undefined);
+ assert.equal(later.status,'confirmed');
+ assert.equal(later.ofdReceiptKey,canonicalKey(laterReceipt));
+ assert.equal(later.oneCCashierRef,'later-cashier');
+
+ const [incomplete] = reconcileTerminalFiscalMvp({...input,orderCompetition:{bankComplete:false,ofdComplete:true}}).records;
+ assert.equal(incomplete.reasonCode,'ONE_C_CHECK_REUSED');
+ assert.equal(incomplete.oneCCashierRef,undefined);
+ const [noOwner] = reconcileTerminalFiscalMvp({...input,bankOperations:[originalBank]}).records;
+ assert.notEqual(noOwner.ofdReceiptKey,canonicalKey(f.receipt));
+});

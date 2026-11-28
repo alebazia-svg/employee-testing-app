@@ -522,7 +522,7 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       : difference <= TERMINAL_FISCAL_TIME_TOLERANCE_MS);
     const exactAcquiring = allDayCandidates.filter(({ check, difference }) =>
       isAcquiringOperation(check) && check.fiscalState === 'confirmed' && !check.fiscalConflict
-      && canonicalFiscalKey(check) && check.kktRegistrationNumber === mapping?.kktRegistrationNumber
+      && canonicalFiscalKey(check) && check.kktRegistrationNumber
       && moscowDay(check.dateTime) === moscowDay(operation.transactionDate)
       && difference <= TERMINAL_FISCAL_TIME_TOLERANCE_MS);
     return { operation, operationType: type, mapping, mappingsCount: mappings.length, exactAcquiring,
@@ -635,9 +635,11 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
     }
   }
 
-  // An RMK receipt owned by another payment must not mask a distinct fiscalized
-  // acquiring document. Restore only a forced, exact one-to-one assignment.
-  const masked = contexts.filter(c => !c.candidates.length && c.exactAcquiring.length === 1);
+  // An RMK receipt owned by another payment can mask a distinct acquiring receipt.
+  // Recover the exact link only after proving the native receipts' own payments.
+  const masked = contexts.filter(context => context.exactAcquiring.length === 1
+    && context.candidates.every(({check}) => !isAcquiringOperation(check)
+      && moscowDay(check.dateTime) !== moscowDay(context.operation.transactionDate)));
   if (masked.length && !sourceFailure(input) && input.orderCompetition?.bankComplete !== false && input.orderCompetition?.ofdComplete !== false) {
     const provenNative = new Set<string>();
     for (const context of contexts) {
@@ -650,11 +652,20 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       }
     }
     for (const context of masked) {
+      const laterChecksHaveOwners = context.candidates.every(({check}) => {
+        const owners = contexts.filter(peer => peer !== context && peer.candidates.length === 1
+          && peer.candidates[0].check.sourceRef === check.sourceRef
+          && moscowDay(peer.operation.transactionDate) === moscowDay(check.dateTime)
+          && !duplicateBankKeys.has(bankOperationKey(peer.operation)));
+        return owners.length === 1 && hasReceiptProof(owners[0], check, true);
+      });
+      if (!laterChecksHaveOwners) continue;
       const sameDay = context.dayCandidates.filter(({ check }) => moscowDay(check.dateTime) === moscowDay(context.operation.transactionDate));
-      if (!sameDay.length || !sameDay.every(({ check }) => provenNative.has(check.sourceRef))) continue;
+      if (sameDay.some(({ check }) => !provenNative.has(check.sourceRef))) continue;
       const candidate = context.exactAcquiring[0];
       const key = canonicalFiscalKey(candidate.check);
-      if (contexts.some(peer => peer !== context && peer.exactAcquiring.some(c => c.check.sourceRef === candidate.check.sourceRef))
+      if (duplicateBankKeys.has(bankOperationKey(context.operation))
+        || contexts.some(peer => peer !== context && peer.exactAcquiring.some(c => c.check.sourceRef === candidate.check.sourceRef))
         || input.oneCChecks.filter(c => canonicalFiscalKey(c) === key).length !== 1
         || input.ofdReceipts.filter(r => canonicalFiscalKey(r) === key).length !== 1
         || !input.ofdReceipts.some(r => acquiringReceiptCandidate(context, candidate.check, r))) continue;
@@ -748,16 +759,25 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
     const bankAt = timestamp(context.operation.transactionDate), receiptAt = timestamp(receipt.receiptAt);
     if (!context.mapping || !context.operationType || bankAt === null || receiptAt === null || now === null || receiptAt > now
       || !canonicalFiscalKey(receipt) || receipt.operationType !== expectedOfdOperationType(context.operationType)
-      || receipt.kktRegistrationNumber !== context.mapping.kktRegistrationNumber
       || receipt.totalKopecks !== context.operation.amountKopecks
       || receipt.electronicKopecks !== context.operation.amountKopecks) return false;
     // An explicit acquiring-document fiscal key is independent of equipment
     // timestamps. A receipt posted later must close the original missing-check case.
     if (check.fiscalState === 'confirmed' && !check.fiscalConflict && canonicalFiscalKey(check)) {
-      return canonicalFiscalKey(check) === canonicalFiscalKey(receipt)
+      const paymentMapping = context.mapping;
+      const mappedRegister = receipt.kktRegistrationNumber === paymentMapping.kktRegistrationNumber
+        || (input.orderCompetition?.bankComplete === true && input.orderCompetition.ofdComplete === true
+          && input.mappings.some(peer => {
+            if (peer.oneCAcquiringTerminalRef !== paymentMapping.oneCAcquiringTerminalRef
+              || peer.kktRegistrationNumber !== receipt.kktRegistrationNumber) return false;
+            const active = activeMappings({...context.operation,terminalKey:peer.terminalKey}, input.mappings);
+            return active.length === 1 && active[0].id === peer.id;
+          }));
+      return mappedRegister && canonicalFiscalKey(check) === canonicalFiscalKey(receipt)
         && check.kktRegistrationNumber === receipt.kktRegistrationNumber
         && Math.abs(receiptAt - bankAt) <= TERMINAL_FISCAL_LATE_MATCH_WINDOW_MS;
     }
+    if (receipt.kktRegistrationNumber !== context.mapping.kktRegistrationNumber) return false;
     // Preserve the existing narrow full-settlement fallback for unlinked
     // documents. Prepayment always requires the explicit order/item proof.
     if (check.acquiringOrderState === undefined || (check.acquiringOrderState === 'unlinked'
@@ -920,6 +940,7 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       }
     }
 
+    const cashier = reasonCode === 'ONE_C_CHECK_REUSED' ? undefined : oneCCheck?.cashier;
     return withHistory({
       matchingKey: matchingKey(operation),
       version: TERMINAL_FISCAL_MATCHING_VERSION,
@@ -930,8 +951,8 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       mappingId: context.mapping?.id,
       bankOperationKey: bankOperationKey(operation),
       oneCCheckKey: oneCCheck?.sourceRef,
-      oneCCashierRef: oneCCheck?.cashier.ref || undefined,
-      oneCCashierName: oneCCheck?.cashier.name || undefined,
+      oneCCashierRef: cashier?.ref || undefined,
+      oneCCashierName: cashier?.name || undefined,
       ofdReceiptKey: ofdReceipt ? canonicalFiscalKey(ofdReceipt) ?? undefined : undefined,
       operationType: context.operationType ?? undefined,
       amountKopecks: operation.amountKopecks,

@@ -25,6 +25,7 @@ export function applyFiscalManagers(report:DailyFiscalReport, managers:Map<strin
     // A conflicting group must not erase the actual per-document cashiers.
     if(manager.key==='unassigned')continue;
     for(const cell of transaction.bank)owners.set(`bank:${cell.key}`,manager);
+    if(transaction.status!=='matched'&&transaction.status!=='covered')continue;
     for(const cell of transaction.oneC)owners.set(`oneC:${cell.key}`,manager);
     for(const cell of transaction.ofd)owners.set(`ofd:${cell.key.substring(cell.key.indexOf('|')+1)}`,manager);
   }

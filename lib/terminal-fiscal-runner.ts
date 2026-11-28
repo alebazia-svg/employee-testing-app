@@ -115,7 +115,9 @@ export async function runTerminalFiscalHistoricalDryRun(input: {
     const matchingOfdReceipts = [...ofd.data];
     const orderCompetition = { bankComplete: true, ofdComplete: true };
     const extraReceiptsEnabled=process.env.TERMINAL_FISCAL_EXTRA_RECEIPTS_ENABLED==='true';
-    if (extraReceiptsEnabled || oneC.data.some(c => c.acquiringOrderState === 'complete'
+    if (extraReceiptsEnabled || oneC.data.some(c => (c.acquiringOrderState === 'complete'
+      || (c.sourceType === 'acquiring_operation' && c.fiscalState === 'confirmed'
+          && c.kktRegistrationNumber && c.kktRegistrationNumber !== mapping.kktRegistrationNumber))
       && c.cardPayments.some(p => p.acquiringTerminalRef === mapping.oneCAcquiringTerminalRef))
       || (input.syncWorkdayControl === true && process.env.TERMINAL_FISCAL_EMPLOYEE_REVIEW_ENABLED === 'true'
         && oneC.data.some(c => c.sourceType === 'acquiring_operation'))) {

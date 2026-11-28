@@ -100,3 +100,13 @@ test('remaining home owner is stable before and after 1C arrives; a real cashier
  await syncFiscalManagerAlert(f.db,record,[{ref:'milana',name:milana.name}]);
  assert.equal(f.events[0].type,'fiscal_manager.resolved');
 });
+
+test('the cashier from a disputed reused receipt does not trigger an attribution alert',async()=>{
+ const f=dbFixture();
+ const at=new Date('2026-10-28T09:20Z');
+ f.setAssignments([{userId:milana.id,at:new Date('2026-10-28T05:00Z')}]);
+ const record:any={matchingKey:'disputed',mappingId:'m',amountKopecks:80000,evaluatedAt:'2026-10-28T10:10Z',
+  reasonCode:'ONE_C_CHECK_REUSED',evidence:{bankTransactionDate:at.toISOString()},sourceCompleteness:{tbank:true,oneC:true,ofd:true}};
+ await syncFiscalManagerAlert(f.db,record,[{ref:magomed.cashierRef,name:magomed.name}]);
+ assert.equal(f.events.length,0);
+});
