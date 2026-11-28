@@ -6,7 +6,7 @@ import { portalPersonInitials } from '@/lib/portal-person';
 import { usePathname } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import { AdminPageVisitTracker } from './AdminPageVisitTracker';
-import { Banknote, BriefcaseBusiness, Building2, CalendarDays, ChevronDown, CreditCard, FileClock, History, Home, Landmark, Menu, PanelLeftClose, PanelLeftOpen, ReceiptText, Truck, Users, Wrench, X } from 'lucide-react';
+import { Banknote, BriefcaseBusiness, Building2, CalendarDays, ChevronDown, CreditCard, FileClock, History, Home, Landmark, Menu, PanelLeftClose, PanelLeftOpen, Truck, Users, Wrench, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { AdminInboxBell } from '@/components/AdminInboxBell';
 import { LogoutButton } from '@/components/LogoutButton';
@@ -41,7 +41,6 @@ const mobileMoreNavigation = [suppliers, schedule, employees, payroll, taxes];
 
 const serviceNavigation: NavigationItem[] = [
   { href: '/admin/company-details', label: 'Реквизиты', icon: Building2 },
-  { href: '/admin/ofd', label: 'Чеки: 1С и OFD', icon: ReceiptText },
   { href: '/admin/workday/tbank', label: 'Эквайринг T-Банк', icon: CreditCard },
   { href: '/admin/inbox', label: 'История уведомлений', icon: History },
 ];
