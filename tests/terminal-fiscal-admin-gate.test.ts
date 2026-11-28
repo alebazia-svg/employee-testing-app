@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { stageFiscalAdminReview, approveFiscalReview, archiveFiscalReviewUnresolved, dismissFiscalReviewAsReconciledDay, fiscalApprovalKey, fiscalArchivedUnresolvedKey, fiscalDayTotalResolutionKey, fiscalProposedRecipients } from '../lib/terminal-fiscal-admin-gate';
 import { TERMINAL_FISCAL_OWNER_ARCHIVED_UNRESOLVED, TERMINAL_FISCAL_OWNER_DAY_TOTAL_RESOLVED } from '../lib/terminal-fiscal-day-closure';
+import { adminInboxSourceState } from '../lib/admin-operations-view';
 import type { MatchingAuditRecord } from '../lib/terminal-fiscal-matching';
 
 function fixture() {
@@ -71,10 +72,18 @@ test('receipt found before click prevents a duplicate-check request', async () =
   await assert.rejects(approveFiscalReview(f.db, f.reviews[0].id, 1, [4,5], () => ''), /CHECK_ALREADY_EXISTS/);
   assert.equal(f.notifications.length, 0);
 });
-test('confirmed match resolves staged review without employee delivery', async () => {
-  const f = fixture(); await stageFiscalAdminReview(f.db, f.record);
-  await stageFiscalAdminReview(f.db, { ...f.record, status: 'confirmed' });
-  assert.equal(f.reviews[0].status, 'resolved'); assert.equal(f.notifications.length, 0);
+test('a confirmed late receipt moves an existing administrator alert to history without a new notification', async () => {
+  const f = fixture();
+  await stageFiscalAdminReview(f.db, f.record);
+  const state = () => adminInboxSourceState({sourceType:'terminal_fiscal_review',businessStatus:f.reviews[0].status});
+  assert.equal(state().active,true);
+  const confirmed = { ...f.record, status:'confirmed' as const, reasonCode:'MATCH_CONFIRMED_LATE' as const };
+  await stageFiscalAdminReview(f.db, confirmed);
+  await stageFiscalAdminReview(f.db, confirmed);
+  assert.equal(f.reviews[0].status,'resolved');
+  assert.equal(state().active,false);
+  assert.equal(f.events.length,1);
+  assert.equal(f.notifications.length,0);
 });
 
 test('owner-confirmed day total closes the card permanently and records the decision once', async () => {

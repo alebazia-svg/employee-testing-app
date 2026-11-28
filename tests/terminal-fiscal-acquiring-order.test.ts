@@ -211,3 +211,32 @@ test('the exact acquiring receipt on a shared terminal supersedes a next-day rec
  const [noOwner] = reconcileTerminalFiscalMvp({...input,bankOperations:[originalBank]}).records;
  assert.notEqual(noOwner.ofdReceiptKey,canonicalKey(f.receipt));
 });
+
+test('late acquiring documents can replace a contested later-day receipt only for a unique same-day payment',async()=>{
+ const f=realizationFiscalFixture();
+ const {data:[acquiring]}=await enrichAcquiringOrders([f.check],period,f.read);
+ const firstBank={...f.bank,transactionDate:'2026-10-27T13:34:00Z'};
+ const nextBank={...f.bank,rrn:'next',transactionDate:'2026-10-28T14:35:00Z'};
+ const nextCheck:OneCCheck={...acquiring,sourceRef:'next-check',sourceType:'sale_check',cashRegisterRef:f.mapping.oneCCashRegisterRef,
+  dateTime:'2026-10-28T14:40:30Z',fiscalDocumentNumber:'886',items:f.receipt.items};
+ const nextReceipt={...f.receipt,fiscalDocumentNumber:'886',receiptAt:'2026-10-28T14:24:00Z'};
+ const input={now:'2026-10-28T17:00:00Z',sources,mappings:[f.mapping],bankOperations:[firstBank,nextBank],
+  oneCChecks:[acquiring,nextCheck],ofdReceipts:[f.receipt,nextReceipt],orderCompetition:{bankComplete:true,ofdComplete:true}};
+
+ const [first,next]=reconcileTerminalFiscalMvp(input).records;
+ assert.equal(first.reasonCode,'MATCH_CONFIRMED_LATE');
+ assert.equal(first.ofdReceiptKey,canonicalKey(f.receipt));
+ assert.equal(next.ofdReceiptKey,canonicalKey(nextReceipt));
+
+ const anotherWorkplace={...f.mapping,id:'peer',terminalKey:'peer-terminal',oneCCashRegisterRef:'peer-kkm',kktRegistrationNumber:'peer-kkt'};
+ const competingBank={...firstBank,terminalKey:anotherWorkplace.terminalKey,rrn:'competing',transactionDate:'2026-10-27T13:41:00Z'};
+ for(const changes of [
+  {mappings:[f.mapping,anotherWorkplace],bankOperations:[firstBank,nextBank,competingBank]},
+  {orderCompetition:{bankComplete:false,ofdComplete:true}},
+  {orderCompetition:{bankComplete:true,ofdComplete:false}},
+  {ofdReceipts:[{...f.receipt,fiscalSign:'unrelated'},nextReceipt]},
+ ]){
+  const [uncertain]=reconcileTerminalFiscalMvp({...input,...changes}).records;
+  assert.notEqual(uncertain.ofdReceiptKey,canonicalKey(f.receipt));
+ }
+});
