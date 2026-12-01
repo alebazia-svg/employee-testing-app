@@ -1,5 +1,8 @@
 'use client';
 
+import { MUHAMED_DAY_NAME, MUHAMED_DAY_FROM } from '@/lib/payroll-muhamed-day-source';
+import { MUHAMED_SPLIT_FROM } from '@/lib/payroll-muhamed-schedule';
+
 import { useAdminNavigationAttention } from '@/components/AdminNavigationAttention';
 import { payrollIndividualNote, withPayrollIndividualNote } from '@/lib/payroll-individual-note';
 import { purchasePayrollAttendance } from '@/lib/payroll-purchase-attendance';
@@ -4063,6 +4066,38 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const savedCardEmployee = savedCardRun?.employeeResults.find(row => row.employeeName === selectedManager);
   const paymentRead = usePayrollPaymentEvidence(liveWorkspace ? selectedPayrollPeriodKey : null);
   const paymentNames = workspaceEmployees ? workspaceEmployees.map(row => row.employeeName) : savedCardRun ? savedCardRun.employeeResults.map(row => row.employeeName) : (oneCShadowCalculation?.shadowRows ?? fullPayrollRows).map(row => row.manager);
+  const muhamedAttendance = selectedPayrollPeriodKey >= MUHAMED_SPLIT_FROM
+    && attendancePreview?.period.periodKey === selectedPayrollPeriodKey
+    && Number.isFinite(Date.parse(attendancePreview.snapshot.sourceCheckedAt))
+    ? attendancePreview.attendanceSources?.find(row => row.employee === MUHAMED_DAY_NAME
+      && row.fromDate === MUHAMED_DAY_FROM && row.ownerConfirmedDates !== undefined)
+    : undefined;
+  const midMonthAttendance = muhamedAttendance && attendancePreview ? {
+    dates: muhamedAttendance.appDates,
+    checkedThrough: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' })
+      .format(new Date(attendancePreview.snapshot.sourceCheckedAt)),
+  } : undefined;
+  const paymentPlan = {
+    period: selectedPayrollPeriodKey,
+    approved: Boolean(workspaceFinalRun),
+    accrualsOutdated: !workspaceFinalRun && (oneCShadowSourceIsStale || Boolean(
+      !isSelectedPayrollPeriodCurrent && oneCShadowSource
+      && oneCShadowSource.period.verifiedThrough < oneCShadowSource.period.candidateDate
+    )),
+    through: workspaceFinalRun ? getSavedPayrollVerifiedThrough(workspaceFinalRun.sourceSummary) : oneCShadowSource?.period.verifiedThrough,
+    accruals: workspaceEmployees?.map(row => ({
+      name: row.employeeName, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay,
+      midMonthAttendance: row.employeeName === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
+      fixedDeduction: row.fixedDeduction, advance: row.advance,
+    })) ?? oneCShadowCalculation?.shadowRows.map(row => ({
+      name: row.manager, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay,
+      midMonthAttendance: row.manager === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
+      fixedDeduction: row.fixedDeduction, advance: row.advance,
+    })) ?? (muhamedAttendance ? [{
+      name: MUHAMED_DAY_NAME, grossPay: 0, dayPay: 0, fixedDeduction: 0, advance: 0,
+      midMonthAttendance, midMonthOnly: true as const,
+    }] : []),
+  };
   const livePaymentSummary = paymentCardSummary(paymentRead.data, selectedManager ?? '', paymentNames);
   const savedCardClassification = useMemo(() => {
     if (!settlementEvidence || settlementEvidence.source.period.periodKey !== selectedPayrollPeriodKey) return null;
@@ -6260,7 +6295,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         void openOneCManagerDetails(match.manager);
         return true;
       }}>
-      {(openSettlementCard) => <PayrollLivePayments initialTab={initialPaymentsTab ? "payments" : "accruals"} enabled={liveWorkspace} read={paymentRead} names={paymentNames} periodPicker={periodPicker} onEmployee={name=>{
+      {(openSettlementCard) => <PayrollLivePayments initialTab={initialPaymentsTab ? "payments" : "accruals"} enabled={liveWorkspace} read={paymentRead} names={paymentNames} plan={paymentPlan} periodPicker={periodPicker} onEmployee={name=>{
         requestedManagerCardTab.current = 'payments';
         if(workspaceFinalRun){setSelectedManagerSource('saved');setSelectedManager(name);}else{void openOneCManagerDetails(name);}
         setManagerCardTab('payments');
@@ -6612,6 +6647,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
             <PayrollDraftStatus sync={draftSync} historyOnly />
             <PayrollDailyOneCControl
               replacement={reviewSourceReplacement}
+              hasFinalPayroll={Boolean(workspaceFinalRun)}
               month={month}
               year={year}
               compactWhenUnavailable={Boolean(workbook)}
@@ -7266,7 +7302,9 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                               {!fixed && !purchase && (row.salaryRule === 'standard' || row.salaryRule === 'daily') && <>
                                 <label className='grid gap-1 text-sm font-semibold text-slate-700'>Отработано дней
                                   <Input aria-label={`Дни: ${row.manager}`} type='number' min='0' step='0.5' disabled={row.manager === 'Кумыков Мухаммед'} value={row.manager === 'Кумыков Мухаммед' ? row.workedDays ?? '' : salesInput.workedDays || (row.workedDays === null ? '' : String(row.workedDays))} onChange={(event) => updateManualPayroll(row.manager, 'workedDays', event.target.value)} />
-                                  {row.manager === 'Кумыков Мухаммед' && <span className='text-xs font-normal text-slate-500'>{selectedPayrollPeriodKey < '2026-11' ? 'Согласовано за октябрь: 16 дней.' : 'С 1 ноября — 2 000 ₽ за выход. Дни по QR; 1 ноября подтверждено администратором.'}</span>}
+                                  {row.manager === 'Кумыков Мухаммед' && <span className='text-xs font-normal text-slate-500'>{selectedPayrollPeriodKey < '2026-11' ? 'Согласовано за октябрь: 16 дней.' : selectedPayrollPeriodKey === '2026-11'
+                                      ? '2 000 ₽ за выход. Дни по QR; 1 ноября подтверждено администратором.'
+                                      : '2 400 ₽ за выход. Дни по QR.'}</span>}
                                 </label>
                                 {row.salaryRule !== 'daily' && <label className='grid gap-1 text-sm font-semibold text-slate-700'>Опоздания
                                   <Input aria-label={`Опоздания: ${row.manager}`} type='number' min='0' step='1' value={salesInput.lateCount || (row.lateCount === null ? '' : String(row.lateCount))} onChange={(event) => updateManualPayroll(row.manager, 'lateCount', event.target.value)} />

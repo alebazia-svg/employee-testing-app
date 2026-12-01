@@ -80,3 +80,12 @@ test('all other payroll employees and configured procurement rules keep their pr
  assert.equal(november[name].salaryType,'purchase_daily');assert.equal(november[name].dayRate,2000);assert.equal(november[name].qrDaysRequired,true);
  delete october[name];delete november[name];assert.deepEqual(november,october);
 });
+
+test('December changes only Muhamed’s day rate to 2400 and preserves November', () => {
+  const november = buildPayrollEmployeeDirectory([], '2026-11');
+  const december = buildPayrollEmployeeDirectory([], '2026-12');
+  assert.equal(november[name].dayRate, 2000);
+  assert.equal(december[name].dayRate, 2400);
+  assert.equal(december[name].qrDaysRequired, true);
+  assert.deepEqual(december['Тохов Астемир'], november['Тохов Астемир']);
+});

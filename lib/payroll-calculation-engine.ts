@@ -1,3 +1,4 @@
+import { muhamedDayRate } from './payroll-muhamed-schedule';
 import type { PayrollAttendanceSourceSummary } from '@/lib/payroll-attendance-snapshot';
 import { type PayrollAdvanceDocument } from '@/lib/payroll-one-c-advances';
 import { getBelaMinimum, getPayrollBonusTotal, getRetailAccessoryTier, isBelaBaseEmployee, payrollMoney, type PayrollBonus } from '@/lib/payroll-compensation';
@@ -285,7 +286,7 @@ export function isConfiguredSalaryType(value: string | null): value is Configure
 export function buildPayrollEmployeeDirectory(users: PayrollDirectoryUser[], periodKey: string, reportManagerNames: Set<string> = new Set(), useAgreedDays = true) {
   const directory: Record<string, PayrollEmployee> = { ...payrollEmployees };
   if (periodKey >= '2026-11') directory['Кумыков Мухаммед'] = {
-    ...directory['Кумыков Мухаммед'], dayRate: 2000, qrDaysRequired: true,
+    ...directory['Кумыков Мухаммед'], dayRate: muhamedDayRate(periodKey), qrDaysRequired: true,
   };
   if (useAgreedDays && periodKey === '2026-10') directory['Кумыков Мухаммед'] = {
     ...directory['Кумыков Мухаммед'], agreedDays: 16,
@@ -962,7 +963,9 @@ export function applyAutomaticAttendanceInputs(
 export function getPayrollAttendanceConfig(employeeName: string, periodKey: string) {
   if (employeeName === 'Кумыков Мухаммед' && periodKey >= '2026-11') return {
     attendanceNames: [employeeName], sourceType: 'form' as const,
-    comment: 'Выходы по QR. 1 ноября подтверждено администратором. График 5/2 не заменяет отметки.',
+    comment: periodKey === '2026-11'
+      ? 'Выходы по QR. 1 ноября подтверждено администратором. График 5/2 не заменяет отметки.'
+      : 'Выходы по QR. График 5/2 не заменяет отметки.',
   };
   return payrollAttendanceConfig[employeeName];
 }

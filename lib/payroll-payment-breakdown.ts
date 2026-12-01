@@ -1,9 +1,24 @@
+import { MUHAMED_SPLIT_FROM } from './payroll-muhamed-schedule';
+
 // Owner-confirmed actual recipient (2026-11-01), distinct from the legacy trainee.
 export const MUHAMED_ONE_C_REF = 'e046e927-d449-11f1-95c1-002590803daf';
 // Retain the saved payroll identity; the shared display helper shows «Мухамед».
 export const MUHAMED_PAYROLL_NAME = 'Кумыков Мухаммед';
 
 export const PROCUREMENT_TRAINEE_REF = '70dbcdd8-ce99-11f0-a343-002590803daf';
+
+// A posted cash issue to the exact recipient on the agreed 16th settles
+// this month's exits. An explicit comment is handled by the existing parsers.
+export function muhamedCurrentMonthIssue(document: {
+  employeeRef: string; documentDate: string; comment: string;
+}) {
+  const period = document.documentDate.slice(0, 7);
+  const comment = document.comment.trim();
+  const salary = /^(?:зарплата|заработная плата)\s+за\s+(20\d{2})[-.](0[1-9]|1[0-2])\s*[.]?$/iu.exec(comment);
+  const agreesWithSchedule = !comment || (salary && `${salary[1]}-${salary[2]}` === period);
+  return document.employeeRef.toLowerCase() === MUHAMED_ONE_C_REF && period >= MUHAMED_SPLIT_FROM
+    && document.documentDate === `${period}-16` && agreesWithSchedule ? period : null;
+}
 
 /** Owner-confirmed October advance; changed source facts are not inferred. */
 export function confirmedProcurementAdvance(document: {

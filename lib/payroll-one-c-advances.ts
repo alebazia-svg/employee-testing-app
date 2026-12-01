@@ -1,5 +1,6 @@
+import { zalinaAgreementPart } from './payroll-zalina-agreement';
 import { FILM_TRAINEE_NAME, FILM_TRAINEE_PERIOD, FILM_PERSONAL_FROM, isFilmPersonalName, isApprovedFilmRecipientPair } from './payroll-trainee';
-import { confirmedPayrollPaymentBreakdown, confirmedProcurementAdvance, PROCUREMENT_TRAINEE_REF, MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
+import { confirmedPayrollPaymentBreakdown, confirmedProcurementAdvance, muhamedCurrentMonthIssue, PROCUREMENT_TRAINEE_REF, MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 
 export type PayrollAdvanceDocument = {
   key: string; employeeRef: string; employeeName: string;
@@ -77,6 +78,10 @@ export function parsePayrollAdvanceResponse(value: unknown, expected: {
       ? confirmedPayrollPaymentBreakdown('Ахобекова Залина', {
         amount: amount / 100, comment: comments[0], documentDate: iso,
         documentNumber: number, advancePeriod: null,
+      }) ?? zalinaAgreementPart({
+        key, employeeRef: string(row.employee_ref), employeeName: string(row.employee_name),
+        amount: amount / 100, comment: comments[0], documentDate: iso,
+        documentNumber: number, advancePeriod: null, identityConfirmed: true,
       }) : null;
     if (mixed) {
       if (mixed.period === expected.periodKey) documents.push({ key,
@@ -90,8 +95,9 @@ export function parsePayrollAdvanceResponse(value: unknown, expected: {
       issues.push(`Расходник ${number || rawDate}: уточните месяц аванса в комментарии.`);
       continue;
     }
-    if (markers[0] !== expected.periodKey) continue;
     const employeeRef = string(row.employee_ref);
+    const scheduledIssue = muhamedCurrentMonthIssue({ employeeRef, documentDate: iso, comment: comments.join(' · ') });
+    if ((markers[0] ?? scheduledIssue) !== expected.periodKey) continue;
     const employeeName = string(row.employee_name);
     if (row.employee_analytics_conflict !== false || !employeeRef || /^0+-0+-0+-0+-0+$/.test(employeeRef)
       || !employeeName || !number || amount <= 0) {

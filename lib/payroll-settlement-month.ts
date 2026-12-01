@@ -1,5 +1,6 @@
+import { zalinaAgreementPart, ZALINA_AGREEMENT_NAME } from './payroll-zalina-agreement';
 import type { PayrollCashRead } from './payroll-one-c-payments';
-import { confirmedPayrollPaymentBreakdown, confirmedProcurementAdvance, MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
+import { confirmedPayrollPaymentBreakdown, confirmedProcurementAdvance, muhamedCurrentMonthIssue, MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 
 type Payment = PayrollCashRead['documents'][number];
 export function payrollPaymentDateColumn(period: string, issuedOn: string): 'first' | 'second' | 'other' {
@@ -43,6 +44,8 @@ const scheduledEmployees = new Set([
 ]);
 export function payrollPaymentMonth(employee: string, payment: Payment): PaymentMonth | null {
   if (!payment.identityConfirmed) return null;
+  const agreement = employee === ZALINA_AGREEMENT_NAME ? zalinaAgreementPart(payment) : null;
+  if (agreement) return { ...agreement, basis: 'document' };
   const explicit = confirmedPayrollPaymentBreakdown(employee, payment);
   if (explicit) return {...explicit, basis: payment.advancePeriod ? 'document' : 'owner'};
   const reconciled = reconciledPayments.find(r => r.employee === employee
@@ -52,8 +55,29 @@ export function payrollPaymentMonth(employee: string, payment: Payment): Payment
   if (reconciled) return { period: reconciled.period, advance: 0, days: 0, basis: 'reconciled' };
   const procurementAdvance = employee === 'Кумыков Мухаммед' ? confirmedProcurementAdvance(payment) : null;
   if (procurementAdvance) return {...procurementAdvance, basis:'owner'};
+  if (employee === MUHAMED_PAYROLL_NAME) {
+    const currentPeriod = muhamedCurrentMonthIssue(payment);
+    if (currentPeriod) return { period: currentPeriod, advance: payment.amount, days: 0, basis: 'schedule' };
+  }
+
+  // A complete explicit salary-month comment takes priority over dates.
+  const labelledMonth = /^\s*(?:зарплата|заработная плата)\s+за\s+(20\d{2})[-.](0[1-9]|1[0-2])\s*[.]?\s*$/iu.exec(payment.comment);
+  if (labelledMonth && payment.documentDate >= '2026-11-01') {
+    const period = `${labelledMonth[1]}-${labelledMonth[2]}`;
+    if (period <= payment.documentDate.slice(0, 7)) return { period, advance: 0, days: 0, basis: 'document' };
+  }
+
+  // November was confirmed from this exact receipt. From December, the
+  // agreed 25th applies for Marat only, unless a comment needs review.
+  if (employee === 'Улубиев Марат' && payment.employeeRef.toLowerCase() === '830a355a-aeab-11df-8fe6-00241d5a8bc3'
+      && ((payment.documentDate === '2026-11-25' && payment.documentNumber === '00OF-002217' && payment.amount === 10000)
+        || (payment.documentDate >= '2026-12-25' && payment.documentDate.endsWith('-25') && !payment.comment.trim()))) {
+    return { period: payment.documentDate.slice(0, 7), advance: 0, days: 0, basis: 'owner' };
+  }
   // Extra wording (especially an unparsed advance) must never be overridden by date.
-  if (!scheduledEmployees.has(employee) || payment.comment.trim()
+  const scheduled = scheduledEmployees.has(employee)
+    || (employee === MUHAMED_PAYROLL_NAME && payment.documentDate >= '2026-12-01' && payment.documentDate.endsWith('-01') && payment.employeeRef.toLowerCase() === MUHAMED_ONE_C_REF);
+  if (!scheduled || payment.comment.trim()
       || !/^20\d{2}-\d{2}-(01|16)$/.test(payment.documentDate)) return null;
   const [year, month] = payment.documentDate.split('-').map(Number);
   return {period:new Date(Date.UTC(year,month-2,1)).toISOString().slice(0,7),advance:0,days:0,basis:'schedule'};

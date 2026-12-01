@@ -150,3 +150,28 @@ test('legacy procurement rule retains Muhammad in October and applies his approv
   assert.equal(resolvePayrollEmployeeSalaryType(name,'fixed_salary'),'fixed_salary');
   assert.equal(resolvePayrollEmployeeSalaryType(name,'purchase_manager','2026-09'),'purchase_manager');
 });
+
+test('Muhamed’s exact 16th receipt settles exits from the current month in both readers', () => {
+  const window = { ...expected, periodKey: '2026-12', dateFrom: '2026-12-01', dateTo: '2026-12-16' };
+  const receipt = { ...row, employee_ref: 'e046e927-d449-11f1-95c1-002590803daf', employee_name: 'Кумыков Мухамед',
+    amount: 24000, document_date: '16.12.2026 15:43:15', document_comment: '', line_comment: '' };
+  const source = (change: Partial<typeof receipt> = {}) => ({
+    ...payload([{ ...receipt, ...change }]), date_from: window.dateFrom, date_to: window.dateTo,
+  });
+  assert.equal(parsePayrollAdvanceResponse(source(), window).documents[0]?.amount, 24000);
+  assert.equal(parsePayrollAdvanceResponse(source({ document_comment: 'зарплата за 2026-12' }), window).documents.length, 1);
+  assert.equal(parsePayrollAdvanceResponse(source({ document_comment: 'зарплата за 2026-11' }), window).documents.length, 0);
+  assert.equal(parsePayrollAdvanceResponse(source({ employee_ref: 'other' }), window).documents.length, 0);
+  assert.equal(parsePayrollAdvanceResponse(source({ employee_analytics_conflict: true }), window).documents.length, 0);
+});
+
+test('the agreed mixed 25,000 for Zalina agrees between cash settlement and payroll advance readers', () => {
+  const window = { ...expected, periodKey: '2026-11', dateFrom: '2026-11-01', dateTo: '2026-12-01' };
+  const receipt = { ...row, employee_ref: '55161477-dada-11ea-971d-0025901e48ee', employee_name: 'Ахобекова Залина',
+    amount: 35500, document_date: '01.12.2026 15:43:15', document_comment: '', line_comment: '25000 аванс за 2026.11' };
+  const source = { ...payload([receipt]), date_from: window.dateFrom, date_to: window.dateTo };
+  const read = parsePayrollAdvanceResponse(source, window);
+  assert.deepEqual(read.issues, []);
+  assert.equal(read.documents[0]?.amount, 25000);
+  assert.equal(parsePayrollAdvanceResponse(source, { ...window, periodKey: '2026-12' }).documents.length, 0);
+});
