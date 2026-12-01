@@ -4,6 +4,7 @@ import { buildEmployeePaymentPlan, displayedPayrollPayout, nextPayrollDate, type
 import { readZalinaAgreement, type ZalinaAgreementRead } from '../lib/payroll-zalina-agreement';
 import { payrollPaymentMonth } from '../lib/payroll-settlement-month';
 import type { PayrollCashRead } from '../lib/payroll-one-c-payments';
+import { FILM_TRAINEE_NAME } from '../lib/payroll-trainee';
 import { MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from '../lib/payroll-payment-breakdown';
 
 const period = '2026-11';
@@ -234,13 +235,87 @@ test('Diana’s lender-paid Finbox commission is outside the company cash payout
 test('the payout table keeps the first before the sixteenth after the first date passes', async () => {
   const { default: React } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
-  const { PayrollMonthlyPlan } = await import('../app/(dashboard)/admin/payroll/PayrollMonthlyPlan');
+  const { buildMonthlyPaymentPlans, PayrollMonthlyPlan } = await import('../app/(dashboard)/admin/payroll/PayrollMonthlyPlan');
   Object.assign(globalThis, { React });
+  const accruals = [{name:'Кештова Бэла',grossPay:100_000,dayPay:0,advance:0,fixedDeduction:0}];
+  const evidence = {asOf:'2026-12-02',cashCheckedAt:'2026-12-02T09:00:00Z',agreement:null,
+    documentsFor:() => ({documents:[doc({amount:50_000,advancePeriod:null,comment:''})]})};
   const html = renderToStaticMarkup(React.createElement(PayrollMonthlyPlan, {
-    period:'2026-11', approved:true, accrualsOutdated:false, onEmployee:() => {},
-    accruals:[{name:'Чеченова Милана',grossPay:65_000,dayPay:10_000,advance:0,fixedDeduction:0}],
-    evidence:{asOf:'2026-12-02',cashCheckedAt:'2026-12-02T09:00:00Z',agreement:null,documentsFor:() => ({documents:[]})},
+    period, approved:true, accrualsOutdated:false, onEmployee:() => {},
+    accruals, evidence, plans:buildMonthlyPaymentPlans(accruals, period, evidence),
   }));
   const header = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'));
-  assert.match(header, /1 декабря 2026 г\..*16 декабря 2026 г\./);
+  assert.match(header, /1 декабря 2026 г\..*Остаток с этой даты.*16 декабря 2026 г\..*Осталось выдать/);
+  const body = html.slice(html.indexOf('<tbody'), html.indexOf('</tbody>'));
+  assert.match(body, /Выдано 50\u00a0000\u00a0₽.*50\u00a0000\u00a0₽/);
+  assert.doesNotMatch(body, />0\u00a0₽/);
+  const totals = html.slice(html.indexOf('<tfoot'));
+  assert.match(totals, /Итого к выдаче.*>0\u00a0₽/);
+  assert.match(totals, /Выдано по 1С<\/th><td[^>]*><span[^>]*>50\u00a0000\u00a0₽<\/span><\/td><td[^>]*><\/td>/);
+  assert.doesNotMatch(body, /Нет по графику/);
+  assert.doesNotMatch(body, /—/);
+});
+
+test('the live statement shows the payroll balance, and flags only employees whose amount is blocked', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { default: PayrollLivePayments } = await import('../app/(dashboard)/admin/payroll/PayrollLivePayments');
+  Object.assign(globalThis, { React });
+  const name = 'Кештова Бэла', checkedAt = '2026-12-02T09:00:00Z';
+  const dateFrom = '2026-11-01', dateTo = '2026-12-02';
+  const receipt = doc({employeeName:name,amount:50_000,advancePeriod:null,comment:''});
+  const data = {periodKey:period, cash:{dateFrom,dateTo,checkedAt,documents:[receipt]},
+    balance:{version:1 as const,asOf:dateTo,checkedAt,rows:[]}};
+  const accrual = {name,grossPay:100_000,dayPay:0,advance:0,fixedDeduction:0};
+  const unknown = {...accrual,name:'Несопоставленный сотрудник'};
+  const render = (accruals: (typeof accrual)[]) => renderToStaticMarkup(React.createElement(PayrollLivePayments, {
+    enabled:true, initialTab:'payments', names:accruals.map(row => row.name), periodPicker:null,
+    onEmployee:() => {}, children:null, read:{data,error:'',retry:() => {}},
+    plan:{period,approved:true,accrualsOutdated:false,accruals},
+  })).split('id="payroll-actual-payments"')[1];
+
+  const ready = render([accrual]);
+  assert.match(ready, /Осталось выдать.*50\u00a0000.*По ведомости и расходникам 1С/);
+  assert.doesNotMatch(ready, /Пока не сверен|итоговые начисления|Не удалось посчитать|Частичный итог/);
+  const partial = render([accrual, unknown]);
+  assert.match(partial, /50\u00a0000.*Частичный итог/);
+  assert.match(partial, /Не удалось посчитать остаток для 1 из 2/);
+  assert.match(partial, /Получатель или расходники не сверены с 1С/);
+  const blocked = render([unknown]);
+  assert.match(blocked, /Сумма недоступна/);
+  assert.doesNotMatch(blocked, /Частичный итог/);
+});
+
+test('the payout screen shows receipt dates, an inline 25th, and a compact overpayment', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { default: PayrollLivePayments } = await import('../app/(dashboard)/admin/payroll/PayrollLivePayments');
+  Object.assign(globalThis, { React });
+  const checkedAt = '2026-12-02T09:00:00Z', dateFrom = '2026-11-01', dateTo = '2026-12-02';
+  const astemir = 'Тохов Астемир', timur = FILM_TRAINEE_NAME, marat = 'Улубиев Марат';
+  const documents = [
+    doc({key:'cash-1:1', employeeName:astemir, employeeRef:'26a3dbc8-c37a-43fd-ab54-ff24d88c1001', documentDate:'2026-11-29', amount:50_000}),
+    doc({key:'cash-2:1', employeeName:'Назранов Тимур', employeeRef:'15e2dbc8-c37a-43fd-ab54-ff24d88c1001', documentDate:'2026-11-28', amount:58_000}),
+    doc({key:'cash-3:1', employeeName:marat, employeeRef:'830a355a-aeab-11df-8fe6-00241d5a8bc3',
+      documentDate:'2026-11-25', documentNumber:'00OF-002217', amount:10_000, advancePeriod:null, comment:''}),
+  ];
+  const accruals = [{ name:astemir,grossPay:100_000,advance:50_000 }, { name:timur,grossPay:56_084,advance:58_000 },
+    { name:marat,grossPay:10_000,advance:0 }].map(row => ({ ...row, dayPay:0, fixedDeduction:0 }));
+  const html = renderToStaticMarkup(React.createElement(PayrollLivePayments, {
+    enabled:true, initialTab:'payments', names:[astemir,timur,marat], periodPicker:null, onEmployee:() => {}, children:null,
+    read:{error:'',retry:() => {},data:{periodKey:period,cash:{dateFrom,dateTo,checkedAt,documents},
+      balance:{version:1,asOf:dateTo,checkedAt,rows:[{employeeRef:documents[0].employeeRef,
+        employeeName:astemir, organizationRef:'organization', signedMinor:-7_600_000}]}}},
+    plan:{period,approved:true,accrualsOutdated:false,accruals},
+  }));
+  const [upcoming, actual] = html.split('id="payroll-actual-payments"');
+  assert.match(upcoming, /1 декабря.*16 декабря.*25 ноября.*Отдельный график/);
+  assert.match(upcoming, /Улубиев Марат.*Выдано 10\u00a0000\u00a0₽/);
+  assert.doesNotMatch(upcoming, /<h3[^>]*>25 ноября|Нет остатка/);
+  assert.match(upcoming, /whitespace-nowrap[^>]*>Сверх расчёта 1\u00a0916\u00a0₽/);
+  assert.match(actual, /Тохов Астемир.*50\u00a0000\u00a0₽.*<time dateTime="2026-11-29"[^>]*>29 ноября/);
+  assert.doesNotMatch(actual, /Выдач: |Всего за все месяцы|76\u00a0000|Нет выдач|0,00/);
+  assert.match(actual, /<td[^>]*data-label="01.12.2026" data-empty=""[^>]*><\/td>/);
+  assert.match(actual, /data-label="Выдано за месяц"[^>]*>50\u00a0000\u00a0₽/);
+  assert.match(actual, /data-label="Осталось выдать"[^>]*>0\u00a0₽/);
 });

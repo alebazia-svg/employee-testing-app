@@ -4087,6 +4087,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     through: workspaceFinalRun ? getSavedPayrollVerifiedThrough(workspaceFinalRun.sourceSummary) : oneCShadowSource?.period.verifiedThrough,
     accruals: workspaceEmployees?.map(row => ({
       name: row.employeeName, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay,
+      approvedAccrual: Boolean(workspaceFinalRun),
       partnerPaidAmount: row.employeeName === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
       midMonthAttendance: row.employeeName === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
       fixedDeduction: row.fixedDeduction, advance: row.advance,

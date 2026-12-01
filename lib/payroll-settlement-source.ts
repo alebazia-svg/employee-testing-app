@@ -24,7 +24,8 @@ export const readPersonalPayrollSettlementSource = processCache.__moboPersonalPa
     return { cash, ledger };
   });
 
-type Result = { balance: Awaited<ReturnType<typeof getPayrollOneCBalances>> | null; cash: Awaited<ReturnType<typeof getPayrollOneCCashPayments>>; ledger: Awaited<ReturnType<typeof getPayrollOneCLedger>>; periodKey: string };
+type PriorMonth = { cash: Awaited<ReturnType<typeof getPayrollOneCCashPayments>>; ledger: Awaited<ReturnType<typeof getPayrollOneCLedger>> };
+type Result = { previousMonth?: PriorMonth; balance: Awaited<ReturnType<typeof getPayrollOneCBalances>> | null; cash: Awaited<ReturnType<typeof getPayrollOneCCashPayments>>; ledger: Awaited<ReturnType<typeof getPayrollOneCLedger>>; periodKey: string };
 const cache = new Map<string, { at: number; value: Result }>();
 const pending = new Map<string, Promise<Result>>();
 
@@ -33,10 +34,10 @@ export class PayrollSettlementReadError extends Error {
 }
 
 // Shared read-only source, not an employee-to-ADMIN HTTP call. No database writes.
-export async function readPayrollSettlementSource(periodKey: string, today: string, refresh = false, includeBalance = true): Promise<Result> {
+export async function readPayrollSettlementSource(periodKey: string, today: string, refresh = false, includeBalance = true, includePreviousMonth = false): Promise<Result> {
   const window = payrollSettlementWindow(periodKey, today);
   if (!window) throw Error('Invalid payroll period');
-  const key = `${periodKey}:${today}:${includeBalance}`;
+  const key = `${periodKey}:${today}:${includeBalance}:${includePreviousMonth}`;
   const saved = cache.get(key);
   if (!refresh && saved && Date.now() - saved.at < 300000) return saved.value;
   let task = pending.get(key);
@@ -44,11 +45,16 @@ export async function readPayrollSettlementSource(periodKey: string, today: stri
     task = (async () => {
       // Private monthly projection does not need the all-period debt report.
       const balance = includeBalance ? await getPayrollOneCBalances(today).catch(() => { throw new PayrollSettlementReadError('balances'); }) : null;
-      const cash = await getPayrollOneCCashPayments(window.dateFrom, window.dateTo)
-        .catch(() => { throw new PayrollSettlementReadError('cash'); });
-      const ledger = await getPayrollOneCLedger(window.dateFrom, window.dateTo)
-        .catch(() => { throw new PayrollSettlementReadError('accruals'); });
-      const value = { balance, cash, ledger, periodKey };
+      const previousMonthRead = includePreviousMonth && periodKey >= '2026-11'
+        ? readPreviousSettlementMonth(periodKey) : undefined;
+      const [cash, ledger, previousMonth] = await Promise.all([
+        getPayrollOneCCashPayments(window.dateFrom, window.dateTo)
+          .catch(() => { throw new PayrollSettlementReadError('cash'); }),
+        getPayrollOneCLedger(window.dateFrom, window.dateTo)
+          .catch(() => { throw new PayrollSettlementReadError('accruals'); }),
+        previousMonthRead,
+      ]);
+      const value = { balance, cash, ledger, periodKey, previousMonth };
       if (cache.size >= 24) cache.delete(cache.keys().next().value!);
       cache.set(key, { at: Date.now(), value });
       return value;
@@ -56,6 +62,17 @@ export async function readPayrollSettlementSource(periodKey: string, today: stri
     pending.set(key, task);
   }
   return task;
+}
+
+async function readPreviousSettlementMonth(period: string): Promise<PriorMonth> {
+  const [year, month] = period.split('-').map(Number);
+  const from = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10);
+  const to = new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10);
+  const [cash, ledger] = await Promise.all([
+    getPayrollOneCCashPayments(from, to).catch(() => { throw new PayrollSettlementReadError('cash'); }),
+    getPayrollOneCLedger(from, to).catch(() => { throw new PayrollSettlementReadError('accruals'); }),
+  ]);
+  return { cash, ledger };
 }
 
 let agreementCache: { date: string; checkedAt: number; value: ZalinaAgreementRead } | undefined;

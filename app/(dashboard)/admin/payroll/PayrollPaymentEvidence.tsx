@@ -1,14 +1,11 @@
 'use client';
 import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { useEffect, useState } from 'react';
-import { type PayrollBalanceRead } from '@/lib/payroll-one-c-balances';
-import { type PayrollCashRead } from '@/lib/payroll-one-c-payments';
-import { type PayrollLedgerRead } from '@/lib/payroll-one-c-ledger';
 import type { PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
-import { paymentCardSummary } from '@/lib/payroll-payment-summary';
+import { paymentCardSummary, type Evidence as PaymentEvidence } from '@/lib/payroll-payment-summary';
 export { paymentCardSummary } from '@/lib/payroll-payment-summary';
 
-export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead; agreement?: ZalinaAgreementRead | null };
+export type Evidence = PaymentEvidence & { agreement?: ZalinaAgreementRead | null };
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' }).format(value);
 const date = (value: string) => value.split('-').reverse().join('.');
 const settlementErrors = {

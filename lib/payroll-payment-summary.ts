@@ -1,10 +1,10 @@
-import { inferPayrollPlanInstallments, type PayrollPlanInput } from './payroll-upcoming-plan';
+import { cashPayrollAccrualMinor, inferPayrollPlanInstallments, type PayrollPlanInput } from './payroll-upcoming-plan';
 import { employeeSalaryBalance, type PayrollBalanceRead } from './payroll-one-c-balances';
 import { resolvePayrollSettlementIdentities, type PayrollCashRead } from './payroll-one-c-payments';
 import { payrollPostedAccrual, payrollPostedFirstPayout, type PayrollLedgerRead } from './payroll-one-c-ledger';
 import { oldestPayrollDebt } from './payroll-oldest-debt';
 import { FIRST_INFERRED_PAYROLL_PERIOD, reconcilePayrollPayments } from './payroll-payment-allocation';
-export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead };
+export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead; previousMonth?: { cash: PayrollCashRead; ledger: PayrollLedgerRead } };
 export function paymentCardSummary(data: Evidence | null, employee: string, names: string[], plan?: Omit<PayrollPlanInput, 'documents'>) {
   if (!data) return null;
   const refs = resolvePayrollSettlementIdentities(employee, names, data.periodKey, data.cash, data.balance, data.ledger?.employees);
@@ -12,13 +12,30 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   const identity = refs?.length === 1 ? refs[0] : refs;
   const balance = employeeSalaryBalance(data.balance, identity);
   if (!refs || !identity || !balance) return null;
-  const documents = data.cash.documents.filter(d => d.identityConfirmed && refs.includes(d.employeeRef.toLowerCase()));
-  const monthly = refs.length === 1 ? oldestPayrollDebt(employee, refs[0], data.periodKey, data.ledger, data.cash, balance.remainingMinor) : null;
+  const currentDocuments = data.cash.documents.filter(d => d.identityConfirmed && refs.includes(d.employeeRef.toLowerCase()));
+  const oldestDebt = refs.length === 1 ? oldestPayrollDebt(employee, refs[0], data.periodKey, data.ledger, data.cash, balance.remainingMinor) : null;
   const postedFirstPayout = payrollPostedFirstPayout(data.ledger, refs, data.periodKey);
   const postedInstallments = plan ? inferPayrollPlanInstallments(plan, data.periodKey, data.ledger, refs, postedFirstPayout) : undefined;
-  const reconciliation = reconcilePayrollPayments(employee, refs, data.cash, data.ledger, postedInstallments?.matched);
-  const assignments = reconciliation.parts;
+  const approvedAccrual = plan?.approvedAccrual ? { period: data.periodKey, amountMinor: cashPayrollAccrualMinor(plan) } : undefined;
+  const previous = data.previousMonth;
+  const previousParts = previous && reconcilePayrollPayments(employee, refs, previous.cash, previous.ledger,
+    undefined, { forwardTo: data.periodKey }).parts;
+  const previousAdvances = previous?.cash.documents.filter(document => {
+    const part = previousParts?.get(document.key);
+    return part?.period === data.periodKey && part.advance > 0;
+  }) ?? [];
+  const previousAdvanceMinor = previousAdvances.reduce((sum, document) =>
+    sum + Math.round((previousParts?.get(document.key)?.advance ?? 0) * 100), 0);
+  const carriedAdvance = previousAdvanceMinor ? { period: data.periodKey, amountMinor: previousAdvanceMinor } : undefined;
+  const reconciliation = reconcilePayrollPayments(employee, refs, data.cash, data.ledger, postedInstallments?.matched,
+    { approvedAccrual, carriedAdvance });
+  const documents = [...previousAdvances, ...currentDocuments];
+  const assignments = new Map(reconciliation.parts);
+  for (const document of previousAdvances) assignments.set(document.key, previousParts?.get(document.key) ?? null);
   const allocations = documents.map(document => ({document, parts: assignments.get(document.key)}));
+  const hasReconciledAdvance = reconciliation.complete && allocations.some(({parts}) =>
+    parts?.period === data.periodKey && parts.basis === 'inferred' && parts.advance > 0);
+  const monthly = carriedAdvance || hasReconciledAdvance && !oldestDebt?.olderDebt ? null : oldestDebt;
   const advances = allocations.reduce((sum, {parts}) => sum + (parts?.period === data.periodKey ? Math.round(parts.advance * 100) : 0), 0) / 100;
   const periodPaid = allocations.reduce((sum, {document,parts}) => sum + (parts?.period === data.periodKey ? Math.round(document.amount * 100) : 0), 0) / 100;
   // The November posting used the full month for these two employees.
