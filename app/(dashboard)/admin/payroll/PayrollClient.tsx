@@ -4087,10 +4087,12 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     through: workspaceFinalRun ? getSavedPayrollVerifiedThrough(workspaceFinalRun.sourceSummary) : oneCShadowSource?.period.verifiedThrough,
     accruals: workspaceEmployees?.map(row => ({
       name: row.employeeName, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay,
+      partnerPaidAmount: row.employeeName === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
       midMonthAttendance: row.employeeName === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
       fixedDeduction: row.fixedDeduction, advance: row.advance,
     })) ?? oneCShadowCalculation?.shadowRows.map(row => ({
       name: row.manager, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay,
+      partnerPaidAmount: row.manager === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
       midMonthAttendance: row.manager === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
       fixedDeduction: row.fixedDeduction, advance: row.advance,
     })) ?? (muhamedAttendance ? [{
@@ -4098,7 +4100,9 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
       midMonthAttendance, midMonthOnly: true as const,
     }] : []),
   };
-  const livePaymentSummary = paymentCardSummary(paymentRead.data, selectedManager ?? '', paymentNames);
+  const managerPaymentPlan = !paymentPlan.accrualsOutdated
+    ? paymentPlan.accruals.find(row => row.name === selectedManager && !('midMonthOnly' in row && row.midMonthOnly)) : undefined;
+  const livePaymentSummary = paymentCardSummary(paymentRead.data, selectedManager ?? '', paymentNames, managerPaymentPlan);
   const savedCardClassification = useMemo(() => {
     if (!settlementEvidence || settlementEvidence.source.period.periodKey !== selectedPayrollPeriodKey) return null;
     const rows: SalesRow[] = (settlementEvidence.source.sales.rows ?? []).map(row => ({...row, registrar: '', registrars: [], profitability: row.revenue ? row.grossProfit / row.revenue * 100 : 0}));
@@ -7890,6 +7894,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                   {liveWorkspace && managerCardTab === 'payments' && <PayrollPaymentEvidence
                     periodKey={selectedPayrollPeriodKey} employee={selectedManagerPayroll.manager}
                     read={paymentRead}
+                    plan={managerPaymentPlan}
                     names={savedCardRun ? savedCardRun.employeeResults.map(row => row.employeeName) : (selectedManagerSource === 'oneC' ? oneCShadowCalculation?.shadowRows ?? [] : fullPayrollRows).map(row => row.manager)}
                   />}
                   <div className={modernManagerCard && managerCardTab === 'payments' ? 'hidden' : 'grid gap-5'}>

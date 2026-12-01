@@ -27,7 +27,9 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
 }}) {
   const [tab,setTab]=useState(initialTab);
   if(!enabled)return <>{children}</>;
-  const summaries=names.map(name=>({name,value:paymentCardSummary(read.data,name,names)}));
+  const activeAccruals = plan?.period === read.data?.periodKey && !plan?.accrualsOutdated ? plan?.accruals : undefined;
+  const summaries=names.map(name=>({name,value:paymentCardSummary(read.data,name,names,
+    activeAccruals?.find(row => row.name === name && !row.midMonthOnly))}));
   const allMatched = summaries.length > 0 && summaries.every(row => row.value !== null);
   const monthlyRemaining = summaries.length ? completeSettlementTotal(summaries.map(row => ({ ...currentPayrollSettlement(row.name, row.value), remaining: paymentBalance(row.name, row.value).amount })), 'remaining') : null;
   const summaryTotal = (key: 'paid' | 'advances' | 'remaining') => summaries.reduce((sum, row) => sum + (row.value ? key === 'remaining' ? row.value.balance.remainingMinor : Math.round((key === 'paid' ? row.value.periodPaid : row.value.advances) * 100) : 0), 0) / 100;
@@ -104,6 +106,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
           allocationIssues: value?.allocationIssues,
           reconciliationIssue: value?.reconciliationIssue,
           postedFirstPayout: value?.postedFirstPayout,
+          postedInstallments: value?.postedInstallments,
           allocatedAmounts: value?.monthly ? new Map(value.monthly.currentDocuments.map(item => [item.key, item.amount])) : undefined,
         };
       },

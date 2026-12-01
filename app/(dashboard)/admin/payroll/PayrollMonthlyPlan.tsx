@@ -9,7 +9,7 @@ export function PayrollMonthlyPlan({ period, accruals, evidence, sourceError, ap
   period: string;
   accruals: Accrual[];
   sourceError?: string;
-  evidence: { asOf: string; cashCheckedAt: string; agreement: ZalinaAgreementRead | null; documentsFor: (name: string) => Pick<PayrollPlanInput, 'documents' | 'allocatedAmounts' | 'assignments' | 'allocationIssues' | 'reconciliationIssue' | 'postedFirstPayout'> } | null;
+  evidence: { asOf: string; cashCheckedAt: string; agreement: ZalinaAgreementRead | null; documentsFor: (name: string) => Pick<PayrollPlanInput, 'documents' | 'allocatedAmounts' | 'assignments' | 'allocationIssues' | 'reconciliationIssue' | 'postedFirstPayout' | 'postedInstallments'> } | null;
   approved: boolean;
   accrualsOutdated: boolean;
   through?: string;
@@ -65,24 +65,28 @@ export function PayrollMonthlyPlan({ period, accruals, evidence, sourceError, ap
           : key === 'other' && paidAmount ? `Оплата за ${earningMonth}` : row.basis,
       }];
     });
-    if (!rows.length) return [];
+    if (!rows.length && key === 'other') return [];
     const separateSchedule = key === 'other';
     const ready = rows.filter(row => row.amount !== null);
     const postedCount = ready.filter(row => row.fromOneC).length;
     const totalLabel = rows.some(row => row.forecast) ? 'Прогноз к выдаче'
-      : postedCount ? postedCount === ready.length ? 'По начислениям 1С' : 'По 1С и предыдущему расчёту'
+      : postedCount ? postedCount === ready.length ? 'По начислениям 1С' : accrualsOutdated ? 'По 1С и предыдущему расчёту' : 'По 1С и ведомости'
       : accrualsOutdated ? separateSchedule ? 'По предыдущему расчёту' : 'К выдаче по предыдущему расчёту' : undefined;
-    return [{ date, label: humanDay(date), caption: separateSchedule ? `Зарплата за ${earningMonth} · отдельный график` : undefined,
+    return [{ key, date, label: humanDay(date), caption: separateSchedule ? `Зарплата за ${earningMonth} · отдельный график` : undefined,
       wide: separateSchedule, amountLabel: separateSchedule ? 'Осталось выдать' : undefined, totalLabel, rows }];
   });
   const midMonth = plans.flatMap(({ name, plan }) => plan.midMonth ? [displayRow(name, plan.midMonth.amount, plan.midMonth.basis)] : []);
-  if (midMonth.length) dates.push({ date: `${period}-16`, label: humanDay(`${period}-16`), caption: 'За выходы текущего месяца', wide: true,
+  if (midMonth.length) dates.push({ key: 'other', date: `${period}-16`, label: humanDay(`${period}-16`), caption: 'За выходы текущего месяца', wide: true,
     amountLabel: undefined,
     totalLabel: evidence.asOf < `${period}-16` ? 'По выходам на сегодня' : undefined, rows: midMonth });
 
   const orderedDates = dates.sort((a, b) => Number(a.date < evidence.asOf) - Number(b.date < evidence.asOf)
     || a.date.localeCompare(b.date));
-  return <PayrollUpcomingPayments source={source} dates={orderedDates}
+  return <PayrollUpcomingPayments source={source} dates={orderedDates.filter(item => item.key === 'other')}
+    mainDates={dates.filter(item => item.key !== 'other')}
+    employees={plans.filter(row => !row.midMonthOnly).map(row => ({
+      name: payrollDisplayName(row.name, period), onOpen: () => onEmployee(row.name),
+    }))}
     message={!hasMonthlyAccruals ? 'Пока доступны только подтверждённые выходы к выплате 16-го.'
       : accrualsOutdated ? 'Начисления не обновились. Перед выдачей проверьте актуальную ведомость.' : undefined} />;
 }

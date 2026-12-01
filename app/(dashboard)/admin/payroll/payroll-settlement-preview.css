@@ -111,3 +111,11 @@
     background: #f5f0ea;
   }
 }
+
+.payroll-monthly-payment-table :is(th, td):not(:first-child) {
+  width: 9.5rem;
+}
+@container (max-width: 460px) {
+  .payroll-monthly-payment-table :is(th, td) { padding-inline: 6px; }
+  .payroll-monthly-payment-table :is(th, td):not(:first-child) { width: 31%; }
+}

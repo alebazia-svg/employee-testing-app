@@ -89,3 +89,30 @@ test('reads the posted first-day amount separately from the whole month across y
   ledger.allocationEvidence.movements.push({ ...movement, key: 'a2' });
   assert.match(payrollPostedFirstPayout(ledger, [ref], '2026-12').issue ?? '', /несколько движений/);
 });
+
+test('matches unmarked postings on both scheduled dates and consumes an advance exactly once', async () => {
+  const { inferPayrollPlanInstallments } = await import('../lib/payroll-upcoming-plan');
+  const worker = { name: 'Чеченова Милана', dayPay: 20_000, grossPay: 80_000, fixedDeduction: 0 };
+  const advance = payment('a', '2026-11-25', 5000, 'аванс 11.2026', '2026-11');
+  const issue = payment('first', '2026-12-01', 15_000);
+  const first = accrual('stage-1:1', '2026-12-01', 20_000, '');
+  const second = accrual('stage-2:1', '2026-12-16', 60_000, '');
+  const cash = { dateFrom: '2026-11-01', dateTo: '2026-12-16', checkedAt, documents: [advance, issue] };
+  const ledger = { dateFrom: cash.dateFrom, dateTo: cash.dateTo, checkedAt, employees: [], movementCount: 4,
+    allocationEvidence: { opening: [], movements: [withdrawal(advance), first, withdrawal(issue), second] } };
+  const noFirst = { amount: null };
+  const installments = inferPayrollPlanInstallments(worker, '2026-11', ledger, [ref], noFirst);
+  assert.deepEqual(installments.amounts, { first:20_000, second:60_000 });
+  assert.equal(installments.issues.length, 0);
+  const reconciliation = reconcilePayrollPayments(worker.name, [ref], cash, ledger, installments.matched);
+  assert.equal(reconciliation.complete, true);
+  const result = buildEmployeePaymentPlan({ ...worker, advance:5000, documents:cash.documents,
+    assignments:reconciliation.parts, postedInstallments:installments }, '2026-11', null, cash.dateTo);
+  assert.deepEqual(result.remaining, { first:0, second:6_000_000, other:0 });
+  assert.deepEqual(result.fromOneC,{first:true,second:true,other:false});
+  const ambiguous = { ...ledger, allocationEvidence:{...ledger.allocationEvidence, movements:[first, {...first,key:'competing:1'},second]} };
+  const ambiguousResult = inferPayrollPlanInstallments(worker, '2026-11', ambiguous, [ref], noFirst);
+  assert.equal(ambiguousResult.amounts.first, undefined);
+  assert.equal(ambiguousResult.amounts.second, 60_000);
+  assert.match(ambiguousResult.issues[0], /01\.12/);
+});

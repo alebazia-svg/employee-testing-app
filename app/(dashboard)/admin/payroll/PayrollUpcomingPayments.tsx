@@ -15,8 +15,56 @@ export type UpcomingPaymentRow = {
   onOpen?: () => void;
 };
 
-export function PayrollUpcomingPayments({ dates, source, message }: {
-  dates: { label: string; caption?: string; wide?: boolean; amountLabel?: string; totalLabel?: string; rows: UpcomingPaymentRow[] }[];
+type PaymentDate = { label: string; caption?: string; wide?: boolean; amountLabel?: string; totalLabel?: string; rows: UpcomingPaymentRow[] };
+type EmployeeLink = Pick<UpcomingPaymentRow, 'name' | 'onOpen'>;
+
+function MonthlyPaymentTable({ dates, employees }: { dates: PaymentDate[]; employees: EmployeeLink[] }) {
+  const perDate = dates.map(date => new Map(date.rows.map(row => [row.name, row])));
+  return <div className="mb-3 overflow-hidden rounded-xl border border-slate-200">
+    <table className="payroll-monthly-payment-table w-full border-collapse text-sm">
+      <thead className="bg-slate-50 text-xs font-semibold text-slate-700">
+        <tr><th scope="col" className="px-3 py-2 text-left">Сотрудник</th>{dates.map(date => (
+          <th key={date.label} scope="col" className="px-3 py-2 text-right">{date.label}<br />Осталось выдать</th>
+        ))}</tr>
+      </thead>
+      <tbody>{employees.map(employee => {
+        const entries = perDate.map(rows => rows.get(employee.name));
+        const warnings = [...new Set(entries.flatMap(row => row?.amount === null && row.basis ? [row.basis] : []))];
+        return <tr key={employee.name} className="border-t border-slate-100 align-top">
+          <th scope="row" className="px-3 py-1.5 text-left font-semibold">
+            {employee.onOpen ? <button data-payroll-read-action type="button" className="payroll-plan-employee text-left" onClick={employee.onOpen}>{employee.name}</button> : employee.name}
+            {warnings.map(warning => <p key={warning} className="mt-0.5 text-xs font-medium text-amber-900">{warning}</p>)}
+          </th>
+          {entries.map((row, i) => <td key={dates[i].label} className="px-3 py-1.5 text-right tabular-nums" title={row?.amount === null ? undefined : row?.basis || undefined}>
+            {!row ? <span className="text-slate-400" aria-label="Выплаты по графику нет">—</span>
+              : row.amount === null ? <span className="text-xs font-medium text-amber-900">К сверке</span>
+                : <><strong className="whitespace-nowrap">{money(row.amount)}</strong>
+                  {row.paidAmount !== undefined && <span className="block text-xs text-slate-600">Выдано {money(row.paidAmount)}</span>}
+                  {row.overpaid !== undefined && row.overpaid > 0 && <span className="block text-xs text-amber-900">Сверх расчёта {money(row.overpaid)}</span>}
+                  {row.forecast && <span className="block text-xs text-slate-600">Прогноз</span>}
+                </>}
+          </td>)}
+        </tr>;
+      })}</tbody>
+      <tfoot className="border-t bg-[#faf3ed] tabular-nums">
+        <tr><th scope="row" className="px-3 py-2 text-left">Итого к выдаче</th>{dates.map(date => {
+          const known = date.rows.filter(row => row.amount !== null);
+          const unresolved = date.rows.length - known.length;
+          return <td key={date.label} className="px-3 py-2 text-right">
+            <strong className="whitespace-nowrap">{known.length || !unresolved ? money(known.reduce((sum, row) => sum + (row.amount ?? 0), 0)) : '—'}</strong>
+            {unresolved ? <span className="block text-xs text-amber-900">{known.length ? 'Частичный итог · ' : ''}К сверке: {unresolved}</span>
+              : date.totalLabel && <span className="block text-xs text-slate-600">{date.totalLabel}</span>}
+          </td>;
+        })}</tr>
+      </tfoot>
+    </table>
+  </div>;
+}
+
+export function PayrollUpcomingPayments({ dates, mainDates, employees, source, message }: {
+  dates: PaymentDate[];
+  mainDates?: PaymentDate[];
+  employees?: EmployeeLink[];
   source: {
     status: string;
     approved: boolean;
@@ -52,6 +100,7 @@ export function PayrollUpcomingPayments({ dates, source, message }: {
         ? "mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
         : "mt-2 text-sm text-slate-700"}>{message}</p>}
     </div>
+    {employees && employees.length > 0 && mainDates && <MonthlyPaymentTable dates={mainDates} employees={employees} />}
     <div className="grid gap-3 lg:grid-cols-2">
       {dates.map(({ label, caption, wide, amountLabel, totalLabel, rows }) => {
         const ready = rows.filter(row => row.amount !== null);
