@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { type PayrollBalanceRead } from '@/lib/payroll-one-c-balances';
 import { type PayrollCashRead } from '@/lib/payroll-one-c-payments';
 import { type PayrollLedgerRead } from '@/lib/payroll-one-c-ledger';
+import type { PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import { paymentCardSummary } from '@/lib/payroll-payment-summary';
 export { paymentCardSummary } from '@/lib/payroll-payment-summary';
 
@@ -44,11 +45,11 @@ export function usePayrollPaymentEvidence(periodKey: string | null) {
   }, [periodKey, retry]);
   return { data: data?.periodKey === periodKey ? data : null, error, retry: () => setRetry(x => ({ revision: x.revision + 1, forcePeriod: periodKey ?? '' })) };
 }
-export default function PayrollPaymentEvidence({ periodKey, employee, names, read }: { periodKey: string; employee: string; names: string[]; read: ReturnType<typeof usePayrollPaymentEvidence> }) {
+export default function PayrollPaymentEvidence({ periodKey, employee, names, read, plan }: { periodKey: string; employee: string; names: string[]; read: ReturnType<typeof usePayrollPaymentEvidence>; plan?: Omit<PayrollPlanInput, 'documents'> }) {
   const { data, error } = read;
   if (error) return <section role='status' className='rounded-xl border border-amber-200 p-4'><p>{error}</p><button data-payroll-read-action type='button' className='mt-3 underline' onClick={read.retry}>Повторить проверку</button></section>;
   if (!data || data.periodKey !== periodKey) return <p role='status' className='p-4'>Проверяем выплаты в 1С…</p>;
-  const summary = paymentCardSummary(data, employee, names);
+  const summary = paymentCardSummary(data, employee, names, plan);
   if (!summary) return <p className='rounded-xl border border-amber-200 p-4'>Не удалось однозначно сопоставить сотрудника с получателем в 1С. Остаток пока не подтверждён.</p>;
   const { balance, documents, monthly } = summary;
   const current = monthly ? monthly.currentDocuments.flatMap(part => documents.filter(d => d.key === part.key).map(d => ({...d,amount:part.amount}))) : documents.filter(d => summary.assignments.get(d.key)?.period === periodKey);

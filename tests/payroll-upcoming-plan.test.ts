@@ -216,3 +216,16 @@ test('the 16th needs fresh exit evidence and cannot be inferred for a different 
   assert.equal(result.midMonth?.amount, null);
   assert.equal(result.remaining.first, 240_000);
 });
+
+test('Diana’s lender-paid Finbox commission is outside the company cash payout', () => {
+  const diana = { name:'Кумахова Диана', grossPay:108_004.12, partnerPaidAmount:95_892.62, dayPay:0 };
+  const result = plan(diana);
+  assert.equal(result.display.first, false);
+  assert.equal(result.remaining.second, 1_211_150);
+  assert.equal(displayedPayrollPayout(result.remaining.second, result.fromOneC.second), 1_200_000);
+  const cashPosting = plan({ ...diana, postedFirstPayout:{amount:12_000} });
+  assert.equal(cashPosting.remaining.second, 1_200_000);
+  const fullPosting = plan({ ...diana, postedFirstPayout:{amount:108_000} });
+  assert.equal(fullPosting.remaining.second, 1_211_150);
+  assert.match(fullPosting.reasons.join(' '), /без агентских/);
+});

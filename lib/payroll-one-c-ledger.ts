@@ -45,18 +45,28 @@ export function payrollLedgerAccrualPeriod(row: NonNullable<PayrollLedgerRead['a
 
 /** Posted accruals explicitly labelled with a salary month, not a claim that
  * the month is finalized. Never reconstruct an accrual from cash or a balance. */
-export function payrollPostedAccrual(ledger: PayrollLedgerRead | undefined, ref: string | string[], period: string) {
+export function payrollPostedAccrual(ledger: PayrollLedgerRead | undefined, ref: string | string[], period: string, firstPayoutIsMonthly = false) {
   if (!ledger?.allocationEvidence || ledger.dateFrom > `${period}-01`) return null;
   const refs = new Set((typeof ref === 'string' ? [ref] : ref).map(value => value.toLowerCase()));
   const rows = ledger.allocationEvidence.movements.filter(r => r.sign === -1
     && (typeof ref === 'string' ? r.employeeRef === ref : refs.has(r.employeeRef.toLowerCase())));
   let total = 0, found = false;
+  let firstPayoutTotal: number | null = null;
+  if (firstPayoutIsMonthly) {
+    const payout = payrollPostedFirstPayout(ledger, [...refs], period);
+    if (payout.issue) return null;
+    firstPayoutTotal = payout.amount;
+  }
   for (const row of rows) {
+    // A separately labelled monthly accrual and a full-month posting could
+    // describe the same salary. Do not combine them.
+    if (firstPayoutIsMonthly && payrollFirstPayoutPeriod(row)) continue;
     const assigned = payrollLedgerAccrualPeriod(row);
     if (!assigned) return null;
     if (assigned === period) { total += row.amountMinor; found = true; }
   }
-  return found ? total / 100 : null;
+  if (found && firstPayoutTotal !== null) return null;
+  return found ? total / 100 : firstPayoutTotal;
 }
 
 /** A posted first-day amount is its own source. It may be only one part of salary. */

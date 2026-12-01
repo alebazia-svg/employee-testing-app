@@ -23,3 +23,34 @@ test('confirmed mixed advance updates the card without changing total paid or an
   assert.equal(result?.advances,13000);assert.equal(result?.paid,23000);
   assert.equal(paymentCardSummary({...evidence,periodKey:'2026-10'},'Ахобекова Залина',['Ахобекова Залина'])?.advances,0);
 });
+
+test('November full-month postings reconcile only for the two confirmed recipients', () => {
+  const cases = [
+    { name: 'Даудова Татьяна', posted: 15000, paid: 0, expected: 15000 },
+    { name: 'Тохов Астемир', posted: 100000, paid: 50000, expected: 50000 },
+    { name: 'Кумахова Диана', posted: 15000, paid: 0, expected: null },
+  ];
+  for (const { name, posted, paid, expected } of cases) {
+    const org = 'organization';
+    const doc = {key:'paid:1', employeeRef:ref, employeeName:name, documentNumber:'paid', documentDate:'2026-11-29',
+      amount:paid, comment:'аванс 11.2026', advancePeriod:'2026-11', identityConfirmed:true};
+    const entry = {employeeRef:ref, organizationRef:org, key:'posting:1', date:'2026-12-01', sign:-1,
+      amountMinor:posted*100, kind:'asset_liability_movement', comment:'выплата на 1е число'};
+    const movements = paid ? [entry, { ...entry, key:'paid:2', date:doc.documentDate, sign:1, amountMinor:paid*100, kind:'cash_expense', comment:'' }] : [entry];
+    const monthEvidence: Evidence = {
+      periodKey:'2026-11', balance:{ ...data.balance, asOf:'2026-12-02', rows:[{ employeeRef:ref, employeeName:name, organizationRef:org, signedMinor:(paid-posted)*100 }] },
+      cash:{ ...data.cash, dateFrom:'2026-11-01', dateTo:'2026-12-02', documents:paid ? [doc] : [] },
+      ledger:{ dateFrom:'2026-11-01', dateTo:'2026-12-02', checkedAt:data.cash.checkedAt, employees:[{employeeRef:ref, employeeName:name}], movementCount:movements.length,
+        allocationEvidence:{ opening:[], movements } },
+    };
+    assert.equal(paymentCardSummary(monthEvidence,name,[name])?.verifiedRemaining,expected);
+    const laterWindow = { dateFrom:'2026-12-01', dateTo:'2027-01-02' };
+    const later: Evidence = {
+      ...monthEvidence, periodKey:'2026-12', cash:{ ...monthEvidence.cash, ...laterWindow, documents:[] },
+      ledger:{ ...monthEvidence.ledger!, ...laterWindow, allocationEvidence:{ opening:[], movements:[{ ...entry, date:'2027-01-01' }] } },
+    };
+    assert.equal(paymentCardSummary(later,name,[name])?.verifiedRemaining,null);
+    const mixed = {...monthEvidence,ledger:{...monthEvidence.ledger!, allocationEvidence:{ opening:[], movements:[...movements, {...entry,key:'extra:1',comment:'Зарплата за ноябрь'}] }}};
+    assert.equal(paymentCardSummary(mixed,name,[name])?.verifiedRemaining,null,'do not add a separate month posting to a first-day posting');
+  }
+});

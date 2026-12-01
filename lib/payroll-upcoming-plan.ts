@@ -3,6 +3,7 @@ import { FILM_TRAINEE_NAME } from './payroll-trainee';
 import { MUHAMED_SPLIT_FROM, muhamedDayRate, muhamedMidMonthAttendance } from './payroll-muhamed-schedule';
 import { MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 import { ZALINA_AGREEMENT_NAME, ZALINA_ADVANCE_MINOR, ZALINA_ISSUE_LIMIT, zalinaAgreementPart, type ZalinaAgreementRead } from './payroll-zalina-agreement';
+import { payrollLedgerAccrualPeriod, type PayrollLedgerRead } from './payroll-one-c-ledger';
 import type { PayrollCashRead } from './payroll-one-c-payments';
 
 export const FIRST_PLANNED_PERIOD = '2026-11';
@@ -15,6 +16,7 @@ export type PayrollPlanInput = {
   grossPay: number;
   dayPay: number;
   fixedDeduction: number;
+  partnerPaidAmount?: number;
   advance: number;
   documents: Document[] | null;
   midMonthAttendance?: Parameters<typeof muhamedMidMonthAttendance>[2];
@@ -23,6 +25,7 @@ export type PayrollPlanInput = {
   allocationIssues?: ReadonlyMap<string, string>;
   reconciliationIssue?: string;
   postedFirstPayout?: { amount: number | null; issue?: string };
+  postedInstallments?: ReturnType<typeof inferPayrollPlanInstallments>;
 };
 
 function paymentRule(name: string, salaryType: string | undefined, period: string, total: number, days: number) {
@@ -47,36 +50,104 @@ function paymentRule(name: string, salaryType: string | undefined, period: strin
     secondBasis: name === 'Тохов Астемир' ? 'Остаток зарплаты' : split ? 'Вторая половина' : 'Проценты и остальные начисления' };
 }
 
+type PlanAccrual = Pick<PayrollPlanInput, 'name' | 'salaryType' | 'grossPay' | 'fixedDeduction' | 'partnerPaidAmount' | 'dayPay'>;
+
+const minor = (value: number) => Math.round(value * 100);
+const cashAccrual = (input: PlanAccrual) => Math.max(0,
+  minor(input.grossPay) - minor(input.fixedDeduction) - minor(input.partnerPaidAmount ?? 0),
+);
+
+// A blank posting is usable when its exact date and amount identify a single
+// scheduled installment. Keep unrecognized postings visible for review.
+export function inferPayrollPlanInstallments(input: PlanAccrual, period: string, ledger: PayrollLedgerRead | undefined,
+  refs: readonly string[], postedFirst: NonNullable<PayrollPlanInput['postedFirstPayout']>) {
+  const matched = new Map<string, string>();
+  const amounts: Partial<Record<'first' | 'second', number>> = {};
+  const issues: string[] = [];
+  const evidence = ledger?.allocationEvidence;
+  if (!evidence || refs.length !== 1 || ledger.dateFrom > `${period}-01`
+    || input.name === MUHAMED_PAYROLL_NAME || input.name === 'Улубиев Марат') return { matched, amounts, issues };
+  const eligible = evidence.movements.filter(row => row.employeeRef === refs[0] && row.kind === 'asset_liability_movement');
+  const sameMonth = eligible.some(row => row.sign === -1 && payrollLedgerAccrualPeriod(row) === period);
+  const firstDate = nextPayrollDate(period, 1);
+  const secondDate = nextPayrollDate(period, 16);
+  const outsideSchedule = eligible.find(row => row.sign === -1 && !row.comment.trim()
+    && row.date > firstDate && row.date < secondDate);
+  if (outsideSchedule) issues.push(`Начисление от ${outsideSchedule.date.slice(8)}.${outsideSchedule.date.slice(5, 7)} в 1С проведено вне дат графика`);
+  const total = cashAccrual(input);
+  const rule = paymentRule(input.name, input.salaryType, period, total, Math.round(input.dayPay * 100));
+  const monthlyFirst = isMonthlyFirstPosting(input.name, period, rule, postedFirst.amount, total);
+  for (const [slot, day] of [['first', 1], ['second', 16]] as const) {
+    const date = nextPayrollDate(period, day);
+    const expected = slot === 'second' && postedFirst.amount !== null
+      ? monthlyFirst ? 0 : Math.max(0, total - Math.round(postedFirst.amount * 100)) : rule[slot];
+    const rows = eligible.filter(row => row.date === date);
+    const candidates = rows.filter(row => row.sign === -1 && (!row.comment.trim()
+      || (slot === 'second' && /^выплата\s+на\s+16(?:\s*[-‑–]?\s*е)?\s+число\s*[.]?$/iu.test(row.comment.trim()))));
+    if (!candidates.length) continue;
+    const [row] = candidates;
+    const duplicateMonth = sameMonth || (postedFirst.amount !== null && (slot === 'first' || monthlyFirst));
+    const openingDebt = evidence.opening.some(open => open.employeeRef === refs[0] && open.signedMinor < 0);
+    const explicitlyDated = Boolean(row.comment.trim());
+    if (rows.length !== 1 || duplicateMonth || !rule[`${slot}Basis`] || row.amountMinor <= 0
+      || (!explicitlyDated && (openingDebt || !expected || (row.amountMinor !== expected && row.amountMinor !== displayedPayrollPayout(expected, false))))) {
+      issues.push(`Начисление от ${date.slice(8)}.${date.slice(5, 7)} в 1С не сопоставилось с графиком`);
+      continue;
+    }
+    amounts[slot] = row.amountMinor / 100;
+    matched.set(row.key, period);
+  }
+  return { matched, amounts, issues };
+}
+
+function isMonthlyFirstPosting(name: string, period: string, rule: ReturnType<typeof paymentRule>, posted: number | null, draftTotal: number) {
+  if (name === MUHAMED_PAYROLL_NAME) return false;
+  return !rule.firstBasis || !rule.secondBasis || (name === 'Тохов Астемир'
+    && (period === '2026-11' || posted !== null && Math.round(posted * 100) === draftTotal));
+}
+
 export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string, agreement: ZalinaAgreementRead | null, asOf: string) {
-  const minor = (value: number) => Math.round(value * 100);
-  const draftTotal = Math.max(0, minor(input.grossPay) - minor(input.fixedDeduction));
+  const draftTotal = cashAccrual(input);
   const days = Math.max(0, minor(input.dayPay));
   const novemberMuhamed = input.name === MUHAMED_PAYROLL_NAME && period === '2026-11';
   const splitMuhamed = input.name === MUHAMED_PAYROLL_NAME && period >= MUHAMED_SPLIT_FROM;
   const draftRule = paymentRule(input.name, input.salaryType, period, draftTotal, days);
-  const postedPayout = input.postedFirstPayout?.amount == null ? null : minor(input.postedFirstPayout.amount);
+  const rawPostedPayout = input.postedFirstPayout?.amount == null ? null : minor(input.postedFirstPayout.amount);
+  const installmentSecond = input.postedInstallments?.amounts.second;
+  const cashPostingLimit = Math.max(draftTotal, displayedPayrollPayout(draftTotal, false) ?? 0);
+  const postingAboveCashAccrual = Boolean(input.partnerPaidAmount)
+    && Math.max(rawPostedPayout ?? 0, minor(installmentSecond ?? 0)) > cashPostingLimit;
+  const postedPayout = postingAboveCashAccrual ? null : rawPostedPayout;
   // Single-date schedules keep their agreed date. Astemir's entry represents
   // his monthly amount; his scheduled first part still has its agreed cap.
-  const postedIsMonthly = !novemberMuhamed && !splitMuhamed &&
-    (!draftRule.firstBasis || !draftRule.secondBasis || input.name === 'Тохов Астемир');
+  const postedIsMonthly = isMonthlyFirstPosting(input.name, period, draftRule, input.postedFirstPayout?.amount ?? null, draftTotal);
   const usePostedMonthly = postedIsMonthly && postedPayout !== null;
   const usePostedFirst = !postedIsMonthly && postedPayout !== null;
   const rule = usePostedMonthly ? paymentRule(input.name, input.salaryType, period, postedPayout, days) : draftRule;
   const planned = { first: rule.first, second: rule.second, other: rule.other };
   if (usePostedFirst && !novemberMuhamed && !splitMuhamed) {
-    planned.second = Math.max(0, planned.second - Math.max(0, postedPayout - planned.first));
+    planned.second = period === '2026-11'
+      ? Math.max(0, planned.second - Math.max(0, postedPayout - planned.first))
+      : Math.max(0, draftTotal - postedPayout);
     planned.first = postedPayout;
   }
+  const installmentFirst = input.postedInstallments?.amounts.first;
+  if (installmentFirst !== undefined && postedPayout === null) {
+    planned.first = minor(installmentFirst);
+    if (draftRule.secondBasis) planned.second = Math.max(0, draftTotal - planned.first);
+  }
+  if (installmentSecond !== undefined && !postingAboveCashAccrual) planned.second = minor(installmentSecond);
   const scheduledTotal = planned.first + planned.second + planned.other;
   const display = {
     first: Boolean(rule.firstBasis),
     second: Boolean(rule.secondBasis) && !novemberMuhamed,
     other: input.name === 'Улубиев Марат',
   };
-  const reasons: string[] = [];
+  const reasons = [...(input.postedInstallments?.issues ?? [])];
   if (input.documents === null) reasons.push('Получатель или расходники не сверены с 1С');
   if (input.reconciliationIssue) reasons.push(input.reconciliationIssue);
   if (input.postedFirstPayout?.issue) reasons.push(input.postedFirstPayout.issue);
+  if (postingAboveCashAccrual) reasons.push('Начисление 1С превышает сумму к выдаче без агентских от партнёров');
 
   let advances = 0;
   let agreementPaid = 0;
@@ -122,7 +193,9 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   if (unidentified.size && !input.reconciliationIssue) {
     const document = input.documents?.find(row => unidentified.has(row.key));
     const reason = document && input.allocationIssues?.get(document.key);
-    reasons.push(unidentified.size === 1 && reason ? reason : `Уточнить месяц выдачи в 1С · документов: ${unidentified.size}`);
+    reasons.push(unidentified.size === 1 && document
+      ? `Расходник № ${document.documentNumber} · ${reason ?? 'Уточнить месяц выдачи в 1С'}`
+      : `Уточнить месяц выдачи в 1С · документов: ${unidentified.size}`);
   }
   if (minor(input.advance) > advances + agreementPaid) reasons.push('Аванс в расчёте ещё не совпал с расходниками 1С');
 
@@ -199,7 +272,7 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   const totalForComparison = usePostedFirst && (novemberMuhamed || splitMuhamed) ? postedPayout + advances
     : novemberMuhamed ? 5_400_000 : scheduledTotal;
   const overpaid = Math.max(0, paid - totalForComparison);
-  const fromOneC = { first: usePostedFirst || usePostedMonthly, second: usePostedMonthly, other: usePostedMonthly };
+  const fromOneC = { first: usePostedFirst || usePostedMonthly || installmentFirst !== undefined, second: usePostedMonthly || installmentSecond !== undefined, other: usePostedMonthly };
   return { display, remaining, reasons, firstBasis, firstPaid, secondPaid, secondBasis: rule.secondBasis, otherBasis, otherPaid, overpaid,
     midMonth, fromOneC, firstIsForecast: projectedMidIssue > 0 && !usePostedFirst };
 }

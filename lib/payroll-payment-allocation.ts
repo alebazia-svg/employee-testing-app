@@ -16,7 +16,7 @@ function priorMonth(period: string) {
   return new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
 }
 
-export function reconcilePayrollPayments(name: string, refs: readonly string[], cash: PayrollCashRead, ledger?: PayrollLedgerRead): Reconciliation {
+export function reconcilePayrollPayments(name: string, refs: readonly string[], cash: PayrollCashRead, ledger?: PayrollLedgerRead, matchedInstallments?: ReadonlyMap<string, string>): Reconciliation {
   const documents = cash.documents.filter(document => document.identityConfirmed && refs.includes(document.employeeRef.toLowerCase()));
   const parts = new Map(documents.map(document => [document.key, payrollPaymentMonth(name, document)]));
   const issues = new Map<string, string>();
@@ -66,7 +66,7 @@ export function reconcilePayrollPayments(name: string, refs: readonly string[], 
   for (const movement of ordered) {
     if (movement.sign === -1) {
       const firstPayoutPeriod = payrollFirstPayoutPeriod(movement);
-      const period = payrollLedgerAccrualPeriod(movement) ?? firstPayoutPeriod;
+      const period = payrollLedgerAccrualPeriod(movement) ?? firstPayoutPeriod ?? matchedInstallments?.get(movement.key);
       if (!period) { blocked = true; continue; }
       if (firstPayoutPeriod) {
         if (postedFirstPayouts.has(firstPayoutPeriod)) blocked = true;
