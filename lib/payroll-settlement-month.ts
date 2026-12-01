@@ -8,7 +8,7 @@ export function payrollPaymentDateColumn(period: string, issuedOn: string): 'fir
   const next = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
   return issuedOn === `${next}-01` ? 'first' : issuedOn === `${next}-16` ? 'second' : 'other';
 }
-export type PaymentMonth = { period: string; advance: number; days: number; basis: 'document' | 'owner' | 'schedule' | 'reconciled' };
+export type PaymentMonth = { period: string; advance: number; days: number; basis: 'document' | 'owner' | 'schedule' | 'reconciled' | 'inferred' };
 // Owner-reviewed document allocations. Exact source facts identify each
 // issuance; other blank comments never inherit a month from these cases.
 // Bela's Sep 2 issuance deliberately remains unallocated across older debt.
@@ -42,6 +42,7 @@ const scheduledEmployees = new Set([
   'Атабиева Марианна', 'Жамбекова Саида', 'Даудова Татьяна', 'Улубиев Марат',
   'СтажерРозница · поклейка (09.2026)', 'Стажёр розницы · поклейка',
 ]);
+export const scheduledPayrollNames = [...scheduledEmployees, MUHAMED_PAYROLL_NAME];
 export function payrollPaymentMonth(employee: string, payment: Payment): PaymentMonth | null {
   if (!payment.identityConfirmed) return null;
   const agreement = employee === ZALINA_AGREEMENT_NAME ? zalinaAgreementPart(payment) : null;

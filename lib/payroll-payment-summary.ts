@@ -1,8 +1,8 @@
 import { employeeSalaryBalance, type PayrollBalanceRead } from './payroll-one-c-balances';
 import { resolvePayrollSettlementIdentities, type PayrollCashRead } from './payroll-one-c-payments';
-import { payrollPaymentMonth } from './payroll-settlement-month';
-import { payrollPostedAccrual, type PayrollLedgerRead } from './payroll-one-c-ledger';
+import { payrollPostedAccrual, payrollPostedFirstPayout, type PayrollLedgerRead } from './payroll-one-c-ledger';
 import { oldestPayrollDebt } from './payroll-oldest-debt';
+import { FIRST_INFERRED_PAYROLL_PERIOD, reconcilePayrollPayments } from './payroll-payment-allocation';
 export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead };
 export function paymentCardSummary(data: Evidence | null, employee: string, names: string[]) {
   if (!data) return null;
@@ -13,9 +13,18 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   if (!refs || !identity || !balance) return null;
   const documents = data.cash.documents.filter(d => d.identityConfirmed && refs.includes(d.employeeRef.toLowerCase()));
   const monthly = refs.length === 1 ? oldestPayrollDebt(employee, refs[0], data.periodKey, data.ledger, data.cash, balance.remainingMinor) : null;
-  const allocations = documents.map(document => ({document, parts: payrollPaymentMonth(employee, document)}));
+  const reconciliation = reconcilePayrollPayments(employee, refs, data.cash, data.ledger);
+  const assignments = reconciliation.parts;
+  const allocations = documents.map(document => ({document, parts: assignments.get(document.key)}));
   const advances = allocations.reduce((sum, {parts}) => sum + (parts?.period === data.periodKey ? Math.round(parts.advance * 100) : 0), 0) / 100;
   const periodPaid = allocations.reduce((sum, {document,parts}) => sum + (parts?.period === data.periodKey ? Math.round(document.amount * 100) : 0), 0) / 100;
-  return { balance, documents, monthly, accruedInOneC: payrollPostedAccrual(data.ledger, identity, data.periodKey), advances: monthly?.advances ?? advances, periodPaid: monthly?.paid ?? periodPaid, unassigned: monthly ? 0 : allocations.filter(x=>!x.parts).length,
+  const accruedInOneC = payrollPostedAccrual(data.ledger, identity, data.periodKey);
+  const postedFirstPayout = payrollPostedFirstPayout(data.ledger, refs, data.periodKey);
+  const verifiedRemaining = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD && reconciliation.complete && accruedInOneC !== null
+    ? Math.max(0, Math.round((accruedInOneC - periodPaid) * 100) / 100) : null;
+  const reconciliationIssue = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD ? reconciliation.sourceIssue : undefined;
+  return { balance, documents, monthly, assignments, allocationIssues: reconciliation.issues, reconciliationIssue, verifiedRemaining,
+    accruedInOneC, postedFirstPayout,
+    advances: monthly?.advances ?? advances, periodPaid: monthly?.paid ?? periodPaid, unassigned: monthly ? 0 : reconciliation.issues.size,
     paid: documents.reduce((s, d) => s + Math.round(d.amount * 100), 0) / 100 };
 }

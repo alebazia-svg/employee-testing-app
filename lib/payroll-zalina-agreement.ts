@@ -27,8 +27,7 @@ export function readZalinaAgreement(cash: PayrollCashRead) {
     const isZalina = document.employeeRef.toLowerCase() === ZALINA_AGREEMENT_REF
       || document.employeeName.trim() === ZALINA_AGREEMENT_NAME;
     if (isZalina && document.documentDate >= ZALINA_FIRST_ISSUE_DATE
-        && document.documentDate.endsWith('-01') && (!document.identityConfirmed
-          || (!document.advancePeriod && Math.round(document.amount * 100) === ZALINA_ADVANCE_MINOR))) {
+        && document.documentDate.endsWith('-01') && !document.identityConfirmed) {
       const [year, month] = document.documentDate.split('-').map(Number);
       uncertain.add(new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7));
     }
