@@ -1,4 +1,5 @@
 import 'server-only';
+import { readZalinaAgreement, ZALINA_FIRST_ISSUE_DATE, type ZalinaAgreementRead } from './payroll-zalina-agreement';
 import { payrollSettlementWindow } from './payroll-settlement-window';
 import { getPayrollOneCBalances, getPayrollOneCCashPayments, getPayrollOneCLedger, getPayrollOneCAdvances } from './payroll-one-c-control-source';
 import { createPayrollAdvanceCache } from './payroll-advance-cache';
@@ -49,4 +50,28 @@ export async function readPayrollSettlementSource(periodKey: string, today: stri
     pending.set(key, task);
   }
   return task;
+}
+
+let agreementCache: { date: string; checkedAt: number; value: ZalinaAgreementRead } | undefined;
+const agreementReads = new Map<string, Promise<ZalinaAgreementRead>>();
+
+export async function readPayrollAgreementHistory(cash: Result['cash'], today: string, refresh = false) {
+  if (today < ZALINA_FIRST_ISSUE_DATE || cash.dateFrom <= ZALINA_FIRST_ISSUE_DATE) {
+    return readZalinaAgreement(cash);
+  }
+  if (!refresh && agreementCache?.date === today && Date.now() - agreementCache.checkedAt < 300000) {
+    return agreementCache.value;
+  }
+  let pendingRead = agreementReads.get(today);
+  if (!pendingRead) {
+    pendingRead = getPayrollOneCCashPayments(ZALINA_FIRST_ISSUE_DATE, today)
+      .then(readZalinaAgreement)
+      .then(value => {
+        agreementCache = { date: today, checkedAt: Date.now(), value };
+        return value;
+      })
+      .finally(() => agreementReads.delete(today));
+    agreementReads.set(today, pendingRead);
+  }
+  return pendingRead;
 }

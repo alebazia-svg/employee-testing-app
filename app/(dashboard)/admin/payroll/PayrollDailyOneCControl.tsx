@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Database, RefreshCw } from 'lucide-react';
+import { PAYROLL_CONTROL_RECHECK_MS, shouldRecheckPayrollControl } from '@/lib/payroll-control-refresh';
+import { currentPayrollWorkspacePeriod } from '@/lib/payroll-workspace';
 import { requestPayrollControl } from '@/lib/payroll-control-request';
 import { Card } from '@/components/ui/card';
 import type { PayrollSalesCompactSnapshot } from '@/lib/payroll-sales-classification';
@@ -184,12 +186,14 @@ export function PayrollDailyOneCControl({
   compactWhenUnavailable = false,
   onDataChange,
   replacement,
+  hasFinalPayroll,
 }: {
   month: string;
   year: string;
   compactWhenUnavailable?: boolean;
   onDataChange?: (data: DailyControlResponse | null, state: { isStale: boolean }) => void;
   replacement?: DailyControlResponse | null;
+  hasFinalPayroll: boolean;
 }) {
   const periodKey = `${year}-${String(Number(month) + 1).padStart(2, '0')}`;
   const initialMemoryResponse = readFullResponseFromMemory(periodKey);
@@ -199,6 +203,7 @@ export function PayrollDailyOneCControl({
   const [isLoading, setIsLoading] = useState(true);
   const [actionSupplier, setActionSupplier] = useState('');
   const requestVersion = useRef(0);
+  const activeRequest = useRef<number | null>(null);
   useEffect(() => {
     if (!replacement || replacement.period.periodKey !== periodKey) return;
     requestVersion.current += 1;
@@ -214,6 +219,7 @@ export function PayrollDailyOneCControl({
   const load = useCallback(async (force = false) => {
     const version = requestVersion.current + 1;
     requestVersion.current = version;
+    activeRequest.current = version;
     setIsLoading(true);
     try {
       const query = `year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`;
@@ -226,7 +232,6 @@ export function PayrollDailyOneCControl({
           rememberFullResponse(periodKey, storedBody);
           setData(storedBody);
           setError('');
-          setIsStale(false);
           restoredStoredResponse = true;
         }
       }
@@ -276,6 +281,7 @@ export function PayrollDailyOneCControl({
       setIsStale(true);
       setError(getFriendlyLoadError(loadError));
     } finally {
+      if (activeRequest.current === version) activeRequest.current = null;
       if (requestVersion.current === version) setIsLoading(false);
     }
   }, [belongsToSelectedPeriod, month, periodKey, year]);
@@ -289,6 +295,24 @@ export function PayrollDailyOneCControl({
     void load(false);
     return () => { requestVersion.current += 1; };
   }, [belongsToSelectedPeriod, load, periodKey]);
+
+  const recheckIncomplete = useCallback(() => {
+    if (document.visibilityState !== 'visible' || activeRequest.current !== null) return;
+    const current = currentPayrollWorkspacePeriod();
+    const currentPeriod = `${current.year}-${String(Number(current.month) + 1).padStart(2, '0')}`;
+    if (shouldRecheckPayrollControl({
+      hasFinalPayroll, stale: isStale, period: periodKey, currentPeriod,
+      finalReconciled: data?.period.periodKey === periodKey && data.snapshot.finalReconciled,
+    })) void load(false);
+  }, [data?.period.periodKey, data?.snapshot.finalReconciled, hasFinalPayroll, isStale, load, periodKey]);
+  useEffect(() => {
+    const interval = window.setInterval(recheckIncomplete, PAYROLL_CONTROL_RECHECK_MS);
+    window.addEventListener('focus', recheckIncomplete);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', recheckIncomplete);
+    };
+  }, [recheckIncomplete]);
 
   useEffect(() => {
     onDataChange?.(data && (Array.isArray(data.sales.rows) || data.sales.payroll) ? data : null, { isStale });

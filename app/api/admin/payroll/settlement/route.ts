@@ -1,6 +1,6 @@
 import { requireAdminApi } from '@/lib/admin-api-auth';
 import { payrollSettlementWindow } from '@/lib/payroll-settlement-window';
-import { readPayrollSettlementSource } from '@/lib/payroll-settlement-source';
+import { readPayrollAgreementHistory, readPayrollSettlementSource } from '@/lib/payroll-settlement-source';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -14,7 +14,12 @@ export async function GET(request: Request) {
   if (!window) return Response.json({ error: 'Некорректный период проверки.' }, { status: 400 });
   const headers = { 'Cache-Control': 'no-store' };
   try {
-    return Response.json(await readPayrollSettlementSource(periodKey, today, new URL(request.url).searchParams.get('refresh') === '1'), { headers });
+    const refresh = new URL(request.url).searchParams.get('refresh') === '1';
+    const settlement = await readPayrollSettlementSource(periodKey, today, refresh);
+    const agreement = periodKey >= '2026-11'
+      ? await readPayrollAgreementHistory(settlement.cash, today, refresh).catch(() => null)
+      : null;
+    return Response.json({ ...settlement, agreement }, { headers });
   } catch {
     return Response.json({ error: 'Не удалось проверить выплаты в 1С. Суммы не заменены нулями. Попробуйте ещё раз.' }, { status: 503, headers });
   }

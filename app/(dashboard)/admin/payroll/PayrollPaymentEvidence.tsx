@@ -1,4 +1,5 @@
 'use client';
+import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { useEffect, useState } from 'react';
 import { type PayrollBalanceRead } from '@/lib/payroll-one-c-balances';
 import { type PayrollCashRead } from '@/lib/payroll-one-c-payments';
@@ -7,16 +8,16 @@ import { type PayrollLedgerRead } from '@/lib/payroll-one-c-ledger';
 import { paymentCardSummary } from '@/lib/payroll-payment-summary';
 export { paymentCardSummary } from '@/lib/payroll-payment-summary';
 
-export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead };
+export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead; agreement?: ZalinaAgreementRead | null };
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' }).format(value);
 const date = (value: string) => value.split('-').reverse().join('.');
 export function usePayrollPaymentEvidence(periodKey: string | null) {
   const [data, setData] = useState<Evidence | null>(null);
   const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
+  const [retry, setRetry] = useState({ revision: 0, forcePeriod: '' });
   useEffect(() => {
     if (!periodKey) return;
-    const refresh = () => { if (document.visibilityState === 'visible') setRetry(x => x + 1); };
+    const refresh = () => { if (document.visibilityState === 'visible') setRetry(x => ({ revision: x.revision + 1, forcePeriod: '' })); };
     const timer = window.setInterval(refresh, 5 * 60 * 1000);
     window.addEventListener('focus', refresh);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
@@ -24,13 +25,13 @@ export function usePayrollPaymentEvidence(periodKey: string | null) {
   useEffect(() => {
     const controller = new AbortController(); setData(null); setError('');
     if (!periodKey) return () => controller.abort();
-    fetch(`/api/admin/payroll/settlement?period=${encodeURIComponent(periodKey)}`, { signal: controller.signal, cache: 'no-store' })
+    fetch(`/api/admin/payroll/settlement?period=${encodeURIComponent(periodKey)}${retry.forcePeriod === periodKey ? '&refresh=1' : ''}`, { signal: controller.signal, cache: 'no-store' })
       .then(async response => { if (response.status === 401 || response.status === 403) throw new Error('SESSION_EXPIRED'); const value = await response.json(); if (!response.ok) throw new Error(value.error); return value as Evidence; })
       .then(value => { if (!controller.signal.aborted && value.periodKey === periodKey) setData(value); })
       .catch(error => { if (!controller.signal.aborted) setError(error instanceof Error && error.message === 'SESSION_EXPIRED' ? 'Вход в портал истёк или нет доступа. Обновите страницу и войдите снова.' : 'Выплаты из 1С сейчас недоступны. Повторите проверку.'); });
     return () => controller.abort();
   }, [periodKey, retry]);
-  return { data: data?.periodKey === periodKey ? data : null, error, retry: () => setRetry(x => x + 1) };
+  return { data: data?.periodKey === periodKey ? data : null, error, retry: () => setRetry(x => ({ revision: x.revision + 1, forcePeriod: periodKey ?? '' })) };
 }
 export default function PayrollPaymentEvidence({ periodKey, employee, names, read }: { periodKey: string; employee: string; names: string[]; read: ReturnType<typeof usePayrollPaymentEvidence> }) {
   const { data, error } = read;
