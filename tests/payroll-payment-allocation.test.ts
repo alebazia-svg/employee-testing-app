@@ -23,11 +23,12 @@ function accrual(key: string, date: string, amount: number, comment: string): Mo
   return { employeeRef: ref, organizationRef: 'organization', key, date, sign: -1,
     amountMinor: amount * 100, kind: 'asset_liability_movement', comment };
 }
-function reconcile(documents: Payment[], movements: Movement[], openingMinor = 0, dateTo = '2026-12-01') {
+function reconcile(documents: Payment[], movements: Movement[], openingMinor = 0, dateTo = '2026-12-01',
+  approved?: {period: string; amountMinor: number}, employee = name) {
   const cash = { dateFrom: '2026-11-01', dateTo, checkedAt, documents };
   const ledger = { dateFrom: cash.dateFrom, dateTo, checkedAt, employees: [], movementCount: movements.length,
     allocationEvidence: { opening: [{ employeeRef: ref, organizationRef: 'organization', signedMinor: openingMinor }], movements } };
-  return reconcilePayrollPayments(name, [ref], cash, ledger);
+  return reconcilePayrollPayments(employee, [ref], cash, ledger, undefined, { approvedAccrual: approved });
 }
 
 test('links both October installments and resolves an unmarked November advance', () => {
@@ -115,4 +116,60 @@ test('matches unmarked postings on both scheduled dates and consumes an advance 
   assert.equal(ambiguousResult.amounts.first, undefined);
   assert.equal(ambiguousResult.amounts.second, 60_000);
   assert.match(ambiguousResult.issues[0], /01\.12/);
+});
+
+test('a later unmarked issue reduces the approved previous month and appears as an advance', () => {
+  const zalina = 'Ахобекова Залина';
+  const first = payment('first', '2026-12-01', 10_500);
+  const early = payment('early', '2026-12-10', 30_000);
+  const end = payment('end', '2026-12-16', 75_500);
+  const approved = { period: '2026-11', amountMinor: 11_600_000 };
+  const partialPosting = accrual('a1', '2026-12-01', 10_500, 'выплата на 1е число');
+  const next = payment('next', '2026-12-19', 10_000);
+  const receipts = [first, early, end, next];
+  const result = reconcile(receipts, [partialPosting, ...receipts.map(withdrawal)], 0, '2026-12-20', approved, zalina);
+  assert.deepEqual(result.parts.get(early.key), { period: '2026-11', advance: 30_000, days: 0, basis: 'inferred' });
+  assert.equal(result.parts.get(next.key)?.period, '2026-12');
+  assert.equal(result.issues.size, 0);
+
+  const base = { name: zalina, grossPay: 116_000, dayPay: 10_500, fixedDeduction: 0, advance: 0, assignments: result.parts };
+  const agreement = { issuedPeriods: ['2026-08', '2026-09', '2026-10'], ambiguousPeriods: [] };
+  const partial = buildEmployeePaymentPlan({ ...base, documents: [first, early], postedFirstPayout: { amount: 10_500 } },
+    approved.period, agreement, '2026-12-10');
+  assert.deepEqual(partial.remaining, { first: 0, second: 7_550_000, other: 0 });
+  const closed = buildEmployeePaymentPlan({ ...base, documents: receipts }, approved.period, agreement, '2026-12-20');
+  assert.deepEqual(closed.remaining, { first: 0, second: 0, other: 0 });
+  assert.equal(closed.overpaid, 0);
+});
+
+test('Bela’s early receipt closes the sixteenth without an extra payroll posting', () => {
+  const first = payment('first', '2026-12-01', 50_000);
+  const early = payment('early', '2026-12-07', 50_000);
+  const receipts = [first, early];
+  const approved = { period: '2026-11', amountMinor: 10_000_000 };
+  const result = reconcile(receipts, receipts.map(withdrawal), 0, '2026-12-07', approved);
+  assert.equal(result.parts.get(early.key)?.advance, 50_000);
+  const fields = { name, grossPay: 100_000, dayPay: 0, fixedDeduction: 0, advance: 0, assignments: result.parts };
+  const unpaid = buildEmployeePaymentPlan({ ...fields, documents: [first] }, approved.period, null, '2026-12-02');
+  assert.deepEqual(unpaid.remaining, { first: 0, second: 5_000_000, other: 0 });
+  const closed = buildEmployeePaymentPlan({ ...fields, documents: receipts }, approved.period, null, '2026-12-07');
+  assert.deepEqual(closed.remaining, { first: 0, second: 0, other: 0 });
+  assert.equal(closed.display.second, true);
+  assert.equal(closed.firstPaid, 5_000_000);
+  assert.equal(closed.overpaid, 0);
+  const otherPeriod = reconcile(receipts, receipts.map(withdrawal), 0, '2026-12-07',
+    { period: '2026-12', amountMinor: 10_000_000 });
+  assert.equal(otherPeriod.parts.get(early.key), null);
+  const competing = reconcile(receipts, [...receipts.map(withdrawal),
+    accrual('current', '2026-12-05', 25_000, 'зарплата за декабрь')], 0, '2026-12-07', approved);
+  assert.match(competing.issues.get(early.key) ?? '', /разным месяцам/);
+});
+
+test('a known fully closed month sends the next off-schedule receipt to the following month', () => {
+  const paid = payment('paid', '2026-11-24', 100_000, 'Зарплата за 2026-11');
+  const advance = payment('advance', '2026-11-27', 10_000);
+  const result = reconcile([paid, advance], [accrual('a1', '2026-11-22', 100_000, 'зарплата за ноябрь'),
+    withdrawal(paid), withdrawal(advance)]);
+  assert.equal(result.parts.get(advance.key)?.period, '2026-12');
+  assert.equal(result.parts.get(advance.key)?.advance, 10_000);
 });

@@ -43,7 +43,7 @@ const scheduledEmployees = new Set([
   'СтажерРозница · поклейка (09.2026)', 'Стажёр розницы · поклейка',
 ]);
 export const scheduledPayrollNames = [...scheduledEmployees, MUHAMED_PAYROLL_NAME];
-export function payrollPaymentMonth(employee: string, payment: Payment): PaymentMonth | null {
+export function payrollPaymentMonth(employee: string, payment: Payment, inLookback = false): PaymentMonth | null {
   if (!payment.identityConfirmed) return null;
   const agreement = employee === ZALINA_AGREEMENT_NAME ? zalinaAgreementPart(payment) : null;
   if (agreement) return { ...agreement, basis: 'document' };
@@ -63,7 +63,7 @@ export function payrollPaymentMonth(employee: string, payment: Payment): Payment
 
   // A complete explicit salary-month comment takes priority over dates.
   const labelledMonth = /^\s*(?:зарплата|заработная плата)\s+за\s+(20\d{2})[-.](0[1-9]|1[0-2])\s*[.]?\s*$/iu.exec(payment.comment);
-  if (labelledMonth && payment.documentDate >= '2026-11-01') {
+  if (labelledMonth && (inLookback || payment.documentDate >= '2026-11-01')) {
     const period = `${labelledMonth[1]}-${labelledMonth[2]}`;
     if (period <= payment.documentDate.slice(0, 7)) return { period, advance: 0, days: 0, basis: 'document' };
   }

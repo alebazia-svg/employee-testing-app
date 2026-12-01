@@ -54,3 +54,40 @@ test('November full-month postings reconcile only for the two confirmed recipien
     assert.equal(paymentCardSummary(mixed,name,[name])?.verifiedRemaining,null,'do not add a separate month posting to a first-day posting');
   }
 });
+
+test('an advance paid after October salary closed appears only in November and reduces its plan', async () => {
+  const { buildEmployeePaymentPlan } = await import('../lib/payroll-upcoming-plan');
+  const name = 'Чеченова Милана';
+  const dateFrom = '2026-10-01', dateTo = '2026-10-31';
+  const previousWindow = { dateFrom, dateTo, checkedAt: data.cash.checkedAt };
+  const doc = (key: string, documentDate: string, amount: number, comment = '') => ({
+    ...data.cash.documents[0], key: key + ':1', documentNumber: key, documentDate, amount, comment,
+  });
+  const octoberPaid = doc('october-payment', '2026-10-22', 100_000, 'Зарплата за 2026-10');
+  const advance = doc('november-advance', '2026-10-29', 10_000);
+  const movementBase = { employeeRef: ref, organizationRef: 'organization', comment: '' };
+  const withdrawal = (document: typeof advance) => ({ ...movementBase,
+    key: document.documentNumber + ':2', date: document.documentDate, sign: 1,
+    amountMinor: document.amount * 100, kind: 'cash_expense' });
+  const movements = [{ ...movementBase, key: 'salary:1', date: '2026-10-20', sign: -1,
+    amountMinor: 10_000_000, kind: 'asset_liability_movement', comment: 'зарплата за октябрь' },
+  withdrawal(octoberPaid), withdrawal(advance)];
+  const window = { ...previousWindow, dateFrom: '2026-11-01', dateTo: '2026-11-30' };
+  const ledger = { ...window, employees: [{ employeeName: name, employeeRef: ref }], movementCount: 0,
+    allocationEvidence: { opening: [], movements: [] } };
+  const evidence: Evidence = { periodKey: '2026-11', balance: { ...data.balance, rows: [] },
+    cash: { ...window, documents: [] }, ledger,
+    previousMonth: {
+      cash: { ...previousWindow, documents: [octoberPaid, advance] },
+      ledger: { ...ledger, ...previousWindow, movementCount: movements.length, allocationEvidence: { opening: [], movements } },
+    },
+  };
+  const fields = { name, grossPay: 116_000, dayPay: 10_500, fixedDeduction: 0, advance: 0, approvedAccrual: true };
+  const summary = paymentCardSummary(evidence, name, [name], fields);
+  assert.ok(summary);
+  assert.equal(summary.advances, 10_000);
+  assert.equal(summary.periodPaid, 10_000);
+  assert.deepEqual(summary.documents.map(document => document.key), [advance.key]);
+  const plan = buildEmployeePaymentPlan({ ...fields, ...summary }, '2026-11', null, window.dateTo);
+  assert.deepEqual(plan.remaining, { first: 50_000, second: 10_550_000, other: 0 });
+});

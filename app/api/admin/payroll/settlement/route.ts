@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   const headers = { 'Cache-Control': 'no-store' };
   try {
     const refresh = new URL(request.url).searchParams.get('refresh') === '1';
-    const settlement = await readPayrollSettlementSource(periodKey, today, refresh);
+    const settlement = await readPayrollSettlementSource(periodKey, today, refresh, true, true);
     const agreement = periodKey >= '2026-11'
       ? await readPayrollAgreementHistory(settlement.cash, today, refresh).catch(() => null)
       : null;

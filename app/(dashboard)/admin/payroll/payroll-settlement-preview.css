@@ -107,15 +107,37 @@
   .payroll-fact-table-wrap .payroll-live-payments-table :is(th, td):not(:first-child) {
     text-align: right;
   }
+  .payroll-live-payments-table :is(th, td):nth-last-child(2) { border-left: 1px solid #e2e8f0; }
   .payroll-fact-table-wrap .payroll-live-payments-table tfoot {
     background: #f5f0ea;
   }
 }
 
-.payroll-monthly-payment-table :is(th, td):not(:first-child) {
-  width: 9.5rem;
+@container (max-width: 650px) {
+  .payroll-settlement-table.payroll-live-payments-table tbody td[data-empty] { display: none; }
+  .payroll-settlement-table.payroll-live-payments-table tbody td.payroll-fact-total {
+    grid-column: auto;
+    order: -1;
+    border-bottom: 1px solid #f1f5f9;
+    background: #faf8f5;
+  }
+  .payroll-settlement-table.payroll-live-payments-table tbody td.payroll-fact-total.bg-amber-50 { background: #fffbeb; }
+  .payroll-settlement-table.payroll-live-payments-table tbody td:first-child { order: -2; }
 }
+
+.payroll-monthly-payment-table { min-width: 26rem; }
+.payroll-monthly-payment-table-extra { min-width: 36rem; }
+.payroll-monthly-payment-table .payroll-schedule-column { width: 25%; }
+.payroll-monthly-payment-table-extra .payroll-schedule-column { width: 23%; }
+.payroll-monthly-payment-table-extra .payroll-separate-schedule-column { width: 18%; }
 @container (max-width: 460px) {
-  .payroll-monthly-payment-table :is(th, td) { padding-inline: 6px; }
-  .payroll-monthly-payment-table :is(th, td):not(:first-child) { width: 31%; }
+  .payroll-monthly-payment-table :is(th, td) { padding-inline: 8px; }
+  .payroll-monthly-payment-table th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: white;
+  }
+  .payroll-monthly-payment-table thead th:first-child { background: #f8fafc; }
+  .payroll-monthly-payment-table tfoot th:first-child { background: #faf3ed; }
 }
