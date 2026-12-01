@@ -596,13 +596,13 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
   // Resolve only forced one-to-one assignments. Item/fiscal proof confirms
   // that the candidate really is a receipt; it never invents a bank link.
   // Equal two-by-two alternatives remain ambiguous instead of being guessed.
-  function hasReceiptProof(context: Context, check: OneCCheck, stripUnitSuffix = false) {
+  function hasReceiptProof(context: Context, check: OneCCheck, itemsRule: 'exact' | 'without-unit-suffix' | 'same-values' = 'exact') {
     if (isAcquiringOperation(check) || check.fiscalConflict || check.fiscalState !== 'confirmed'
       || !check.items.length || !canonicalFiscalKey(check)) return false;
     const receipts = input.ofdReceipts.filter(receipt => canonicalFiscalKey(receipt) === canonicalFiscalKey(check));
     if (receipts.length !== 1) return false;
     const receipt = receipts[0];
-    const items = stripUnitSuffix
+    const items = itemsRule === 'without-unit-suffix'
       ? receipt.items.map(item => ({ ...item, name: item.name.replace(/\s*\(шт\.?\)\s*$/iu, '') }))
       : receipt.items;
     return receipt.operationType === expectedOfdOperationType(context.operationType!)
@@ -610,7 +610,7 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       && receipt.totalKopecks === check.totalKopecks
       && receipt.electronicKopecks === check.electronicKopecks
       && receipt.electronicKopecks === context.operation.amountKopecks
-      && sameItems(check.items, items);
+      && (itemsRule === 'same-values' ? sameItemValues(check.items, items) : sameItems(check.items, items));
   }
   if (!sourceFailure(input)) {
     let changed = true;
@@ -643,14 +643,17 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       && moscowDay(check.dateTime) !== moscowDay(context.operation.transactionDate)));
   if (masked.length && !sourceFailure(input) && input.orderCompetition?.bankComplete !== false && input.orderCompetition?.ofdComplete !== false) {
     const provenNative = new Set<string>();
+    const provenNativeOwners = new Set<Context>();
     for (const context of contexts) {
       if (context.candidates.length !== 1) continue;
       const { check } = context.candidates[0];
-      if (hasReceiptProof(context, check, true) && !duplicateBankKeys.has(bankOperationKey(context.operation))
-        && contexts.every(peer => peer === context || !peer.candidates.some(c => c.check.sourceRef === check.sourceRef))
-        && input.oneCChecks.filter(c => canonicalFiscalKey(c) === canonicalFiscalKey(check)).length === 1) {
-        provenNative.add(check.sourceRef);
-      }
+      if (duplicateBankKeys.has(bankOperationKey(context.operation))
+        || contexts.some(peer => peer !== context && peer.candidates.some(c => c.check.sourceRef === check.sourceRef))
+        || input.oneCChecks.filter(c => canonicalFiscalKey(c) === canonicalFiscalKey(check)).length !== 1) continue;
+      if (hasReceiptProof(context, check, 'without-unit-suffix')) provenNative.add(check.sourceRef);
+      // The exact fiscal identity also proves a receipt whose item labels differ
+      // when quantities, prices and amounts all agree.
+      if (hasReceiptProof(context, check, 'same-values')) provenNativeOwners.add(context);
     }
     for (const context of masked) {
       const laterChecksHaveOwners = context.candidates.every(({check}) => {
@@ -658,17 +661,18 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
           && peer.candidates[0].check.sourceRef === check.sourceRef
           && moscowDay(peer.operation.transactionDate) === moscowDay(check.dateTime)
           && !duplicateBankKeys.has(bankOperationKey(peer.operation)));
-        return owners.length === 1 && hasReceiptProof(owners[0], check, true);
+        return owners.length === 1 && hasReceiptProof(owners[0], check, 'without-unit-suffix');
       });
       if (!laterChecksHaveOwners) continue;
       const sameDay = context.dayCandidates.filter(({ check }) => moscowDay(check.dateTime) === moscowDay(context.operation.transactionDate));
       if (sameDay.some(({ check }) => !provenNative.has(check.sourceRef))) continue;
       const candidate = context.exactAcquiring[0];
-      if (candidate.difference > TERMINAL_FISCAL_TIME_TOLERANCE_MS) {
-        // A late 1C document can cover only one same-day payment across the shared terminal.
+      const late = candidate.difference > TERMINAL_FISCAL_TIME_TOLERANCE_MS;
+      if (late) {
+        // Only payments without independent RMK proof compete for a late acquiring receipt.
         const acquiringTerminal = context.mapping?.oneCAcquiringTerminalRef;
         const day = moscowDay(context.operation.transactionDate);
-        const competingPayment = contexts.some(peer => peer !== context
+        const competingPayment = contexts.some(peer => peer !== context && !provenNativeOwners.has(peer)
           && peer.operationType === context.operationType
           && peer.operation.amountKopecks === context.operation.amountKopecks
           && moscowDay(peer.operation.transactionDate) === day
@@ -678,7 +682,8 @@ export function reconcileTerminalFiscalMvp(input: TerminalFiscalMatchingInput): 
       }
       const key = canonicalFiscalKey(candidate.check);
       if (duplicateBankKeys.has(bankOperationKey(context.operation))
-        || contexts.some(peer => peer !== context && peer.exactAcquiring.some(c => c.check.sourceRef === candidate.check.sourceRef))
+        || contexts.some(peer => peer !== context && !(late && provenNativeOwners.has(peer))
+          && peer.exactAcquiring.some(c => c.check.sourceRef === candidate.check.sourceRef))
         || input.oneCChecks.filter(c => canonicalFiscalKey(c) === key).length !== 1
         || input.ofdReceipts.filter(r => canonicalFiscalKey(r) === key).length !== 1
         || !input.ofdReceipts.some(r => acquiringReceiptCandidate(context, candidate.check, r))) continue;

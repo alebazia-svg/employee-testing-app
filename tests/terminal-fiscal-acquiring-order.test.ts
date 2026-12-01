@@ -240,3 +240,36 @@ test('late acquiring documents can replace a contested later-day receipt only fo
   assert.notEqual(uncertain.ofdReceiptKey,canonicalKey(f.receipt));
  }
 });
+
+test('two independently matched RMK receipts leave one equal payment for the late acquiring receipt', async () => {
+ const f=realizationFiscalFixture();
+ const {data:[acquiring]}=await enrichAcquiringOrders([f.check],period,f.read);
+ const firstBank={...f.bank,rrn:'first',transactionDate:'2026-10-27T14:00:00Z'};
+ const unmatchedBank={...f.bank,rrn:'unmatched',transactionDate:'2026-10-27T14:28:00Z'};
+ const lastBank={...f.bank,rrn:'last',transactionDate:'2026-10-27T14:36:00Z'};
+ const firstCheck:OneCCheck={...acquiring,sourceRef:'rmk-first',sourceType:'sale_check',
+  cashRegisterRef:f.mapping.oneCCashRegisterRef,dateTime:'2026-10-27T14:02:00Z',fiscalDocumentNumber:'939',items:f.receipt.items};
+ const lastCheck={...firstCheck,sourceRef:'rmk-last',dateTime:'2026-10-27T14:39:00Z',fiscalDocumentNumber:'941'};
+ const firstReceipt={...f.receipt,fiscalDocumentNumber:'939',receiptAt:'2026-10-27T13:49:00Z',
+  items:f.receipt.items.map(item=>({...item,name:'Смартфон Samsung'}))};
+ const lastReceipt={...f.receipt,fiscalDocumentNumber:'941',receiptAt:'2026-10-27T14:23:00Z'};
+ const input={now:'2026-10-27T18:00:00Z',sources,orderCompetition:{bankComplete:true,ofdComplete:true},
+  mappings:[f.mapping],bankOperations:[firstBank,unmatchedBank,lastBank],
+  oneCChecks:[firstCheck,acquiring,lastCheck],ofdReceipts:[firstReceipt,f.receipt,lastReceipt]};
+
+ const [first,unmatched,last]=reconcileTerminalFiscalMvp(input).records;
+ assert.equal(first.ofdReceiptKey,canonicalKey(firstReceipt));
+ assert.equal(first.reasonCode,'OFD_ITEM_PRESENTATION_DIFFERENCE');
+ assert.equal(unmatched.reasonCode,'MATCH_CONFIRMED_LATE');
+ assert.equal(unmatched.ofdReceiptKey,canonicalKey(f.receipt));
+ assert.equal(last.ofdReceiptKey,canonicalKey(lastReceipt));
+
+ for(const changes of [
+  {ofdReceipts:[f.receipt,lastReceipt]},
+  {bankOperations:[...input.bankOperations,{...unmatchedBank,rrn:'another-unmatched',transactionDate:'2026-10-27T14:25:00Z'}]},
+  {orderCompetition:{bankComplete:false,ofdComplete:true}},
+ ]){
+  const replay=reconcileTerminalFiscalMvp({...input,...changes});
+  assert.notEqual(replay.records[1].ofdReceiptKey,canonicalKey(f.receipt));
+ }
+});
