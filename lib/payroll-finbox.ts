@@ -1,6 +1,7 @@
 export type FinboxPreview = {
   amount: string;
   accrualCount: number;
+  otherPeriods: Array<{ periodKey: string; amount: number }>;
   transfers: number;
   opening: number | null;
   closing: number | null;
@@ -9,7 +10,11 @@ export type FinboxPreview = {
   notes: string[];
 };
 
-const monthNames = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+const monthNames = [
+  ['январь', 'января'], ['февраль', 'февраля'], ['март', 'марта'], ['апрель', 'апреля'],
+  ['май', 'мая'], ['июнь', 'июня'], ['июль', 'июля'], ['август', 'августа'],
+  ['сентябрь', 'сентября'], ['октябрь', 'октября'], ['ноябрь', 'ноября'], ['декабрь', 'декабря'],
+];
 
 function dateIn(text: string): string | null {
   const iso = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
@@ -32,13 +37,20 @@ function amountIn(text: string): number | null {
 export function parseFinboxReport(text: string, periodKey: string): FinboxPreview {
   const errors: string[] = [];
   const notes: string[] = [];
-  let accrual = 0, accrualCount = 0, transfers = 0;
+  let accrual = 0, statementAccrual = 0, accrualCount = 0, transfers = 0;
+  const otherPeriods = new Map<string, number>();
   let opening: number | null = null, closing: number | null = null, closingDate: string | null = null;
   const operationDates: string[] = [];
   const seen = new Set<string>();
   const finish = (): FinboxPreview => {
-    const difference = opening !== null && closing !== null ? (opening + accrual + transfers - closing) / 100 : null;
-    return { amount: (accrual / 100).toFixed(2), accrualCount, transfers: transfers / 100, opening: opening === null ? null : opening / 100, closing: closing === null ? null : closing / 100, difference, errors: [...new Set(errors)], notes };
+    const difference = opening !== null && closing !== null ? (opening + statementAccrual + transfers - closing) / 100 : null;
+    return {
+      amount: (accrual / 100).toFixed(2), accrualCount,
+      otherPeriods: [...otherPeriods.entries()].sort(([left], [right]) => left.localeCompare(right))
+        .map(([periodKey, amount]) => ({ periodKey, amount: amount / 100 })),
+      transfers: transfers / 100, opening: opening === null ? null : opening / 100,
+      closing: closing === null ? null : closing / 100, difference, errors: [...new Set(errors)], notes,
+    };
   };
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodKey)) { errors.push('Выберите месяц зарплаты.'); return finish(); }
   if (!text.trim()) { errors.push('Вставьте таблицу Finbox целиком, с начальным и конечным остатком.'); return finish(); }
@@ -67,13 +79,21 @@ export function parseFinboxReport(text: string, periodKey: string): FinboxPrevie
     seen.add(key);
     operationDates.push(date);
     if (/начисление агентского вознаграждения/i.test(line)) {
-      const attributed = line.toLowerCase().match(/за\s+([а-яё]+)\s+(\d{4})/);
-      if (attributed) {
-        const month = monthNames.indexOf(attributed[1]) + 1;
+      statementAccrual += value;
+      const operation = cells.slice(0, -1).join(' ').toLowerCase();
+      const periodText = operation.match(/начисление агентского вознаграждения\s+за(?:\s+(.*))?$/);
+      if (periodText) {
+        const attributed = periodText[1]?.match(/^([а-яё]+)\s+(\d{4})(?!\d)/);
+        const month = attributed && monthNames.findIndex(names => names.includes(attributed[1])) + 1;
+        if (!attributed || !month) {
+          errors.push(prefix + 'не распознан месяц начисления — требуется ручная проверка.');
+          continue;
+        }
         const attributedPeriod = `${attributed[2]}-${String(month).padStart(2, '0')}`;
         if (attributedPeriod !== periodKey) {
-          if (value !== 0) errors.push(prefix + 'начисление за другой месяц — требуется ручная проверка.');
+          if (value) otherPeriods.set(attributedPeriod, (otherPeriods.get(attributedPeriod) ?? 0) + value);
           else notes.push('Нулевое начисление за другой месяц не влияет на итог.');
+          continue;
         }
       }
       accrual += value;
@@ -86,7 +106,7 @@ export function parseFinboxReport(text: string, periodKey: string): FinboxPrevie
   if (opening === null || closing === null) errors.push('Нужны начальный и конечный остатки для контрольной сверки.');
   if (closingDate && operationDates.some(date => date > closingDate!)) errors.push('Есть операции позже даты конечного остатка.');
   if (!operationDates.length) errors.push('В отчёте не найдены операции.');
-  if (accrual < 0 || accrual > 1_000_000_000) errors.push('Итог начислений вне допустимого диапазона. Проверьте отчёт.');
+  if (accrual < 0 || accrual > 1_000_000_000 || statementAccrual < 0 || statementAccrual > 1_000_000_000) errors.push('Итог начислений вне допустимого диапазона. Проверьте отчёт.');
   const result = finish();
   if (result.difference !== null && result.difference !== 0) result.errors.push('Остатки не сходятся. Возможно, таблица скопирована не полностью.');
   return result;

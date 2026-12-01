@@ -26,6 +26,25 @@ const sample = `| **Начальный остаток на 2026-08-01 (вклю�
 |27.08.2026|Начисление агентского вознаграждения (подробнее)|5 280.24|
 ||**Конечный остаток на 2026-08-31 (включая резерв):**|**13 100.60**|`;
 
+const november = `| **Дата** | **Операция** | **Сумма** |
+| :---: | --- | --- |
+| | **Начальный остаток на 2026-11-01 (включая резерв)** | **&#x20;0.31&#x20;** |
+|01.11.2026|Начисление агентского вознаграждения (подробнее)|12 440.00|
+|02.11.2026|Начисление агентского вознаграждения (подробнее)|1 512.96|
+|03.11.2026|Начисление агентского вознаграждения (подробнее)|7 425.76|
+|04.11.2026|Начисление агентского вознаграждения (подробнее)|5 736.64|
+|07.11.2026|Начисление агентского вознаграждения (подробнее)|6 004.56|
+|08.11.2026|Начисление агентского вознаграждения (подробнее)|4 623.98|
+|09.11.2026|Начисление агентского вознаграждения (подробнее)|4 200.00|
+|10.11.2026|Начисление агентского вознаграждения (подробнее)|6 780.00|
+|10.11.2026|Перечисление на карту (Детали)|-41 944.00|
+|11.11.2026|Начисление агентского вознаграждения за Октябрь 2026 (подробнее)|11 580.00|
+|20.11.2026|Начисление агентского вознаграждения (подробнее)|19 845.09|
+|22.11.2026|Начисление агентского вознаграждения (подробнее)|13 226.16|
+|24.11.2026|Начисление агентского вознаграждения (подробнее)|12 849.28|
+|26.11.2026|Начисление агентского вознаграждения (подробнее)|1 248.19|
+||**Конечный остаток на 2026-11-30 (включая резерв):**|**65 528.93**|`;
+
 describe('Finbox paste-only payroll preview', () => {
   it('reconciles the August example in kopecks without treating transfers as advances', () => {
     const result = parseFinboxReport(sample, '2026-08');
@@ -38,6 +57,43 @@ describe('Finbox paste-only payroll preview', () => {
     assert.equal(result.difference, 0);
     assert.equal(result.notes.length, 1);
   });
+  it('reconciles Diana’s full November statement and includes only November earnings', () => {
+    const result = parseFinboxReport(november, '2026-11');
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.amount, '95892.62');
+    assert.equal(result.accrualCount, 12);
+    assert.deepEqual(result.otherPeriods, [{ periodKey: '2026-10', amount: 11580 }]);
+    assert.equal(result.transfers, -41944);
+    assert.equal(result.closing, 65528.93);
+    assert.equal(result.difference, 0);
+  });
+  it('keeps credits and corrections for other periods in the statement reconciliation', () => {
+    const result = parseFinboxReport(`Начальный остаток на 2026-01-01	80
+02.01.2026	Начисление агентского вознаграждения за январь 2026	100
+02.01.2026	Начисление агентского вознаграждения за декабрь 2025	60
+03.01.2026	Начисление агентского вознаграждения за декабрь 2025	-10
+03.01.2026	Начисление агентского вознаграждения за ноябрь 2025	25
+Конечный остаток на 2026-01-31	255`, '2026-01');
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.amount, '100.00');
+    assert.equal(result.accrualCount, 1);
+    assert.equal(result.difference, 0);
+    assert.deepEqual(result.otherPeriods, [
+      { periodKey: '2025-11', amount: 25 }, { periodKey: '2025-12', amount: 50 },
+    ]);
+  });
+  it('blocks an unrecognizable attribution even when the full statement reconciles', () => {
+    for (const attribution of ['Окт 2026', 'Октябрь', '10.2026', '']) {
+      const result = parseFinboxReport(november.replace('Октябрь 2026 (подробнее)', attribution), '2026-11');
+      assert.equal(result.difference, 0);
+      assert.match(result.errors.join(' '), /Строка 13: не распознан месяц начисления/);
+    }
+  });
+  it('requires other month lines to reconcile the pasted full statement', () => {
+    const result = parseFinboxReport(november.split('\n').filter(line => !line.includes('Октябрь')).join('\n'), '2026-11');
+    assert.equal(result.difference, -11580);
+    assert.match(result.errors.join(' '), /Остатки не сходятся/);
+  });
   it('accepts browser TSV, decimal commas and narrow spaces', () => {
     const tsv = sample.split('\n').filter(line => !line.includes('---')).map(line => line.replace(/^\||\|$/g, '').replaceAll('|', '\t')).join('\r\n').replaceAll('.', ',').replace(/(\d{2}),(\d{2}),(\d{4})/g, '$1.$2.$3').replaceAll(' ', ' ');
     assert.equal(parseFinboxReport(tsv, '2026-08').amount, '85373.06');
@@ -49,7 +105,6 @@ describe('Finbox paste-only payroll preview', () => {
     ['missing closing', sample.split('\n').slice(0, -1).join('\n'), '2026-08'],
     ['missing movement', sample.replace(/\|05\.08\.2026[^\n]+\n/, ''), '2026-08'],
     ['unknown movement', sample.replace('Перечисление на карту', 'Неизвестная операция'), '2026-08'],
-    ['prior month nonzero', sample.replace('(подробнее)|0|', '(подробнее)|10|'), '2026-08'],
     ['positive transfer', sample.replace('-55 554.00', '55 554.00'), '2026-08'],
     ['bad money', sample.replace('9 408.72', '9 408.721'), '2026-08'],
     ['invalid date', sample.replace('27.08.2026', '32.08.2026'), '2026-08'],

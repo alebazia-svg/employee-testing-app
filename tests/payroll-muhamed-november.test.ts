@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mergeMuhamedPayrollDays as merge, MUHAMED_DAY_NAME as name } from '../lib/payroll-muhamed-day-source';
 import { buildPayrollEmployeeDirectory, buildFullPayrollRow, buildEmptyManagerSummary, getPayrollAttendanceConfig } from '../lib/payroll-calculation-engine';
+import { validatePayrollCompensationSnapshot } from '../lib/payroll-compensation';
+import { MUHAMED_NOVEMBER_ADJUSTMENT_LABEL } from '../lib/payroll-muhamed-schedule';
 import { prepareDailyPayrollInputs } from '../lib/payroll-daily-calculation';
 import { createPayrollAttendanceSnapshotPayload, readPayrollAttendanceSnapshotPayload } from '../lib/payroll-attendance-snapshot';
 import { payrollDraftComparisonFingerprint, payrollDraftDifferences } from '../lib/payroll-draft';
@@ -25,7 +27,7 @@ test('November 1 owner confirmation pays 2000 without inventing a QR or changing
  const input={periodKey:'2026-11',throughDate:'2026-11-01',appUsers:[user],formSummaries:[other],sources:[]};const before=structuredClone(input);
  const result=merge(input);assert.deepEqual(input,before);assert.deepEqual(result.formSummaries.find(r=>r.employee===other.employee),other);
  assert.deepEqual(result.sources[0].appDates,[]);assert.deepEqual(result.sources[0].ownerConfirmedDates,['2026-11-01']);
- assert.equal(calc().row.dayPay,2000);assert.equal(calc().row.netPay,1500);assert.equal(calc().row.comment,'keep');
+ assert.equal(calc().row.dayPay,2000);assert.equal(calc().row.advance,500);assert.equal(calc().row.comment,'keep');
  assert.equal(calc().directory[name].agreedDays,undefined);
  assert.deepEqual(calc().directory['Тохов Астемир'],buildPayrollEmployeeDirectory([],'2026-10')['Тохов Астемир']);
 });
@@ -88,4 +90,34 @@ test('December changes only Muhamed’s day rate to 2400 and preserves November'
   assert.equal(december[name].dayRate, 2400);
   assert.equal(december[name].qrDaysRequired, true);
   assert.deepEqual(december['Тохов Астемир'], november['Тохов Астемир']);
+});
+
+
+test('November statement includes the approved 54,000 ₽ and records the adjustment separately', () => {
+  const days = Array.from({ length: 22 }, (_, i) => day(`2026-11-${String(i + 2).padStart(2, '0')}`));
+  const { directory, manual } = calc(days);
+  const row = buildFullPayrollRow(buildEmptyManagerSummary(directory[name]), { ...manual[name], advance: '24000' }, directory);
+  assert.equal(row.workedDays, 23);
+  assert.equal(row.dayPay, 46_000);
+  assert.equal(row.managementAdjustment, 8_000);
+  assert.equal(row.grossPay, 54_000);
+  assert.equal(row.netPay, 30_000);
+
+  const calculationDetails = [
+    { component: 'Оплата по дням', amount: 46_000 },
+    { component: MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, amount: 8_000 },
+    { component: 'Аванс', amount: -24_000 },
+    { component: 'Начислено за месяц', amount: 54_000 },
+    { component: 'К выплате', amount: 30_000 },
+  ];
+  const saved = { ...row, employeeName: name, oneTimeBonus: 0, calculationDetails };
+  assert.doesNotThrow(() => validatePayrollCompensationSnapshot([saved], [], '2026-11', row));
+  assert.throws(() => validatePayrollCompensationSnapshot([
+    { ...saved, calculationDetails: calculationDetails.filter(detail => detail.component !== MUHAMED_NOVEMBER_ADJUSTMENT_LABEL) },
+  ], [], '2026-11', row));
+
+  const december = buildPayrollEmployeeDirectory([], '2026-12');
+  const later = buildFullPayrollRow(buildEmptyManagerSummary(december[name]), manual[name], december);
+  assert.equal(later.managementAdjustment, undefined);
+  assert.equal(later.grossPay, 55_200);
 });
