@@ -1,3 +1,5 @@
+import { MUHAMED_NOVEMBER_ACCRUAL, MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, muhamedNovemberAdjustment } from './payroll-muhamed-schedule';
+import { MUHAMED_DAY_NAME } from './payroll-muhamed-day-source';
 import { FILM_TRAINEE_PERIOD, isFilmTrainee, getPayrollServicePercent } from './payroll-trainee';
 
 export const PAYROLL_COMPENSATION_VERSION = 'payroll-accessory-fixed-rate-v3';
@@ -130,6 +132,10 @@ function validatePayrollCalculationDetails(row: Record<string, unknown>, bonuses
     add('Премия', 'fixedBonus', true);
   } else if (row.salaryType === 'purchase_daily') {
     add('Оплата по дням', 'dayPay');
+    if (periodKey === '2026-11' && row.employeeName === MUHAMED_DAY_NAME) {
+      const adjustment = muhamedNovemberAdjustment(MUHAMED_NOVEMBER_ACCRUAL, row.workedDays, amount('dayPay'));
+      if (adjustment) expected.push({ component: MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, amount: adjustment });
+    }
   } else if (row.salaryType === 'purchase_manager') {
     add('Оплата по дням', 'dayPay');
     add('Закупки 1,75%', 'purchasePercentAmount');

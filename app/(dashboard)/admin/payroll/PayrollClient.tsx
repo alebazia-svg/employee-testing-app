@@ -1,7 +1,7 @@
 'use client';
 
 import { MUHAMED_DAY_NAME, MUHAMED_DAY_FROM } from '@/lib/payroll-muhamed-day-source';
-import { MUHAMED_SPLIT_FROM } from '@/lib/payroll-muhamed-schedule';
+import { MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, MUHAMED_SPLIT_FROM } from '@/lib/payroll-muhamed-schedule';
 
 import { useAdminNavigationAttention } from '@/components/AdminNavigationAttention';
 import { payrollIndividualNote, withPayrollIndividualNote } from '@/lib/payroll-individual-note';
@@ -804,7 +804,7 @@ function getPayrollPortalGroupTone(salaryType: string) {
 function getPayrollPortalBasePay(row: FullPayrollRow) {
   if (row.salaryType === 'fixed_salary') return row.fixedSalary;
   if (row.salaryType === 'vl_percent') return row.minimumGuaranteeAdjustment ?? 0;
-  return row.dayPay;
+  return row.dayPay + (row.managementAdjustment ?? 0);
 }
 
 function getPayrollPortalPerformancePay(row: FullPayrollRow) {
@@ -4112,6 +4112,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
       belaBase: savedCardEmployee.calculationDetails.find(d => d.component === 'Начисление 12%')?.base ?? 0,
       belaPercentAmount: savedCardEmployee.calculationDetails.find(d => d.component === 'Начисление 12%')?.amount ?? 0,
       minimumGuaranteeAdjustment: savedCardEmployee.calculationDetails.find(d => d.component === 'Доплата до минимальной зарплаты')?.amount ?? 0,
+      managementAdjustment: savedCardEmployee.calculationDetails.find(d => d.component === MUHAMED_NOVEMBER_ADJUSTMENT_LABEL)?.amount ?? 0,
       oneTimeBonus: (savedCardEmployee.adjustments ?? []).filter(a => a.type === 'ONE_TIME_BONUS').reduce((s,a) => s+a.amount,0),
     } as FullPayrollRow : (selectedManagerSource === 'oneC' ? oneCShadowCalculation?.shadowRows : fullPayrollRows)?.find((summary) => summary.manager === selectedManager) ?? null,
     [savedCardEmployee, fullPayrollRows, oneCShadowCalculation, selectedManager, selectedManagerSource],
@@ -5325,8 +5326,9 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
 
       if (row.salaryType === 'purchase_daily') {
         push('Оплата по дням', row.workedDays, `${row.workedDays ?? 0} × ${row.dayRate}`, row.dayPay);
+        if (row.managementAdjustment) push(MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, null, '', row.managementAdjustment);
         pushBonuses();
-        push('Начислено за месяц', null, 'оплата за отработанные дни + разовые премии', row.grossPay);
+        push('Начислено за месяц', null, `оплата за отработанные дни${row.managementAdjustment ? ' + доплата по решению руководителя' : ''} + разовые премии`, row.grossPay);
         if (row.advance) push('Аванс', row.advance, 'вычитается после начисления зарплаты', -row.advance);
         push('К выплате', row.grossPay, getSalaryFormulaLabel(row.salaryType, selectedPayrollPeriodKey, row.manager), row.netPay, row.comment);
         return rowsForEmployee;
@@ -6178,7 +6180,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
             ? row.belaPercentAmount ?? 0
             : 0;
       const basePay = row.salaryType === 'fixed_salary' ? row.fixedSalary : row.dayPay;
-      const specialPay = row.salaryType === 'purchase_manager' ? row.purchaseTargetAdjustment : row.salaryType === 'vl_percent' ? row.minimumGuaranteeAdjustment ?? 0 : 0;
+      const specialPay = row.salaryType === 'purchase_manager' ? row.purchaseTargetAdjustment : row.salaryType === 'vl_percent' ? row.minimumGuaranteeAdjustment ?? 0 : row.managementAdjustment ?? 0;
       const additionalPay = row.fixedBonus + (row.oneTimeBonus ?? 0) + row.agentCreditCommission;
       return {
         employeeName: row.manager,
@@ -7821,7 +7823,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                       <h2 className='break-words text-[22px] font-bold leading-tight text-slate-900'>{payrollDisplayName(selectedManagerPayroll.manager, selectedPayrollPeriodKey)}</h2>
                       <p className='mt-1 text-sm text-slate-500'>{months[Number(month)]} {year} · {getPayrollWorkbookGroup(selectedManagerPayroll.salaryType)} · {selectedManagerPayroll.position}</p>
                       {selectedManagerSource === 'oneC' && (
-                        <p className='mt-2 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800'>{selectedManagerPayroll.salaryType === 'purchase_daily' ? selectedPayrollPeriodKey >= '2026-11' ? 'Начислено за отработанные дни' : 'Согласованное начисление за месяц' : 'Автоматический расчёт по данным 1С'}</p>
+                        <p className='mt-2 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800'>{selectedManagerPayroll.salaryType === 'purchase_daily' ? selectedPayrollPeriodKey >= '2026-11' && !selectedManagerPayroll.managementAdjustment ? 'Начислено за отработанные дни' : 'Согласованное начисление за месяц' : 'Автоматический расчёт по данным 1С'}</p>
                       )}
                       {savedCardEmployee && <p className='mt-2 text-xs text-slate-500'>Утверждённая ведомость №{savedCardRun?.runNumber}</p>}
                       {!savedCardEmployee && (selectedManagerStatus.status !== 'OK' || selectedManagerPayroll.payrollStatus !== 'OK' || selectedManagerPayroll.payrollReasons.length > 0) && (
@@ -7968,6 +7970,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                               ] : selectedManagerPayroll.salaryType === 'purchase_daily' ? [
                                 ['Дни × ставка', `${selectedManagerPayroll.workedDays ?? '—'} × ${formatMoney(selectedManagerPayroll.dayRate)}`],
                                 ['Оплата по дням', formatMoney(selectedManagerPayroll.dayPay)],
+                                ...(selectedManagerPayroll.managementAdjustment ? [[MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, formatMoney(selectedManagerPayroll.managementAdjustment)]] : []),
                               ] : isFilmTrainee(selectedManagerPayroll.manager) ? [
                                 ['Услуги · 70% выручки', formatMoney(selectedManagerPayroll.filmBonus)],
                                 ['Правило на период обучения', 'Все услуги; товары и материалы без начисления'],

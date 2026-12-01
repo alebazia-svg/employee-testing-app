@@ -1,3 +1,11 @@
+export const MUHAMED_NOVEMBER_ACCRUAL = 54_000;
+export const MUHAMED_NOVEMBER_ADJUSTMENT_LABEL = 'Доплата по решению руководителя';
+
+export function muhamedNovemberAdjustment(agreedAccrual: number | undefined, workedDays: unknown, dayPay: number) {
+  return agreedAccrual !== undefined && typeof workedDays === 'number' && Number.isInteger(workedDays)
+    && workedDays > 0 && workedDays <= 30 ? agreedAccrual - dayPay : 0;
+}
+
 export const MUHAMED_SPLIT_FROM = '2026-12';
 export const MUHAMED_DAY_RATE_FROM_DECEMBER = 2400;
 

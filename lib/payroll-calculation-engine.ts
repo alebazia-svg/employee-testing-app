@@ -1,4 +1,4 @@
-import { muhamedDayRate } from './payroll-muhamed-schedule';
+import { MUHAMED_NOVEMBER_ACCRUAL, muhamedDayRate, muhamedNovemberAdjustment } from './payroll-muhamed-schedule';
 import type { PayrollAttendanceSourceSummary } from '@/lib/payroll-attendance-snapshot';
 import { type PayrollAdvanceDocument } from '@/lib/payroll-one-c-advances';
 import { getBelaMinimum, getPayrollBonusTotal, getRetailAccessoryTier, isBelaBaseEmployee, payrollMoney, type PayrollBonus } from '@/lib/payroll-compensation';
@@ -98,6 +98,7 @@ export type PayrollEmployee = {
   dayRate?: number;
   agreedDays?: number;
   qrDaysRequired?: boolean;
+  agreedMonthlyAccrual?: number;
   activeFromPeriod?: string;
   activeThroughPeriod?: string;
 };
@@ -141,6 +142,7 @@ export type FullPayrollRow = BonusManagerSummary & {
   belaPercentAmount?: number;
   minimumGuaranteeAdjustment?: number;
   oneTimeBonus?: number;
+  managementAdjustment?: number;
   payrollDepartment: string;
   position: string;
   salaryType: SalaryType;
@@ -287,6 +289,7 @@ export function buildPayrollEmployeeDirectory(users: PayrollDirectoryUser[], per
   const directory: Record<string, PayrollEmployee> = { ...payrollEmployees };
   if (periodKey >= '2026-11') directory['Кумыков Мухаммед'] = {
     ...directory['Кумыков Мухаммед'], dayRate: muhamedDayRate(periodKey), qrDaysRequired: true,
+    ...(periodKey === '2026-11' ? { agreedMonthlyAccrual: MUHAMED_NOVEMBER_ACCRUAL } : {}),
   };
   if (useAgreedDays && periodKey === '2026-10') directory['Кумыков Мухаммед'] = {
     ...directory['Кумыков Мухаммед'], agreedDays: 16,
@@ -316,6 +319,8 @@ export function buildPayrollEmployeeDirectory(users: PayrollDirectoryUser[], per
       salary: salaryType === 'fixed_salary' ? user.payrollFixedSalary ?? 0 : undefined,
       dayRate: existing?.dayRate,
       qrDaysRequired: existing?.qrDaysRequired,
+      ...(salaryType === 'purchase_daily' && existing?.agreedMonthlyAccrual !== undefined
+        ? { agreedMonthlyAccrual: existing.agreedMonthlyAccrual } : {}),
       agreedDays: salaryType === 'purchase_daily' ? existing?.agreedDays : undefined,
       activeFromPeriod: user.payrollRuleFrom ?? existing?.activeFromPeriod,
       activeThroughPeriod: user.payrollRuleThrough ?? existing?.activeThroughPeriod,
@@ -684,7 +689,8 @@ export function buildFullPayrollRow(summary: BonusManagerSummary, manual: Payrol
   const dayPay = workedDays === null ? 0 : workedDays * dayRate;
   const salesBonus = salaryRule === 'belaPercent' || salaryRule === 'daily' ? 0 : salaryType === 'wholesale_percent' ? summary.wholesaleBonus : summary.totalBonus;
   const disciplineBonus = salaryRule === 'standard' && lateCount !== null && lateCount <= 3 ? 3000 : 0;
-  const grossPay = dayPay + salesBonus + disciplineBonus + agentCreditCommission;
+  const managementAdjustment = muhamedNovemberAdjustment(employee.agreedMonthlyAccrual, workedDays, dayPay);
+  const grossPay = dayPay + managementAdjustment + salesBonus + disciplineBonus + agentCreditCommission;
   const netPay = grossPay - advance;
   const payrollReasons = [
     !dayPayNotRequired && workedDays === null ? 'Не заполнены отработанные дни' : '',
@@ -715,6 +721,7 @@ export function buildFullPayrollRow(summary: BonusManagerSummary, manual: Payrol
     daysSource: manual?.source ?? 'manual',
     dayRate,
     dayPay,
+    ...(managementAdjustment ? { managementAdjustment } : {}),
     salesBonus,
     disciplineBonus,
     grossPay,

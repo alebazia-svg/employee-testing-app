@@ -4,6 +4,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { parseFinboxReport } from '@/lib/payroll-finbox';
 
 const money = (value: number) => value.toLocaleString('ru-RU', { style: 'currency', currency: 'RUB' });
+const formatMonth = (periodKey: string) => new Date(`${periodKey}-01T12:00:00`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
 
 export function PayrollFinboxImport({ periodKey, currentAmount, disabled, onApply }: {
   periodKey: string;
@@ -17,7 +18,7 @@ export function PayrollFinboxImport({ periodKey, currentAmount, disabled, onAppl
   const [applied, setApplied] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const preview = useMemo(() => checked ? parseFinboxReport(text, periodKey) : null, [checked, text, periodKey]);
-  const monthLabel = new Date(`${periodKey}-01T12:00:00`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+  const monthLabel = formatMonth(periodKey);
   function close() { setOpen(false); setText(''); setChecked(false); trigger.current?.focus(); }
   return (
     <section aria-label='Отчёт Finbox: агентские Дианы' className='min-w-0 rounded-lg border border-border bg-slate-50/60 p-3 sm:p-4'>
@@ -38,6 +39,9 @@ export function PayrollFinboxImport({ periodKey, currentAmount, disabled, onAppl
             <p className='text-xs text-slate-500'>Агентские за выбранный месяц · {preview.accrualCount} начислений</p>
             <p className='mt-1 text-2xl font-bold text-slate-900'>{money(Number(preview.amount))}</p>
             <p className='mt-2 text-sm text-slate-600'>Остатки сошлись. Перечисления {money(Math.abs(preview.transfers))} не вычитаются из агентских.</p>
+            {preview.otherPeriods.map(({ periodKey: otherPeriod, amount }) => (
+              <p key={otherPeriod} className='mt-2 text-sm text-slate-600'>В расчёт зарплаты за выбранный месяц не включено {money(amount)} ({formatMonth(otherPeriod)}).</p>
+            ))}
             <p className='mt-2 text-sm text-slate-600'>Заменит текущее значение {currentAmount.trim() ? money(Number(currentAmount.replace(',', '.'))) : '«не заполнено»'}. Повторная вставка не прибавляет сумму ещё раз.</p>
             {preview.notes.map((note, i) => <p key={i} className='mt-2 text-xs text-slate-500'>{note}</p>)}
           </div>}
