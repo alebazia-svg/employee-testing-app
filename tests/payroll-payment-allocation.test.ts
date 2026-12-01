@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { PayrollCashRead } from '../lib/payroll-one-c-payments';
+import { payrollPostedFirstPayout, type PayrollLedgerRead } from '../lib/payroll-one-c-ledger';
+import { reconcilePayrollPayments } from '../lib/payroll-payment-allocation';
+import { buildEmployeePaymentPlan } from '../lib/payroll-upcoming-plan';
+
+type Payment = PayrollCashRead['documents'][number];
+type Movement = NonNullable<PayrollLedgerRead['allocationEvidence']>['movements'][number];
+const ref = 'employee';
+const name = 'Кештова Бэла';
+const checkedAt = '2026-12-01T10:00:00Z';
+
+function payment(number: string, documentDate: string, amount: number, comment = '', advancePeriod: string | null = null): Payment {
+  return { key: number + ':4', employeeRef: ref, employeeName: name, documentNumber: number, documentDate,
+    amount, comment, advancePeriod, identityConfirmed: true };
+}
+function withdrawal(document: Payment): Movement {
+  return { employeeRef: ref, organizationRef: 'organization', key: document.documentNumber + ':2', date: document.documentDate,
+    sign: 1, amountMinor: document.amount * 100, kind: 'cash_expense', comment: '' };
+}
+function accrual(key: string, date: string, amount: number, comment: string): Movement {
+  return { employeeRef: ref, organizationRef: 'organization', key, date, sign: -1,
+    amountMinor: amount * 100, kind: 'asset_liability_movement', comment };
+}
+function reconcile(documents: Payment[], movements: Movement[], openingMinor = 0, dateTo = '2026-12-01') {
+  const cash = { dateFrom: '2026-11-01', dateTo, checkedAt, documents };
+  const ledger = { dateFrom: cash.dateFrom, dateTo, checkedAt, employees: [], movementCount: movements.length,
+    allocationEvidence: { opening: [{ employeeRef: ref, organizationRef: 'organization', signedMinor: openingMinor }], movements } };
+  return reconcilePayrollPayments(name, [ref], cash, ledger);
+}
+
+test('links both October installments and resolves an unmarked November advance', () => {
+  const first = payment('a', '2026-11-01', 39500);
+  const late = payment('b', '2026-11-04', 60500);
+  const advance = payment('c', '2026-11-11', 58000);
+  const movements = [withdrawal(advance), withdrawal(late), accrual('a1', '2026-11-01', 100000, 'Проценты за окт'), withdrawal(first)];
+  const result = reconcile([first, late, advance], movements);
+  assert.equal(result.parts.get(late.key)?.period, '2026-10');
+  assert.equal(result.parts.get(late.key)?.advance, 0);
+  assert.equal(result.parts.get(advance.key)?.period, '2026-11');
+  assert.equal(result.parts.get(advance.key)?.advance, 58000);
+  assert.equal(result.issues.size, 0);
+  assert.deepEqual(reconcile([advance, late, first], movements.reverse()).parts, result.parts);
+
+  const base = { name, grossPay: 56084, dayPay: 0, fixedDeduction: 0, advance: 0, documents: [first, late, advance], assignments: result.parts };
+  const november = buildEmployeePaymentPlan(base, '2026-11', null, '2026-12-01');
+  assert.equal(november.remaining.first, 0);
+  assert.equal(november.overpaid, 191600);
+  const december = buildEmployeePaymentPlan(base, '2026-12', null, '2026-12-01');
+  assert.equal(december.remaining.first, 5608400);
+  assert.equal(december.overpaid, 0);
+});
+
+test('keeps an explicit month and applies the same inference in the next month', () => {
+  const explicit = payment('a', '2026-11-12', 5000, 'аванс 11.2026', '2026-11');
+  const regular = payment('b', '2026-12-01', 5000);
+  const next = payment('c', '2026-12-09', 6000, 'Аванс');
+  const result = reconcile([explicit, regular, next], [withdrawal(explicit), withdrawal(regular), withdrawal(next),
+    accrual('a1', '2026-11-30', 10000, 'зарплата за ноябрь')], 0, '2026-12-10');
+  assert.equal(result.parts.get(explicit.key)?.basis, 'document');
+  assert.equal(result.parts.get(regular.key)?.period, '2026-11');
+  assert.equal(result.parts.get(next.key)?.period, '2026-12');
+  assert.equal(result.parts.get(next.key)?.advance, 6000);
+});
+
+test('does not guess between two outstanding months or with a broken source join', () => {
+  const document = payment('a', '2026-11-14', 5000);
+  const movements = [accrual('a1', '2026-11-01', 5000, 'Проценты за окт'), accrual('a2', '2026-11-12', 6000, 'зарплата за ноябрь')];
+  const ambiguous = reconcile([document], [...movements, withdrawal(document)]);
+  assert.equal(ambiguous.parts.get(document.key), null);
+  assert.match(ambiguous.issues.get(document.key) ?? '', /разным месяцам/);
+  const mismatched = reconcile([document], [...movements, { ...withdrawal(document), amountMinor: 400000 }]);
+  assert.equal(mismatched.complete, false);
+  assert.match(mismatched.issues.get(document.key) ?? '', /не совпали/);
+  assert.match(mismatched.sourceIssue ?? '', /не совпали/);
+  const plan = buildEmployeePaymentPlan({ name, grossPay: 25000, dayPay: 0, fixedDeduction: 0,
+    advance: 0, documents: [document], assignments: mismatched.parts, allocationIssues: mismatched.issues }, '2026-11', null, '2026-12-01');
+  assert.match(plan.reasons[0], /не совпали/);
+});
+
+test('reads the posted first-day amount separately from the whole month across year rollover', () => {
+  const movement = accrual('a1', '2027-01-01', 116_000, 'выплата на 1е число\n\n');
+  const ledger = { dateFrom: '2026-12-01', dateTo: '2027-01-01', checkedAt, employees: [], movementCount: 1,
+    allocationEvidence: { opening: [], movements: [movement] } };
+  assert.equal(payrollPostedFirstPayout(ledger, [ref], '2026-12').amount, 116_000);
+  assert.equal(payrollPostedFirstPayout(ledger, [ref], '2026-11').amount, null);
+  assert.equal(payrollPostedFirstPayout(ledger, ['another-recipient'], '2026-12').amount, null);
+  ledger.allocationEvidence.movements.push({ ...movement, key: 'a2' });
+  assert.match(payrollPostedFirstPayout(ledger, [ref], '2026-12').issue ?? '', /несколько движений/);
+});

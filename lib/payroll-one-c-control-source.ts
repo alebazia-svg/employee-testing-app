@@ -5,7 +5,9 @@ import { parsePayrollBalanceResponse } from './payroll-one-c-balances';
 import { readOneCRuntimeEnv } from '@/lib/one-c-env';
 import { ASTEMIR_ONE_C_IDENTITY } from '@/lib/payroll-purchase-suppliers';
 import type { PayrollSupplierSettlement } from '@/lib/payroll-purchase-suppliers';
-import { parsePayrollAdvanceResponse } from '@/lib/payroll-one-c-advances';
+import { matchPayrollAdvanceEmployee, parsePayrollAdvanceResponse } from '@/lib/payroll-one-c-advances';
+import { FIRST_INFERRED_PAYROLL_PERIOD, reconcilePayrollPayments } from './payroll-payment-allocation';
+import { payrollPaymentMonth, scheduledPayrollNames } from './payroll-settlement-month';
 
 export async function getPayrollOneCBalances(asOf: string) {
   const result = await requestOneC('/payroll-balance', new URLSearchParams({ as_of: asOf, limit: '5000' }));
@@ -25,10 +27,38 @@ export async function getPayrollOneCCashPayments(dateFrom: string, dateTo: strin
   return parsePayrollCashResponse(result.data, dateFrom, dateTo, result.checkedAt);
 }
 
-export async function getPayrollOneCAdvances(periodKey: string, dateFrom: string, dateTo: string) {
+export async function getPayrollOneCAdvances(periodKey: string, dateFrom: string, dateTo: string, infer = false) {
   const result = await requestOneC('/payroll-cash-payments', new URLSearchParams({ date_from: dateFrom, date_to: dateTo, limit: '5000' }));
   if (!result.ok) throw new Error(result.error || 'Не удалось проверить авансы в 1С.');
-  return parsePayrollAdvanceResponse(result.data, { periodKey, dateFrom, dateTo, checkedAt: result.checkedAt });
+  const read = parsePayrollAdvanceResponse(result.data, { periodKey, dateFrom, dateTo, checkedAt: result.checkedAt });
+  if (!infer || periodKey < FIRST_INFERRED_PAYROLL_PERIOD) return read;
+  const cash = parsePayrollCashResponse(result.data, dateFrom, dateTo, result.checkedAt);
+  const nameFor = (document: typeof cash.documents[number]) => document.employeeName.trim().toLowerCase() === 'татьяна'
+    ? 'Даудова Татьяна'
+    : matchPayrollAdvanceEmployee({ ...document, periodKey }, scheduledPayrollNames) ?? document.employeeName;
+  const candidates = cash.documents.filter(document => document.identityConfirmed && !payrollPaymentMonth(nameFor(document), document));
+  if (!candidates.length) return read;
+  const ledger = await getPayrollOneCLedger(dateFrom, dateTo).catch(() => null);
+  if (!ledger?.allocationEvidence) {
+    return { ...read, issues: [...read.issues, 'Не удалось прочитать начисления 1С для сверки расходников. Повторите проверку.'] };
+  }
+  const documents = [...read.documents];
+  const issues = new Set(read.issues);
+  const namesByRef = new Map(candidates.map(document => [document.employeeRef.toLowerCase(), nameFor(document)]));
+  for (const [ref, name] of namesByRef) {
+    const allocation = reconcilePayrollPayments(name, [ref], cash, ledger);
+    for (const document of candidates.filter(row => row.employeeRef.toLowerCase() === ref)) {
+      const part = allocation.parts.get(document.key);
+      if (!part) {
+        issues.add(`Расходник ${document.documentNumber} · ${document.employeeName}: ${allocation.issues.get(document.key)}.`);
+        continue;
+      }
+      if (part.period !== periodKey || part.basis !== 'inferred') continue;
+      issues.delete(`Расходник ${document.documentNumber}: уточните месяц аванса в комментарии.`);
+      documents.push({ ...document, periodKey, amount: part.advance });
+    }
+  }
+  return { ...read, documents, issues: [...issues] };
 }
 
 type OneCReadResult<T> = {

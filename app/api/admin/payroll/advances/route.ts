@@ -4,6 +4,7 @@ import { requireAdminApi } from '@/lib/admin-api-auth';
 import { prisma } from '@/lib/prisma';
 import { getPayrollOneCAdvances } from '@/lib/payroll-one-c-control-source';
 import type { PayrollAdvanceRead } from '@/lib/payroll-one-c-advances';
+import { FIRST_INFERRED_PAYROLL_PERIOD } from '@/lib/payroll-payment-allocation';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -24,7 +25,8 @@ export async function GET(request: Request) {
   // snapshots are never changed by this independent read-only 1C source.
   const end = new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10);
   const dateTo = end < today ? end : today;
-  const where = { periodKey_kind_dateFrom_dateTo: { periodKey, kind: 'ADVANCES_V1', dateFrom, dateTo: end } };
+  const infer = periodKey >= FIRST_INFERRED_PAYROLL_PERIOD;
+  const where = { periodKey_kind_dateFrom_dateTo: { periodKey, kind: infer ? 'ADVANCES_RECONCILED_V1' : 'ADVANCES_V1', dateFrom, dateTo: end } };
   try {
     const saved = await prisma.payrollOneCControlSnapshot.findUnique({ where });
     const cached = saved?.payload as PayrollAdvanceRead | undefined;
@@ -35,7 +37,7 @@ export async function GET(request: Request) {
     let task = pending.get(periodKey);
     if (!task) {
       task = (async () => {
-        const data = await getPayrollOneCAdvances(periodKey, dateFrom, dateTo);
+        const data = await getPayrollOneCAdvances(periodKey, dateFrom, dateTo, infer);
         const contentHash = createHash('sha256').update(JSON.stringify({ documents: data.documents, issues: data.issues })).digest('hex');
         const values = { payload: data as unknown as Prisma.InputJsonValue, payloadVersion: 1, contentHash, sourceCheckedAt: new Date(data.checkedAt) };
         await prisma.payrollOneCControlSnapshot.upsert({ where,

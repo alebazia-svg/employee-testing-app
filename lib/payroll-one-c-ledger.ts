@@ -4,7 +4,7 @@ export type PayrollLedgerRead = { dateFrom: string; dateTo: string; checkedAt: s
   employees: { employeeRef: string; employeeName: string }[]; movementCount: number;
   allocationEvidence?: {
     opening: { employeeRef: string; organizationRef: string; signedMinor: number }[];
-    movements: { employeeRef: string; organizationRef: string; key: string; date: string; sign: number; amountMinor: number; kind: string; comment: string }[];
+    movements: { employeeRef: string; organizationRef: string; key: string; date: string; occurredAt?: string; sign: number; amountMinor: number; kind: string; comment: string }[];
   } };
 const object = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('PAYROLL_LEDGER_SHAPE');
@@ -57,6 +57,24 @@ export function payrollPostedAccrual(ledger: PayrollLedgerRead | undefined, ref:
     if (assigned === period) { total += row.amountMinor; found = true; }
   }
   return found ? total / 100 : null;
+}
+
+/** A posted first-day amount is its own source. It may be only one part of salary. */
+export function payrollFirstPayoutPeriod(row: NonNullable<PayrollLedgerRead['allocationEvidence']>['movements'][number]) {
+  if (!row.date.endsWith('-01') || row.kind !== 'asset_liability_movement'
+    || !/^выплата\s+на\s+1(?:\s*[-‑–]?\s*е)?\s+число\s*[.]?$/iu.test(row.comment.trim())) return null;
+  const [year, month] = row.date.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
+}
+
+export function payrollPostedFirstPayout(ledger: PayrollLedgerRead | undefined, refs: readonly string[], period: string) {
+  const rows = ledger?.allocationEvidence?.movements.filter(row => refs.includes(row.employeeRef)
+    && payrollFirstPayoutPeriod(row) === period) ?? [];
+  if (!rows.length) return { amount: null, issue: undefined };
+  if (rows.length !== 1 || rows[0].sign !== -1 || rows[0].amountMinor < 0) {
+    return { amount: null, issue: 'Проверьте начисление на 1-е: в 1С несколько движений или есть сторно' };
+  }
+  return { amount: rows[0].amountMinor / 100, issue: undefined };
 }
 const amount = (v: unknown) => {
   if (typeof v !== 'number' || !Number.isSafeInteger(Math.round(v * 100)) || Math.abs(v * 100 - Math.round(v * 100)) > 0.00001) throw new Error('PAYROLL_LEDGER_AMOUNT');
@@ -116,7 +134,12 @@ export function parsePayrollLedgerResponse(value: unknown, dateFrom: string, dat
   return { dateFrom, dateTo, checkedAt, movementCount: seen.size,
     allocationEvidence: {
       opening: (p.opening as Record<string, unknown>[]).map(r => ({employeeRef: String(r.employee_ref).toLowerCase(), organizationRef: String(r.organization_ref), signedMinor: amount(r.balance_signed)})),
-      movements: (p.movements as Record<string, unknown>[]).map(r => ({employeeRef: String(r.employee_ref).toLowerCase(), organizationRef: String(r.organization_ref), key: `${r.document_ref}:${r.line_number}`, date: new Date(timestamp(r.period)).toISOString().slice(0,10), sign: Number(r.sign), amountMinor: amount(r.amount), kind: String(r.document_kind ?? ''), comment: String(r.accrual_document_comment ?? '')})),
+      movements: (p.movements as Record<string, unknown>[]).map(r => {
+        const occurredAt = new Date(timestamp(r.period)).toISOString();
+        return {employeeRef: String(r.employee_ref).toLowerCase(), organizationRef: String(r.organization_ref),
+          key: `${r.document_ref}:${r.line_number}`, date: occurredAt.slice(0,10), occurredAt,
+          sign: Number(r.sign), amountMinor: amount(r.amount), kind: String(r.document_kind ?? ''), comment: String(r.accrual_document_comment ?? '')};
+      }),
     },
     employees: [...employees].map(([employeeRef, employeeName]) => ({ employeeRef, employeeName })) };
 }

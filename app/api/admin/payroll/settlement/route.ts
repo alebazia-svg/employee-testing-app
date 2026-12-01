@@ -1,6 +1,6 @@
 import { requireAdminApi } from '@/lib/admin-api-auth';
 import { payrollSettlementWindow } from '@/lib/payroll-settlement-window';
-import { readPayrollAgreementHistory, readPayrollSettlementSource } from '@/lib/payroll-settlement-source';
+import { PayrollSettlementReadError, readPayrollAgreementHistory, readPayrollSettlementSource } from '@/lib/payroll-settlement-source';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -20,7 +20,8 @@ export async function GET(request: Request) {
       ? await readPayrollAgreementHistory(settlement.cash, today, refresh).catch(() => null)
       : null;
     return Response.json({ ...settlement, agreement }, { headers });
-  } catch {
-    return Response.json({ error: 'Не удалось проверить выплаты в 1С. Суммы не заменены нулями. Попробуйте ещё раз.' }, { status: 503, headers });
+  } catch (error) {
+    const source = error instanceof PayrollSettlementReadError ? error.source : null;
+    return Response.json({ source, error: 'Не удалось проверить выплаты в 1С.' }, { status: 503, headers });
   }
 }

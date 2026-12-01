@@ -28,6 +28,10 @@ type Result = { balance: Awaited<ReturnType<typeof getPayrollOneCBalances>> | nu
 const cache = new Map<string, { at: number; value: Result }>();
 const pending = new Map<string, Promise<Result>>();
 
+export class PayrollSettlementReadError extends Error {
+  constructor(public readonly source: 'balances' | 'cash' | 'accruals') { super(source); }
+}
+
 // Shared read-only source, not an employee-to-ADMIN HTTP call. No database writes.
 export async function readPayrollSettlementSource(periodKey: string, today: string, refresh = false, includeBalance = true): Promise<Result> {
   const window = payrollSettlementWindow(periodKey, today);
@@ -39,9 +43,11 @@ export async function readPayrollSettlementSource(periodKey: string, today: stri
   if (!task) {
     task = (async () => {
       // Private monthly projection does not need the all-period debt report.
-      const balance = includeBalance ? await getPayrollOneCBalances(today) : null;
-      const cash = await getPayrollOneCCashPayments(window.dateFrom, window.dateTo);
-      const ledger = await getPayrollOneCLedger(window.dateFrom, window.dateTo);
+      const balance = includeBalance ? await getPayrollOneCBalances(today).catch(() => { throw new PayrollSettlementReadError('balances'); }) : null;
+      const cash = await getPayrollOneCCashPayments(window.dateFrom, window.dateTo)
+        .catch(() => { throw new PayrollSettlementReadError('cash'); });
+      const ledger = await getPayrollOneCLedger(window.dateFrom, window.dateTo)
+        .catch(() => { throw new PayrollSettlementReadError('accruals'); });
       const value = { balance, cash, ledger, periodKey };
       if (cache.size >= 24) cache.delete(cache.keys().next().value!);
       cache.set(key, { at: Date.now(), value });

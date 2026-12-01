@@ -13,13 +13,16 @@ export function currentPayrollSettlement(employeeName: string, summary: {
   periodPaid: number; advances: number; unassigned: number;
   balance: { remainingMinor: number; creditMinor: number };
   monthly?: { remaining: number; accrued?: number } | null;
+  verifiedRemaining?: number | null;
+  reconciliationIssue?: string;
   accruedInOneC?: number | null;
 } | null): CurrentPayrollSettlement {
   return {
     employeeName,
     paid: summary && !summary.unassigned ? summary.periodPaid : null,
     advance: summary ? summary.advances : null,
-    remaining: summary?.monthly?.remaining ?? (summary && summary.balance.remainingMinor === 0 && summary.balance.creditMinor === 0 ? 0 : null),
+    remaining: summary?.reconciliationIssue ? null : summary?.monthly?.remaining ?? summary?.verifiedRemaining
+      ?? (summary && summary.balance.remainingMinor === 0 && summary.balance.creditMinor === 0 ? 0 : null),
     totalDebt: summary ? summary.balance.remainingMinor / 100 : null,
     accruedInOneC: summary?.monthly?.accrued ?? summary?.accruedInOneC ?? null,
   };

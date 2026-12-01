@@ -67,3 +67,47 @@
 @container (max-width: 590px) {
   .payroll-settlement-table tbody { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 10px; }
 }
+.payroll-payment-review .payroll-plan-date-heading strong {
+  font-size: clamp(20px, 2.6cqi, 25px);
+  color: #433123;
+}
+.payroll-payment-review .payroll-payment-jump,
+.payroll-preview-comparison {
+  gap: 6px;
+  padding-inline: 9px;
+  border: 1px solid #e8dfd7;
+  border-radius: 7px;
+  color: #70472e;
+  text-decoration: none;
+}
+.payroll-payment-review .payroll-payment-jump:hover,
+.payroll-preview-comparison:hover {
+  background: #faf3ed;
+  color: #583823;
+}
+.payroll-payment-review .payroll-plan-employee:hover {
+  color: #70472e;
+  text-decoration: none;
+}
+.payroll-payment-review-action > span {
+  flex: none;
+  font-size: 15px;
+}
+.payroll-fact-table-wrap .payroll-live-payments-table {
+  font-variant-numeric: tabular-nums;
+}
+@container (min-width: 651px) {
+  .payroll-fact-table-wrap {
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+  }
+  .payroll-fact-table-wrap .payroll-live-payments-table :is(th, td) {
+    padding-inline: 8px;
+  }
+  .payroll-fact-table-wrap .payroll-live-payments-table :is(th, td):not(:first-child) {
+    text-align: right;
+  }
+  .payroll-fact-table-wrap .payroll-live-payments-table tfoot {
+    background: #f5f0ea;
+  }
+}

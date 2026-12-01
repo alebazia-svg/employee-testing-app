@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildEmployeePaymentPlan, nextPayrollDate, type PayrollPlanInput } from '../lib/payroll-upcoming-plan';
+import { buildEmployeePaymentPlan, displayedPayrollPayout, nextPayrollDate, type PayrollPlanInput } from '../lib/payroll-upcoming-plan';
 import { readZalinaAgreement, type ZalinaAgreementRead } from '../lib/payroll-zalina-agreement';
 import { payrollPaymentMonth } from '../lib/payroll-settlement-month';
 import type { PayrollCashRead } from '../lib/payroll-one-c-payments';
+import { MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from '../lib/payroll-payment-breakdown';
 
 const period = '2026-11';
 const asOf = '2026-11-30';
@@ -32,6 +33,20 @@ test('standard schedule keeps exits on 1st, rest on 16th and consumes an advance
   assert.deepEqual(plan({ documents: [ordinaryAdvance, ordinaryAdvance], advance: 12_000 }).remaining,
     { first: 0, second: 5_387_457, other: 0 });
   assert.equal(nextPayrollDate('2026-12', 1), '2027-01-01');
+});
+
+test('only preliminary payouts use the cash thresholds within each thousand', () => {
+  assert.equal(displayedPayrollPayout(null, false), null);
+  assert.equal(displayedPayrollPayout(0, false), 0);
+  assert.equal(displayedPayrollPayout(5_487_457, false), 5_500_000);
+  assert.equal(displayedPayrollPayout(24_406_600, false), 24_400_000);
+  assert.equal(displayedPayrollPayout(8_023_700, false), 8_050_000);
+  assert.equal(displayedPayrollPayout(8_005_700, false), 8_000_000);
+  assert.equal(displayedPayrollPayout(8_019_999, false), 8_000_000);
+  assert.equal(displayedPayrollPayout(8_020_000, false), 8_050_000);
+  assert.equal(displayedPayrollPayout(8_079_999, false), 8_050_000);
+  assert.equal(displayedPayrollPayout(8_080_000, false), 8_100_000);
+  assert.equal(displayedPayrollPayout(5_487_457, true), 5_487_457);
 });
 
 test('owner exceptions settle Astemir, Muhamed, Diana, Bela and Tatyana on their dates', () => {
@@ -88,10 +103,55 @@ test('missing history, competing receipts and unverified advances require review
   assert.match(plan(fields, duplicate).reasons.join(), /Проверьте расходники/);
   const unlabelled = readZalinaAgreement({ documents: [doc({ advancePeriod: null, comment: '' })],
     dateFrom: '2026-11-01', dateTo: '2026-12-01', checkedAt: '' });
-  assert.deepEqual(unlabelled, { issuedPeriods: [], ambiguousPeriods: [period] });
+  assert.deepEqual(unlabelled, { issuedPeriods: [], ambiguousPeriods: [] });
   assert.match(plan(fields, null).reasons.join(), /не загрузилась/);
   assert.match(plan({ advance: 100 }).reasons.join(), /не совпал/);
   assert.match(plan({ documents: [doc({ advancePeriod: null, comment: 'уточнить' })] }).reasons.join(), /Уточнить месяц/);
+});
+
+test('one unmarked receipt covers the first-day plan without changing its classification', () => {
+  const receipt = doc({ amount: 45_500, advancePeriod: null, comment: '' });
+  const agreement = readZalinaAgreement({ documents: [receipt], dateFrom: '2026-11-01', dateTo: '2026-12-01', checkedAt: '' });
+  assert.deepEqual(agreement, { issuedPeriods: [], ambiguousPeriods: [] });
+  assert.equal(payrollPaymentMonth('Ахобекова Залина', receipt)?.advance, 0);
+  const fields = { name: 'Ахобекова Залина', grossPay: 110_836.26, dayPay: 10_500, documents: [receipt] };
+  assert.deepEqual(plan(fields, agreement).remaining, { first: 0, second: 6_533_626, other: 0 });
+  assert.equal(plan(fields, agreement).firstPaid, 4_550_000);
+  assert.deepEqual(plan({ ...fields, documents: [{ ...receipt, amount: 20_500 }] }, agreement).remaining,
+    { first: 1_500_000, second: 7_533_626, other: 0 });
+  assert.deepEqual(plan(fields, agreement).reasons, []);
+  const postedPayout = { amount: 45_500 };
+  assert.deepEqual(plan({ ...fields, postedFirstPayout: postedPayout }, null).remaining,
+    { first: 0, second: 6_533_626, other: 0 });
+  const completed = { issuedPeriods: ['2026-11', '2026-12', '2027-01'], ambiguousPeriods: ['2027-02'] };
+  assert.equal(plan({ ...fields, documents: [] }, completed, '2027-02').remaining.first, 1_050_000);
+  assert.deepEqual(plan({ ...fields, documents: [] }, completed, '2027-02').reasons, []);
+});
+
+test('a later unmarked extra reduces the second part by the exact amount already paid', () => {
+  const basic = doc({ amount: 10_800, advancePeriod: null, documentDate: '2027-01-01', comment: '' });
+  const extra = doc({ ...basic, amount: 10_000, key: 'cash:2' });
+  const result = plan({ documents: [basic, extra, extra] }, emptyAgreement, '2026-12');
+  assert.deepEqual(result.remaining, { first: 0, second: 4_507_457, other: 0 });
+  assert.equal(result.firstPaid, 2_080_000);
+});
+
+test('posted 1C salaries replace draft amounts, while the agreed dates and advance treatment are respected', () => {
+  const liana = plan({ name: 'Хурзокова Лиана', grossPay: 110_336.26, postedFirstPayout: { amount: 116_000 },
+    documents: [doc({ amount: 116_000, advancePeriod: null, comment: '' })] });
+  assert.equal(liana.remaining.first, 0);
+  assert.equal(liana.overpaid, 0);
+  assert.equal(liana.fromOneC.first, true);
+  const marianna = plan({ name: 'Атабиева Марианна', grossPay: 30_000, postedFirstPayout: { amount: 50_000 } });
+  assert.equal(marianna.remaining.first, 5_000_000);
+  const tatyana = plan({ name: 'Даудова Татьяна', grossPay: 14_000, postedFirstPayout: { amount: 15_000 } });
+  assert.equal(tatyana.display.first, false);
+  assert.equal(tatyana.remaining.second, 1_500_000);
+  const previousAdvance = doc({ key: 'cash:2', employeeRef: MUHAMED_ONE_C_REF, amount: 24_000, documentDate: '2026-11-20' });
+  const muh = plan({ name: MUHAMED_PAYROLL_NAME, grossPay: 46_000, postedFirstPayout: { amount: 30_000 }, advance: 24_000,
+    documents: [previousAdvance, doc({ employeeRef: MUHAMED_ONE_C_REF, amount: 30_000, advancePeriod: null, comment: '' })] });
+  assert.equal(muh.remaining.first, 0);
+  assert.equal(muh.overpaid, 0);
 });
 
 test('Bela only deducts the part applied to this month by the existing ledger reconciliation', () => {
