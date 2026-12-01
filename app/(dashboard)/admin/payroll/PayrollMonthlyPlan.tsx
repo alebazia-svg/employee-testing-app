@@ -80,7 +80,7 @@ export function PayrollMonthlyPlan({ period, accruals, evidence, sourceError, ap
     amountLabel: undefined,
     totalLabel: evidence.asOf < `${period}-16` ? 'По выходам на сегодня' : undefined, rows: midMonth });
 
-  const orderedDates = dates.sort((a, b) => Number(a.date < evidence.asOf) - Number(b.date < evidence.asOf)
+  const orderedDates = [...dates].sort((a, b) => Number(a.date < evidence.asOf) - Number(b.date < evidence.asOf)
     || a.date.localeCompare(b.date));
   return <PayrollUpcomingPayments source={source} dates={orderedDates.filter(item => item.key === 'other')}
     mainDates={dates.filter(item => item.key !== 'other')}

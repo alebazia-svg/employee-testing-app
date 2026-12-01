@@ -229,3 +229,18 @@ test('Diana’s lender-paid Finbox commission is outside the company cash payout
   assert.equal(fullPosting.remaining.second, 1_211_150);
   assert.match(fullPosting.reasons.join(' '), /без агентских/);
 });
+
+
+test('the payout table keeps the first before the sixteenth after the first date passes', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { PayrollMonthlyPlan } = await import('../app/(dashboard)/admin/payroll/PayrollMonthlyPlan');
+  Object.assign(globalThis, { React });
+  const html = renderToStaticMarkup(React.createElement(PayrollMonthlyPlan, {
+    period:'2026-11', approved:true, accrualsOutdated:false, onEmployee:() => {},
+    accruals:[{name:'Чеченова Милана',grossPay:65_000,dayPay:10_000,advance:0,fixedDeduction:0}],
+    evidence:{asOf:'2026-12-02',cashCheckedAt:'2026-12-02T09:00:00Z',agreement:null,documentsFor:() => ({documents:[]})},
+  }));
+  const header = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'));
+  assert.match(header, /1 декабря 2026 г\..*16 декабря 2026 г\./);
+});
