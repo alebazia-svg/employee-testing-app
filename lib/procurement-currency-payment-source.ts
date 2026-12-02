@@ -8,6 +8,7 @@ import {attachSettlementOrderLinks} from './procurement-settlement-payment-link'
 import { parseOneCDateTime } from './one-c-date';
 import { attachRegisterPaymentBasis } from './procurement-register-payment-basis';
 import { hasConfirmedPaymentBasis } from './procurement-payment-basis';
+import { confirmedHeaderOrderRefs, paymentKey } from './procurement-confirmed-payment';
 import {manualPaymentLinks} from './procurement-manual-payment-links';
 
 export type SupplierCurrencyPaymentRow = {
@@ -143,7 +144,7 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
       : []);
   const missingOrderRefs = new Set<string>();
   let combined=[...payments,...rubPayments];
-  // Fetch only order anchors of requests whose RUB/USDT RKO lacks a header basis.
+  // Verify order anchors for settlement matching and retained payment identities.
   // This supplements, rather than replaces, the original document fingerprint.
   if(input.plans?.length){
     const now=new Date(),from=input.from;
@@ -198,8 +199,26 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
         if(debtSuppliers.has(normalize(text(order.supplier_partner)))&&/^[a-f0-9-]{36}$/i.test(ref)&&!refs.includes(ref))refs.push(ref);
       }
     }
+    // A confirmed header must be rechecked even after its order leaves the
+    // catalogue. These extra reads only verify the original RKO/order pair.
+    const retainedPairs = new Set(input.plans.flatMap(plan =>
+      confirmedHeaderOrderRefs(plan.oneCCashEvidence).map(pair => JSON.stringify(pair)),
+    ));
+    const retainedOrders = new Map<string, Set<string>>();
+    const discoveryRefs = new Set(refs);
+    for (const payment of combined) {
+      const ref = paymentKey(payment.ref);
+      const orderRef = payment.baseDocumentRef;
+      if (!payment.posted || payment.deleted || discoveryRefs.has(orderRef) ||
+          !retainedPairs.has(JSON.stringify([ref, orderRef]))) continue;
+      const payments = retainedOrders.get(orderRef) ?? new Set<string>();
+      payments.add(ref);
+      retainedOrders.set(orderRef, payments);
+    }
+    refs.push(...retainedOrders.keys());
     if(refs.length>100)throw Error('SETTLEMENT_LINK_SCOPE_LIMIT');
     const details:Record<string,any>[]=[];
+    const headerDetails: Record<string,any>[] = [];
     let calls=0;
     const detailWindow=async(order_ref:string,offset:number)=>{
       if(++calls>100)throw Error('SETTLEMENT_LINK_SCOPE_LIMIT');
@@ -224,6 +243,7 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
           missingOrderRefs.add(order_ref);
           return null;
         }
+        if (retainedOrders.has(order_ref)) return detail;
         const supplier=normalize((detail.order as any[])[0].supplier_name||'');
         const today=Date.parse(day(0)+'T00:00:00+03:00');
         // Historical movements can enrich only RKOs without a header basis:
@@ -241,12 +261,17 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
         }
         return detail;
       }));
-      for (const detail of batch) if (detail) details.push(detail);
+      for (const detail of batch) if (detail) {
+        headerDetails.push(detail);
+        if (!retainedOrders.has(detail.order[0].order_ref)) details.push(detail);
+      }
     }
     combined=attachSettlementOrderLinks(combined,details,now);
-    combined=combined.map(payment=>({...payment,verifiedHeaderOrderRef:details.some(d=>{
+    combined=combined.map(payment=>({...payment,verifiedHeaderOrderRef:headerDetails.some(d=>{
       const order=(d.order as any[])[0];
-      return order.posted===true&&order.deleted===false&&order.order_ref===payment.baseDocumentRef&&
+      const retainedPayments = retainedOrders.get(order.order_ref);
+      return (!retainedPayments || retainedPayments.has(paymentKey(payment.ref))) &&
+        order.posted===true&&order.deleted===false&&order.order_ref===payment.baseDocumentRef&&
         normalize(order.supplier_name||'')===normalize(payment.supplier||'');
     })?payment.baseDocumentRef:undefined}));
     combined=combined.map(payment=>{
@@ -293,7 +318,7 @@ export function fetchSupplierCurrencyPaymentDisplaySnapshot(input: Parameters<ty
   const key = createHash('sha256').update(JSON.stringify([
     env.baseUrl, env.user, env.password, input.from, input.to, input.timeoutMs ?? 15_000,
     input.plans?.map(plan => [plan.orderRefs, plan.supplierPartner, plan.supplierCounterparty,
-      plan.paymentPurpose, manualPaymentLinks(plan.oneCCashEvidence)]),
+      plan.paymentPurpose, manualPaymentLinks(plan.oneCCashEvidence), confirmedHeaderOrderRefs(plan.oneCCashEvidence)]),
   ])).digest('hex');
   return displayReadInFlight(key, () => fetchSupplierCurrencyPaymentSnapshot(input));
 }

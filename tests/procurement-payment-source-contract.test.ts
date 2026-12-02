@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fetchSupplierCurrencyPaymentSnapshot, fetchSupplierCurrencyPaymentDisplaySnapshot } from '../lib/procurement-currency-payment-source';
 import {hasConfirmedPaymentBasis} from '../lib/procurement-payment-basis';
+import { describePayment } from "../lib/procurement-confirmed-payment";
+import { matchProcurementPaymentEvidence, type EvidencePlan } from "../lib/procurement-currency-payment-evidence";
+import { isFinishedPaymentState } from "../lib/procurement-small-remainder";
 
 test('source reads exact register basis for an orderless payment without inventing an order', async t => {
   const env = { ...process.env }; t.after(() => { process.env = env; });
@@ -234,4 +237,82 @@ test('late display joins reuse the whole graph but changed manual links and fina
   const changed=fetchSupplierCurrencyPaymentDisplaySnapshot({...input,plans:[{...input.plans[0],oneCCashEvidence:{manualRubleLinks:[{ref:'rko',fingerprint:'changed'}]}}]});
   await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,10,'manual payment identity changes cannot join a prior display scan');
   release();await Promise.all([first,late,fresh,changed]);
+});
+
+test('confirmed historical order remains verifiable outside the catalogue, and only for the original payment', async t => {
+  const env = {...process.env};
+  t.after(() => { process.env = env; });
+  process.env['1C_BASE_URL'] = 'https://one-c.invalid';
+  process.env['1C_API_USER'] = 'test';
+  process.env['1C_API_PASSWORD'] = 'test';
+
+  const orderRef = '11111111-1111-4111-8111-111111111111';
+  const date = '12.10.2025 16:45:12';
+  const rub = {event_type: 'supplier_payment', ref: 'oct-rko', number: 'oct', date, currency_amount: 500000,
+    base_document_ref: orderRef, partner: 'Supplier', counterparty: 'Supplier', contract: 'Contract'};
+  const confirmed = describePayment({
+    ref: rub.ref, number: rub.number, date, posted: true, deleted: false, documentAmount: 500000,
+    documentCurrency: 'РУБ', baseDocumentRef: orderRef, supplier: 'Supplier', counterparty: 'Supplier',
+    contract: 'Contract', verifiedHeaderOrderRef: orderRef,
+  });
+  const october: EvidencePlan = {
+    id: 'oct', planCode: 'OCT', supplierPartner: 'Supplier', supplierCounterparty: 'Supplier', orderRefs: [],
+    plannedAmount: 500032.8, foreignAmount: 5631, paymentMethod: 'USDT', status: 'APPROVED',
+    createdAt: '2025-10-12T10:00:00Z', oneCCashEvidence: {confirmedSupplierPayments: [confirmed]},
+  };
+  const november: EvidencePlan = {
+    ...october, id: 'nov', planCode: 'NOV', createdAt: '2025-10-13T10:00:00Z',
+    oneCCashEvidence: undefined, plannedAmount: 706400, foreignAmount: 8000,
+  };
+
+  let orderPosted = true;
+  let orderReads = 0;
+  let rubAmount = rub.currency_amount;
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/supplier-currency-payment-diagnostics')) return Response.json({ok: true, rows: [{
+      ref: 'nov-rko', number: 'nov', date: '11.11.2025 13:34:58', posted: true, deleted: false,
+      document_amount: 8005.95, document_currency: 'USDT', supplier_partner: 'Supplier',
+      supplier_counterparty: 'Supplier', contract: 'Contract',
+    }]});
+    if (url.pathname.endsWith('/currency-cash-costing-plan')) return Response.json({ok: true, events: [
+      {...rub, currency_amount: rubAmount},
+      {...rub, ref: 'unrelated', date: '11.10.2025 16:45:12'},
+    ]});
+    if (url.pathname.endsWith('/supplier-order-finance-control')) {
+      assert.equal(url.searchParams.get('catalogue_days'), '90');
+      return Response.json({ok: true, request_orders: []});
+    }
+    if (url.pathname.endsWith('/supplier-settlements')) {
+      orderReads++;
+      assert.equal(url.searchParams.get('detail'), 'document-evidence');
+      assert.equal(url.searchParams.get('order_ref'), orderRef);
+      return Response.json({ok: true, complete: true, write_operations: false,
+        contract_version: 'supplier-document-evidence-v1', as_of: new Date().toISOString(),
+        order: [{order_ref: orderRef, supplier_name: 'Supplier', posted: orderPosted, deleted: false}],
+        due_date_movements: []});
+    }
+    return Response.json({ok: true, cash_expense_orders: []});
+  });
+
+  async function reconcile() {
+    const plans = [october, november];
+    const source = await fetchSupplierCurrencyPaymentSnapshot({from: new Date('2025-10-11'), to: new Date(), plans});
+    assert.equal(source.complete, true);
+    assert.equal(source.payments.find(p => p.ref === 'unrelated')?.verifiedHeaderOrderRef, undefined);
+    return matchProcurementPaymentEvidence(plans, [], source.payments, source.conversions, {allowSmallRemainder: true});
+  }
+  const fresh = await reconcile();
+  assert.equal(orderReads, 1, 'recheck the exact order without scanning past months');
+  assert.equal(fresh.get('oct')?.state, 'SMALL_REMAINDER_COMPLETED');
+  const paid = fresh.get('nov')!;
+  assert.equal(isFinishedPaymentState(paid.state), true);
+  assert.equal(paid.remainingForeignAmount, 0);
+  assert.equal(paid.currencyPayments[0].unallocatedForeignAmount, 5.95);
+
+  orderPosted = false;
+  assert.equal((await reconcile()).get('oct')?.state, 'NEEDS_REVIEW');
+  orderPosted = true;
+  rubAmount--;
+  assert.equal((await reconcile()).get('oct')?.state, 'NEEDS_REVIEW');
 });

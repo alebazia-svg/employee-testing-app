@@ -23,6 +23,20 @@ export function describePayment(p: SupplierCurrencyPaymentRow): ConfirmedPayment
   ])};
 }
 
+/** A saved identity can nominate an order for a fresh read, never prove it. */
+export function confirmedHeaderOrderRefs(meta: unknown) {
+  return confirmedPayments(meta).flatMap(({ref, fingerprint}) => {
+    try {
+      const fields: unknown = JSON.parse(fingerprint);
+      if (!Array.isArray(fields) || fields.length !== 8 ||
+          typeof fields[7] !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(fields[7])) return [];
+      return [[paymentKey(ref), fields[7]] as const];
+    } catch {
+      return [];
+    }
+  });
+}
+
 // This index holds identities only. Every amount must come from the current native document.
 export function confirmedPaymentIndex(plans: EvidencePlan[], payments: SupplierCurrencyPaymentRow[]) {
   const manual = new Set(plans.flatMap(p => (p.manualRubleLinks || []).map(link => paymentKey(link.ref))));
