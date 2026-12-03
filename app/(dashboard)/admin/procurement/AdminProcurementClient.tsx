@@ -9,7 +9,7 @@ import {ProcurementCalendarRates} from '@/components/ProcurementCalendarRates';
 import {ProcurementCalendarReceiptEntry} from '@/components/ProcurementCalendarReceiptEntry';
 import {procurementListRate} from '@/lib/procurement-history-rate';
 import {ProcurementSavedRate} from '@/components/ProcurementSavedRate';
-import {ProcurementFxBudget} from '@/components/ProcurementFxBudget';
+import {ProcurementFxBudget, procurementFxBudgetLabel} from '@/components/ProcurementFxBudget';
 import {activePaymentDeferral,paymentPreparationDate,paymentScheduleLabel,paymentScheduleDetail} from '@/lib/procurement-schedule';
 import {qrPaymentStage} from '@/lib/procurement-receipt-policy';
 import {paymentListRemainder} from '@/lib/procurement-list-amount';
@@ -401,6 +401,15 @@ export default function AdminProcurementClient({
     ["USDT","CNY"].includes(plan.paymentMethod) && Number(plan.foreignAmount || 0) > 0
       ? `${Number(plan.foreignAmount).toLocaleString("ru-RU", { maximumFractionDigits: 4 })} ${plan.paymentMethod}`
       : rub.format(Number(plan.plannedAmount));
+  const amountBudgetLabel = (plan: Plan, partial = false) => {
+    if (visualPreview?.hideRubleEstimate) return undefined;
+    const budget = procurementFxBudgetLabel({
+      method: plan.paymentMethod,
+      foreignAmount: Number(plan.foreignAmount),
+      rubles: Number(plan.plannedAmount),
+    });
+    return budget ? `≈ ${budget} ${partial ? "по всей заявке" : "по заявке"}` : undefined;
+  };
   const estimatedUsdtForPlan = (plan: Plan) =>
     estimatedUsdtPlanIds.has(plan.id) ? Number(plan.plannedAmount) / referenceUsdtRate : 0;
   const usdtEstimateNote = (plan: Plan) => {
@@ -567,7 +576,7 @@ export default function AdminProcurementClient({
         {revisionReview || <ProcurementRevisionReview items={plans.flatMap(plan=>{const revision=readPaymentRevision(plan.oneCCashEvidence);return revision?[{id:plan.id,supplierPartner:plan.supplierPartner,revision}]:[];})}/>}
         <ProcurementPreparationList openItemId={entryPlanId} dailyRateCurrencies={undefined} preparation={dailyPreparation} onOpen={()=>setForecastRequested(true)} key="pending" searchQuery={searchQuery} dirty={!!returnReason.trim()||pendingEditState.dirty} busy={!!busy||pendingEditState.busy||documentBusy} onClose={closeDecision} error={actionMessage}
           renderFooter={(id,close)=>pendingEditState.editing?<button type="button" className="pam-button" disabled={pendingEditState.busy} onClick={close}>Закрыть</button>:returningId===id?<><button type="button" className="pam-button" disabled={!!busy} onClick={close}>Отмена</button><button type="button" className="pam-button pam-primary" disabled={!!busy||returnReason.trim().length<3} onClick={()=>act(id,"RETURN")}>{busy===id?"Сохраняем…":"Вернуть Астемиру"}</button></>:cancellingId===id?<><button type="button" className="pam-button" disabled={!!busy} onClick={()=>setCancellingId("")}>Назад</button><button type="button" className="pam-button pam-primary" disabled={!!busy} onClick={()=>act(id,"CANCEL")}>{busy===id?"Сохраняем…":"Отменить заявку"}</button></>:<><button type="button" className="pam-cancel" disabled={!!busy} onClick={()=>{setCancellingId(id);setActionMessage("");}}>Отменить заявку</button><button type="button" className="pam-button" disabled={!!busy} onClick={()=>{setReturningId(id);setReturnReason("");setActionMessage("");}}><Undo2 size={16}/>Вернуть на исправление</button><button type="button" className="pam-button pam-primary" disabled={!!busy} onClick={()=>act(id,"APPROVE")}><Check size={18}/>{busy===id?"Сохраняем…":"Согласовать"}</button></>}
-          items={[...submitted].sort((a,b)=>(paymentPreparationDate(a)||'9999-12-31').localeCompare(paymentPreparationDate(b)||'9999-12-31')).map(plan=>{const day=paymentPreparationDate(plan);return {id:plan.id,name:plan.supplierPartner,amount:amountLabel(plan),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',warning:paymentScheduleLabel(plan),basis:orderLabel(plan),method:methodLabel(plan),search:plan.orderNumbers.join(" "),priority:day&&day<todayKey?"overdue":day===todayKey?"today":"later",group:!day?'Дата уточняется':day<todayKey?"Срок прошёл":day===todayKey?"Сегодня":day===nextDayKey(todayKey)?"Завтра":"Предстоящие"};})}
+          items={[...submitted].sort((a,b)=>(paymentPreparationDate(a)||'9999-12-31').localeCompare(paymentPreparationDate(b)||'9999-12-31')).map(plan=>{const day=paymentPreparationDate(plan);return {id:plan.id,name:plan.supplierPartner,amount:amountLabel(plan),amountSecondary:amountBudgetLabel(plan),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',warning:paymentScheduleLabel(plan),basis:orderLabel(plan),method:methodLabel(plan),search:plan.orderNumbers.join(" "),priority:day&&day<todayKey?"overdue":day===todayKey?"today":"later",group:!day?'Дата уточняется':day<todayKey?"Срок прошёл":day===todayKey?"Сегодня":day===nextDayKey(todayKey)?"Завтра":"Предстоящие"};})}
           empty="Новых заявок на согласование нет." renderDetail={id=>{
           const plan=submitted.find(p=>p.id===id)!;const funding=fundingByPlanId.get(plan.id);
           if(returningId===id)return <div className="pam-return"><h3>{plan.supplierPartner}</h3><label>Что исправить<textarea autoFocus value={returnReason} onChange={e=>setReturnReason(e.target.value)} maxLength={300} rows={4} placeholder="Укажите, что нужно изменить в заявке"/></label><p>Астемир увидит пояснение и сможет изменить заявку.</p></div>;
@@ -614,7 +623,8 @@ export default function AdminProcurementClient({
         </div>
 <ProcurementPreparationList openItemId={entryPlanId} dailyRateCurrencies={undefined} preparation={dailyPreparation} key="approved" dirty={rescheduleState.dirty} busy={rescheduleState.busy||documentBusy} searchQuery={searchQuery} items={groupedPlans.flatMap(([,rows])=>rows).map(plan=>{
  const day=paymentPreparationDate(plan), sortDay=day||'9999-12-31';
- return {id:plan.id,name:plan.supplierPartner,amount:paymentListRemainder(plan)?.replace(/^Доплатить /,'')||amountLabel(plan),amountCaption:paymentListRemainder(plan)?'Доплатить':undefined,rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',basis:orderLabel(plan),method:methodLabel(plan),priority:!stage(plan)&&sortDay<todayKey?'overdue' as const:day===todayKey?'today' as const:'later' as const,search:plan.orderNumbers.join(' '),group:stage(plan)?'Оплаты по QR':!day?'Дата уточняется':day<todayKey?'Просрочено':day===todayKey?'Сегодня':day===nextDayKey(todayKey)?'Завтра':'Далее',warning:plan.evidence.paymentAmountNeedsConfirmation?'Проверьте найденную оплату':plan.evidence.state==='MISMATCH'?'Расхождение с 1С':stage(plan)||paymentScheduleLabel(plan)||(['PARTIALLY_ISSUED','PARTIALLY_PAID_BY_ONE_C'].includes(plan.evidence.state)?'Частично оплачено':plan.evidence.state==='NO_EVIDENCE'&&day&&day>=todayKey&&!plan.evidence.collection?'Деньги будут готовы':undefined)};
+ const remainder = paymentListRemainder(plan);
+ return {id:plan.id,name:plan.supplierPartner,amount:remainder?.replace(/^Доплатить /,'')||amountLabel(plan),amountCaption:remainder?'Доплатить':undefined,amountSecondary:amountBudgetLabel(plan, Boolean(remainder)),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',basis:orderLabel(plan),method:methodLabel(plan),priority:!stage(plan)&&sortDay<todayKey?'overdue' as const:day===todayKey?'today' as const:'later' as const,search:plan.orderNumbers.join(' '),group:stage(plan)?'Оплаты по QR':!day?'Дата уточняется':day<todayKey?'Просрочено':day===todayKey?'Сегодня':day===nextDayKey(todayKey)?'Завтра':'Далее',warning:plan.evidence.paymentAmountNeedsConfirmation?'Проверьте найденную оплату':plan.evidence.state==='MISMATCH'?'Расхождение с 1С':stage(plan)||paymentScheduleLabel(plan)||(['PARTIALLY_ISSUED','PARTIALLY_PAID_BY_ONE_C'].includes(plan.evidence.state)?'Частично оплачено':plan.evidence.state==='NO_EVIDENCE'&&day&&day>=todayKey&&!plan.evidence.collection?'Деньги будут готовы':undefined)};
  })} empty={disputedPayments.length ? "Проверьте расходники ниже, прежде чем планировать оплату." : unknownPayments.length ? "Статус оплат уточняется. Дождитесь обновления." : "Оплат в ожидании нет."} renderDetail={id=>{
           const plan=calendarPlans.find(p=>p.id===id)!;
           const deferred=activePaymentDeferral(plan);

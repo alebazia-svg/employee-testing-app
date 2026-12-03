@@ -11,6 +11,7 @@
 .pam-date{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;white-space:nowrap}.pam-date svg{flex-shrink:0;color:#8b938f}
 .pam-supplier{min-width:0;overflow-wrap:anywhere}.pam-supplier strong{display:block;font-size:15px}.pam-supplier small{display:block;font-size:12px;color:#737773;margin-top:4px}
 .pam-amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.pam-row .pam-amount{font-size:16px}
+.pam-amount-secondary{display:block;margin-top:3px;font-size:12px;line-height:16px;font-weight:500;color:#665f57;white-space:normal}
 .pam-method,.pam-columns>:nth-child(4){padding-left:24px;font-size:13px;color:#646a6c}
 .pam-chevron{color:#94663e}.pam-warning{color:#9d4c25!important}.pam-warning[data-neutral=true]{color:#646a6c!important}
 .pam-group{display:flex;gap:10px;padding:8px 24px;font-size:12px;font-weight:700;background:#f7f6f3;color:#646a68;border-top:1px solid #e7e2db}.pam-group span{font-weight:500}
