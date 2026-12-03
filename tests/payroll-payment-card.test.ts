@@ -91,3 +91,53 @@ test('an advance paid after October salary closed appears only in November and r
   const plan = buildEmployeePaymentPlan({ ...fields, ...summary }, '2026-11', null, window.dateTo);
   assert.deepEqual(plan.remaining, { first: 50_000, second: 10_550_000, other: 0 });
 });
+
+test('Marat’s settled payout is separated from an unconfirmed 1C accrual across months', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { default: PayrollPaymentEvidence } = await import('../app/(dashboard)/admin/payroll/PayrollPaymentEvidence');
+  Object.assign(globalThis, { React });
+  const employee = 'Улубиев Марат';
+  const employeeRef = '830a355a-aeab-11df-8fe6-00241d5a8bc3';
+  for (const [periodKey, checkedThrough, documentNumber] of [
+    ['2026-11', '2026-12-02', '00OF-002217'],
+    ['2026-12', '2027-01-02', 'later'],
+  ]) {
+    const evidence: Evidence = {
+      periodKey,
+      balance: { ...data.balance, asOf: checkedThrough, rows: [
+        { employeeRef, employeeName: employee, organizationRef: 'org', signedMinor: 1_000_000 },
+      ] },
+      cash: { ...data.cash, dateFrom: periodKey + '-01', dateTo: checkedThrough, documents: [
+        { ...data.cash.documents[0], employeeRef, employeeName: employee, documentNumber,
+          documentDate: periodKey + '-25', amount: 10_000 },
+      ] },
+    };
+    const plan = { name: employee, approvedAccrual: true, salaryType: 'fixed_salary', grossPay: 10_000,
+      dayPay: 0, fixedDeduction: 0, advance: 0 };
+    const render = (fields: typeof plan, source = evidence) => renderToStaticMarkup(React.createElement(PayrollPaymentEvidence, {
+      employee, periodKey, names: [employee], plan: fields, read: { data: source, error: '', retry: () => {} },
+    }));
+    assert.match(render(plan), /По ведомости выплачено полностью.*К выдаче 0 ₽.*в 1С пока не подтверждено/);
+    assert.doesNotMatch(render(plan), /Выдано больше, чем начислено/);
+    const dateFrom = evidence.cash.dateFrom, dateTo = evidence.cash.dateTo;
+    const movement = { employeeRef, organizationRef: 'org', key: 'posting:1', date: checkedThrough.slice(0, 7) + '-01',
+      sign: -1, amountMinor: 1_000_000, kind: 'asset_liability_movement', comment: 'выплата на 1е число' };
+    const receipt = { ...movement, key: 'doc:2', date: periodKey + '-25', sign: 1, kind: 'cash_expense', comment: '' };
+    const ledger = { dateFrom, dateTo, checkedAt: data.cash.checkedAt, employees: [], movementCount: 2,
+      allocationEvidence: { opening: [], movements: [movement, receipt] } };
+    assert.match(render(plan, { ...evidence, ledger }), /По ведомости выплачено полностью/);
+    const conflictingLedger = { ...ledger, allocationEvidence: { opening: [], movements: [
+      { ...movement, amountMinor: 1_200_000 }, receipt,
+    ] } };
+    assert.match(render(plan, { ...evidence, ledger: conflictingLedger }), /Выдано больше, чем начислено/);
+    assert.match(render({ ...plan, grossPay: 9_000 }), /Выдано больше, чем начислено/);
+    assert.match(render({ ...plan, approvedAccrual: false }), /Выдано больше, чем начислено/);
+    const inconsistent = { ...evidence, cash: { ...evidence.cash, documents: [
+      ...evidence.cash.documents,
+      { ...evidence.cash.documents[0], key: 'other:1', documentNumber: 'Other', documentDate: checkedThrough, amount: 2000 },
+    ] } };
+    assert.match(render(plan, inconsistent), /Расходники для сверки/);
+    assert.doesNotMatch(render(plan, inconsistent), /По ведомости выплачено полностью/);
+  }
+});

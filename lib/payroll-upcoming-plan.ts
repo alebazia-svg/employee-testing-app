@@ -295,6 +295,15 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
     midMonth, fromOneC, firstIsForecast: projectedMidIssue > 0 && !usePostedFirst };
 }
 
+export function monthlyPayrollRemainingMinor(plan: ReturnType<typeof buildEmployeePaymentPlan>) {
+  if (plan.reasons.length) return null;
+  const monthly = (['first', 'second', 'other'] as const).reduce((sum, slot) =>
+    sum + (plan.display[slot] ? displayedPayrollPayout(plan.remaining[slot], plan.fromOneC[slot]) ?? 0 : 0), 0);
+  // A forecast for the 1st already subtracts the planned issue on the 16th.
+  const projected = plan.firstIsForecast ? displayedPayrollPayout(plan.midMonth?.amount ?? 0, false) ?? 0 : 0;
+  return monthly + projected;
+}
+
 export function nextPayrollDate(period: string, day: 1 | 16) {
   const [year, month] = period.split('-').map(Number);
   return new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10);

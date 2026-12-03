@@ -319,3 +319,33 @@ test('the payout screen shows receipt dates, an inline 25th, and a compact overp
   assert.match(actual, /data-label="Выдано за месяц"[^>]*>50\u00a0000\u00a0₽/);
   assert.match(actual, /data-label="Осталось выдать"[^>]*>0\u00a0₽/);
 });
+
+test('payment dates and their emphasis follow the settlement calendar across the new year', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { buildMonthlyPaymentPlans, PayrollMonthlyPlan } = await import('../app/(dashboard)/admin/payroll/PayrollMonthlyPlan');
+  Object.assign(globalThis, { React });
+  const accruals = [{ name: 'Чеченова Милана', grossPay: 100_000, dayPay: 20_000, fixedDeduction: 0, advance: 0 }];
+  const first = doc({ key: 'first:1', amount: 20_000, documentDate: '2027-01-01', advancePeriod: null, comment: '' });
+  const second = doc({ key: 'second:1', amount: 80_000, documentDate: '2027-01-16', advancePeriod: null, comment: '' });
+  const atDate = (periodKey: string, asOf: string, documents: (typeof first)[]) => {
+    const evidence = { asOf, cashCheckedAt: asOf + 'T09:00:00Z', agreement: null, documentsFor: () => ({ documents }) };
+    const plans = buildMonthlyPaymentPlans(accruals, periodKey, evidence);
+    const html = renderToStaticMarkup(React.createElement(PayrollMonthlyPlan, { period: periodKey, accruals, evidence,
+      plans, onEmployee: () => {}, approved: true, accrualsOutdated: false }));
+    return { header: html.slice(html.indexOf('<thead'), html.indexOf('</thead>')), remaining: plans[0].plan.remaining };
+  };
+  const before = atDate('2026-12', '2026-12-31', []);
+  assert.match(before.header, /data-payment-date="next"[^>]*><span[^>]*>1 января 2027/);
+  assert.deepEqual(before.remaining, { first: 2_000_000, second: 8_000_000, other: 0 });
+  const midMonth = atDate('2026-12', '2027-01-02', [first]);
+  assert.match(midMonth.header, /data-payment-date="past"[^>]*><span[^>]*>1 января 2027/);
+  assert.match(midMonth.header, /data-payment-date="next"[^>]*><span[^>]*>16 января 2027/);
+  assert.deepEqual(midMonth.remaining, { first: 0, second: 8_000_000, other: 0 });
+  const closed = atDate('2026-12', '2027-01-17', [first, second]);
+  assert.doesNotMatch(closed.header, /data-payment-date="next"/);
+  assert.deepEqual(closed.remaining, { first: 0, second: 0, other: 0 });
+  const next = atDate('2027-01', '2027-01-17', [first, second]);
+  assert.match(next.header, /data-payment-date="next"[^>]*><span[^>]*>1 февраля 2027/);
+  assert.deepEqual(next.remaining, before.remaining);
+});
