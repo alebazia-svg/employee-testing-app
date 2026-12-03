@@ -22,7 +22,7 @@ project from scratch.
 | ADMIN Home | `app/(dashboard)/admin/home/`, `app/api/admin/home/`, `lib/admin-home*.ts` | `../ops/admin-home-release-20261108.md`, `admin-home-local-20261107.md` — released/verified1.22.0 /6507422; shared sources and full automatic refresh verified, Next security fix/audit0 |
 | Admin Workday | `app/(dashboard)/admin/workday/`, `app/api/admin/workday/` | `workday-playbook.md`, `one-c-workday-audit.md`, `team-control-release-20261018.md` |
 | OFD / SABY / 1C matching | `app/(dashboard)/admin/ofd/`, `app/api/admin/ofd/probe/`, `lib/saby-ofd.ts`, `lib/one-c.ts` | `ofd-one-c-playbook.md` |
-| Payroll | `app/(dashboard)/admin/payroll/`, payroll helpers/tests | `payroll-playbook.md` |
+| Payroll | `app/(dashboard)/admin/payroll/`, payroll helpers/tests | [Payroll playbook](payroll-playbook.md), [архив выплат](payroll-settlement-archive.md) |
 | Supplier payment calendar | `app/(dashboard)/procurement/`, `app/(dashboard)/admin/procurement/`, `lib/procurement-payment-*.ts` | `decision-log.md` (2026-09-09), `procurement-delivery-release-20260927.md` (deployed delivery reserve) |
 | Prisma / DB | `prisma/schema.prisma`, `prisma/migrations/` | `session-checklist.md`, `git-worktree-playbook.md` |
 | 1C client boundary | `lib/one-c.ts` | `agentapi-boundary.md`, `one-c-workday-audit.md` |
