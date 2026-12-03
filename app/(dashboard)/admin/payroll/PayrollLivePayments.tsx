@@ -1,10 +1,11 @@
 'use client';
 import { payrollDisplayName } from '@/lib/payroll-display-name';
 import { useState, type ReactNode } from 'react';
-import { paymentCardSummary, type usePayrollPaymentEvidence } from './PayrollPaymentEvidence';
+import { paymentCardSummary, type PayrollPaymentRead } from './PayrollPaymentEvidence';
 import { payrollPaymentDateColumn } from '@/lib/payroll-settlement-month';
 import { FIRST_PLANNED_PERIOD, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import { buildMonthlyPaymentPlans, PayrollMonthlyPlan, remainingMonthlyPayment } from './PayrollMonthlyPlan';
+import { payrollPlanSource, verifiedHistoricalPayrollRemainingMinor } from '@/lib/payroll-payment-summary';
 import { currentPayrollSettlement, completeSettlementTotal } from '@/lib/payroll-current-export';
 const money=(v:number)=>v.toLocaleString('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0,maximumFractionDigits:2});
 const shortPaymentDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -19,7 +20,7 @@ function paymentBalance(name: string, value: ReturnType<typeof paymentCardSummar
   return { amount, kind: 'balance', reason: amount === null ? 'Общий остаток 1С не разбит по месяцам' : '' };
 }
 
-export default function PayrollLivePayments({enabled,read,names,periodPicker,onEmployee,children,plan,isSnapshot=false,compactReconciliation=true,initialTab="accruals"}:{initialTab?:"accruals"|"payments";enabled:boolean;read:ReturnType<typeof usePayrollPaymentEvidence>;names:string[];periodPicker:ReactNode;onEmployee:(name:string)=>void;children:ReactNode;isSnapshot?:boolean;compactReconciliation?:boolean;plan?:{
+export default function PayrollLivePayments({enabled,read,names,periodPicker,onEmployee,children,plan,isSnapshot=false,compactReconciliation=true,initialTab="accruals"}:{initialTab?:"accruals"|"payments";enabled:boolean;read:Pick<PayrollPaymentRead, 'data' | 'error' | 'retry'> & Partial<Pick<PayrollPaymentRead, 'archivePayments' | 'archiveAction'>>;names:string[];periodPicker:ReactNode;onEmployee:(name:string)=>void;children:ReactNode;isSnapshot?:boolean;compactReconciliation?:boolean;plan?:{
   period: string;
   approved: boolean;
   accrualsOutdated: boolean;
@@ -32,8 +33,11 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
   const summaries=names.map(name=>({name,value:paymentCardSummary(read.data,name,names,
     activeAccruals?.find(row => row.name === name && !row.midMonthOnly))}));
   const allMatched = summaries.length > 0 && summaries.every(row => row.value !== null);
-  const summaryTotal = (key: 'paid' | 'advances') => summaries.reduce((sum, { value }) =>
-    sum + Math.round((value ? key === 'paid' ? value.periodPaid : value.advances : 0) * 100), 0) / 100;
+  const confirmedArchive = read.data?.archive?.status === 'archived' || read.data?.archiveSourceUnavailable;
+  const archivedRows = confirmedArchive ? read.data?.archivedRows : undefined;
+  const summaryTotal = (key: 'paid' | 'advances') => archivedRows
+    ? archivedRows.reduce((sum, row) => sum + (key === 'paid' ? row.paidMinor : row.advanceMinor), 0) / 100
+    : summaries.reduce((sum, { value }) => sum + Math.round((value ? key === 'paid' ? value.periodPaid : value.advances : 0) * 100), 0) / 100;
   const period=read.data?.periodKey;
   const paymentMonth=period ? new Date(Date.UTC(Number(period.slice(0,4)),Number(period.slice(5,7)),1)).toLocaleDateString('ru-RU',{month:'2-digit',year:'numeric',timeZone:'UTC'}) : '';
   const earningLabel=period ? new Date(`${period}-01T00:00:00Z`).toLocaleDateString('ru-RU',{month:'long',year:'numeric',timeZone:'UTC'}).replace(' г.','') : 'выбранный месяц';
@@ -88,25 +92,24 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     asOf: read.data.cash.dateTo,
     cashCheckedAt: read.data.cash.checkedAt,
     agreement: read.data.agreement ?? null,
-    documentsFor: (name: string) => {
-      const value = summaries.find(row => row.name === name)?.value;
-      return {
-        documents: value?.documents ?? null,
-        assignments: value?.assignments,
-        allocationIssues: value?.allocationIssues,
-        reconciliationIssue: value?.reconciliationIssue,
-        postedFirstPayout: value?.postedFirstPayout,
-        postedInstallments: value?.postedInstallments,
-        allocatedAmounts: value?.monthly ? new Map(value.monthly.currentDocuments.map(item => [item.key, item.amount])) : undefined,
-      };
-    },
+    documentsFor: (name: string) => payrollPlanSource(summaries.find(row => row.name === name)?.value),
   } : null;
   const plans = tab === 'payments' && planEvidence && plan ? buildMonthlyPaymentPlans(plan.accruals, plan.period, planEvidence) : [];
   const plansByEmployee = new Map(plans.map(row => [row.name, row]));
-  const balanceFor = (name: string, value: ReturnType<typeof paymentCardSummary>) => showPlan
-    ? { ...remainingMonthlyPayment(plansByEmployee.get(name)), kind: 'plan' }
-    : paymentBalance(name, value);
-  const statementRows = paymentRows.map(row => ({ ...row, remaining: balanceFor(row.name, row.value) }));
+  const archivedByEmployee = new Map(archivedRows?.map(row => [row.name, row]));
+  const balanceFor = (name: string, value: ReturnType<typeof paymentCardSummary>) => {
+    if (showPlan) return { ...remainingMonthlyPayment(plansByEmployee.get(name)), kind: 'plan' };
+    const approved = activeAccruals?.find(row => row.name === name && row.approvedAccrual);
+    const remaining = approved ? verifiedHistoricalPayrollRemainingMinor(value, approved) : null;
+    return remaining === null ? paymentBalance(name, value) : { amount: remaining / 100, kind: 'balance', reason: '' };
+  };
+  const statementRows = paymentRows.map(row => {
+    const archived = archivedByEmployee.get(row.name);
+    const remaining = archived
+      ? { amount: archived.remainingMinor === null ? null : archived.remainingMinor / 100, kind: 'plan', reason: '' }
+      : balanceFor(row.name, row.value);
+    return { ...row, remaining, archivedPaid: archived?.paidMinor };
+  });
   const knownBalances = statementRows.flatMap(({ remaining }) =>
     remaining.amount === null ? [] : [Math.round(remaining.amount * 100)]);
   const blockedCount = statementRows.length - knownBalances.length;
@@ -115,10 +118,17 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     : statementRows.length ? completeSettlementTotal(statementRows.map(row => ({
       ...currentPayrollSettlement(row.name, row.value), remaining: row.remaining.amount,
     })), 'remaining') : null;
-  const balanceLabel = showPlan ? 'Осталось выдать' : 'Остаток по 1С';
+  const balanceLabel = showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
   const balanceShown = monthlyRemaining !== null ? money(monthlyRemaining) : 'Сумма недоступна';
   const showPaymentPlan = showPlan ? <PayrollMonthlyPlan {...plan}
     plans={plans} onEmployee={onEmployee} sourceError={read.error} evidence={planEvidence} /> : null;
+  const archive = read.data?.archive;
+  const archiveSaved = archive?.status === 'archived';
+  const canSeal = Boolean(read.archivePayments && read.data?.canArchive && !archiveSaved
+    && monthlyRemaining === 0 && !blockedCount && paymentsComplete && !read.error);
+  const reviewDate = archive && new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow',
+  }).format(new Date(archive.sealedAt));
   return <>
     <div className='admin-section-tabs mb-4' role='tablist' aria-label='Разделы зарплаты'>
       <button data-payroll-read-action type='button' role='tab' aria-selected={tab==='accruals'} className={`admin-section-tab ${tab==='accruals'?'is-active':''}`} onClick={()=>setTab('accruals')}>Начисления</button>
@@ -126,7 +136,34 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     </div>
     <div hidden={tab!=='accruals'}>{children}</div>
     {tab==='payments'&&<section className={`payroll-settlement-statement rounded-xl border border-slate-200 bg-white p-4 ${compactReconciliation ? 'payroll-payment-review' : ''}`} aria-label='Выплаты сотрудникам'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>{periodPicker}{!isSnapshot && <button data-payroll-read-action type='button' onClick={read.retry} className='min-h-11 rounded-lg border px-4 text-sm font-semibold'>Обновить выплаты</button>}</div>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        {periodPicker}
+        <div className='flex flex-wrap items-center gap-2'>
+          {!isSnapshot && <button data-payroll-read-action type='button' onClick={read.retry} className='min-h-11 rounded-lg border px-4 text-sm font-semibold'>
+            {archive ? 'Пересверить с 1С' : 'Обновить выплаты'}
+          </button>}
+          {canSeal && <button data-payroll-read-action type='button' onClick={read.archivePayments} disabled={read.archiveAction?.busy}
+            className='min-h-11 rounded-lg border border-[#dcc6b6] bg-[#faf3ed] px-4 text-sm font-semibold text-[#70472e] disabled:opacity-60'>
+            {read.archiveAction?.busy ? 'Сверяем и сохраняем…' : 'Зафиксировать выплаты'}
+          </button>}
+        </div>
+      </div>
+      {read.archiveAction?.message && <p role='alert' className='my-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>{read.archiveAction.message}</p>}
+      {archive && <div className={`mt-3 rounded-lg border px-3 py-2 text-sm ${archiveSaved ? 'border-slate-200 bg-slate-50 text-slate-700'
+        : 'border-amber-200 bg-amber-50 text-amber-950'}`}>
+        <p><strong>{archiveSaved ? 'Выплаты зафиксированы' : 'Нужно пересверить выплаты'}</strong> · {reviewDate}</p>
+        {!archiveSaved && <p>Данные 1С или утверждённая ведомость изменились после фиксации.</p>}
+        {(archive.auditFailedAt || read.data?.archiveSourceUnavailable || read.error)
+          && <p>Последняя пересверка с 1С не удалась. Показан сохранённый итог.</p>}
+        {!archiveSaved && Boolean(read.data?.archivedRows?.length) && <details className='mt-2'>
+          <summary className='cursor-pointer font-semibold'>Последняя зафиксированная сверка</summary>
+          <table className='mt-2 w-full text-left'><thead><tr><th scope='col'>Сотрудник</th><th scope='col'>Выдано</th><th scope='col'>К выдаче</th></tr></thead>
+          <tbody>{read.data?.archivedRows?.map(row => <tr key={row.name}>
+            <th scope='row' className='py-1 font-normal'>{payrollDisplayName(row.name, period)}</th>
+            <td>{money(row.paidMinor / 100)}</td><td>{row.remainingMinor === null ? '—' : money(row.remainingMinor / 100)}</td>
+          </tr>)}</tbody></table>
+        </details>}
+      </div>}
       {showPaymentPlan && <div className='mt-4'>{showPaymentPlan}</div>}
       {showPlan && <div className='mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-slate-200 pt-4'>
         <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
@@ -142,7 +179,8 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
         {!compactReconciliation && ' Авансы уже входят в выданную сумму. Остаток в таблице сверяется по начислениям 1С.'}
       </p>
       {period && period >= '2026-12' && <p className='mb-3 text-xs text-slate-600'>Выдача Мухаммеду 16-го за выходы текущего месяца входит в авансы этого месяца.</p>}
-      {read.error? (!showPlan && <p role='alert'>{read.error}</p>):!read.data?<p role='status'>Проверяем выплаты в 1С…</p>:<>
+      {read.error && !read.data?.archive ? (!showPlan && <p role='alert'>{read.error}</p>)
+      : !read.data ? <p role='status'>Проверяем выплаты в 1С…</p> : <>
         <div className='payroll-payment-totals mb-3 grid gap-3 sm:grid-cols-3'>
           {([['Выдано за месяц', 'paid'], ['В том числе авансы', 'advances'], [balanceLabel, 'remaining']] as const).map(([label, key]) => {
             const positiveAdvances = key === 'advances' && allMatched && summaryTotal('advances') > 0;
@@ -176,7 +214,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
         <div className={`overflow-x-auto ${compactReconciliation ? 'payroll-fact-table-wrap' : ''}`}><table className='payroll-settlement-table payroll-live-payments-table text-sm'><thead><tr className='border-b bg-slate-50 text-left'>
           {['Сотрудник', ...paidColumns.map(([, label]) => label), 'Выдано за месяц', balanceLabel].map(label =>
             <th key={label} scope='col' className='p-3 font-semibold'>{label}</th>)}
-        </tr></thead><tbody>{statementRows.map(({name,value,totals,advanceDates,otherPaymentDate,remaining: balance})=>{
+        </tr></thead><tbody>{statementRows.map(({name,value,totals,advanceDates,otherPaymentDate,remaining: balance,archivedPaid})=>{
           const { amount: remaining, kind, reason } = balance;
           const actionLabel = compactReconciliation && (kind === 'month' || kind === 'source') ? 'Проверить расходники'
             : compactReconciliation && kind === 'identity' ? 'Проверить получателя' : reason;
@@ -198,7 +236,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
                 {compactReconciliation && key === 'other' && otherPaymentDate && <p className='text-xs text-slate-600'>{otherPaymentDate}</p>}
               </td>;
             })}
-            <td data-label='Выдано за месяц' className='payroll-fact-total whitespace-nowrap p-3 font-semibold tabular-nums'>{value?value.periodPaid===0&&value.unassigned?(compactReconciliation ? '—' : 'Месяц не указан'):money(value.periodPaid):(compactReconciliation ? '—' : 'Нет связи с получателем')}</td>
+            <td data-label='Выдано за месяц' className='payroll-fact-total whitespace-nowrap p-3 font-semibold tabular-nums'>{archivedPaid !== undefined ? money(archivedPaid / 100) : value?value.periodPaid===0&&value.unassigned?(compactReconciliation ? '—' : 'Месяц не указан'):money(value.periodPaid):(compactReconciliation ? '—' : 'Нет связи с получателем')}</td>
             <td data-label={balanceLabel} className={`payroll-fact-total whitespace-nowrap p-3 tabular-nums ${remaining !== null && remaining>0 ? 'bg-amber-50 font-semibold text-amber-900' : remaining===0 ? 'text-slate-500' : 'text-slate-700'}`}>
               {remaining !== null ? money(remaining) : <button data-payroll-read-action type='button' onClick={() => onEmployee(name)}
                   aria-label={`${payrollDisplayName(name, period)}. ${reason}. Открыть выплаты`}

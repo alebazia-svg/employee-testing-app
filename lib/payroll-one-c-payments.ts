@@ -7,6 +7,32 @@ export type PayrollCashRead = {
   documents: { key: string; employeeRef: string; employeeName: string; documentNumber: string;
     documentDate: string; amount: number; comment: string; advancePeriod: string | null; identityConfirmed: boolean }[];
 };
+// Keep each request below the 1C cash report's range limit. The ledger
+// still covers the full selected window, so return complete cash evidence or fail.
+export async function readPayrollCashWindow(dateFrom: string, dateTo: string,
+  read: (from: string, to: string) => Promise<PayrollCashRead>): Promise<PayrollCashRead> {
+  const day = 86_400_000;
+  const first = Date.parse(dateFrom);
+  const last = Date.parse(dateTo);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || first > last) throw new Error('PAYROLL_CASH_DATE');
+  if (last - first < 60 * day) return read(dateFrom, dateTo);
+  const documents: PayrollCashRead['documents'] = [];
+  const keys = new Set<string>();
+  let earliestCheck = Infinity;
+  for (let cursor = first; cursor <= last; cursor += 60 * day) {
+    const from = new Date(cursor).toISOString().slice(0, 10);
+    const to = new Date(Math.min(cursor + 59 * day, last)).toISOString().slice(0, 10);
+    const part = await read(from, to);
+    earliestCheck = Math.min(earliestCheck, Date.parse(part.checkedAt));
+    for (const document of part.documents) {
+      if (keys.has(document.key)) throw new Error('PAYROLL_CASH_DUPLICATE');
+      keys.add(document.key);
+      documents.push(document);
+    }
+  }
+  return { dateFrom, dateTo, checkedAt: new Date(earliestCheck).toISOString(), documents };
+}
+
 export function parsePayrollCashResponse(value: unknown, dateFrom: string, dateTo: string, checkedAt: string): PayrollCashRead {
   const p = value as Record<string, any>;
   if (!p || p.ok !== true || p.complete !== true || p.mode !== 'read-only' || p.write_operations !== false

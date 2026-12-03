@@ -130,6 +130,16 @@
 .payroll-monthly-payment-table .payroll-schedule-column { width: 25%; }
 .payroll-monthly-payment-table-extra .payroll-schedule-column { width: 23%; }
 .payroll-monthly-payment-table-extra .payroll-separate-schedule-column { width: 18%; }
+.payroll-monthly-payment-table th[data-payment-date] .payroll-payment-date-label { font-size: 0.875rem; }
+.payroll-monthly-payment-table thead th[data-payment-date="past"] { background: #f1f5f9; }
+.payroll-monthly-payment-table thead th[data-payment-date="next"] {
+  background: #f4e9df;
+  color: #70472e;
+}
+.payroll-monthly-payment-table tfoot td[data-payment-date="next"] {
+  background: #f4e9df;
+  color: #70472e;
+}
 @container (max-width: 460px) {
   .payroll-monthly-payment-table :is(th, td) { padding-inline: 8px; }
   .payroll-monthly-payment-table th:first-child {

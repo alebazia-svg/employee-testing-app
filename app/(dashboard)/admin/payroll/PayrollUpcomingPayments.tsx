@@ -15,7 +15,7 @@ export type UpcomingPaymentRow = {
   onOpen?: () => void;
 };
 
-type PaymentDate = { label: string; past?: boolean; separateSchedule?: boolean; caption?: string; wide?: boolean; totalLabel?: string; issued?: number; rows: UpcomingPaymentRow[] };
+type PaymentDate = { label: string; past?: boolean; next?: boolean; separateSchedule?: boolean; caption?: string; wide?: boolean; totalLabel?: string; issued?: number; rows: UpcomingPaymentRow[] };
 type EmployeeLink = Pick<UpcomingPaymentRow, 'name' | 'onOpen'>;
 
 function MonthlyPaymentTable({ dates, employees }: { dates: PaymentDate[]; employees: EmployeeLink[] }) {
@@ -26,7 +26,11 @@ function MonthlyPaymentTable({ dates, employees }: { dates: PaymentDate[]; emplo
         className={date.separateSchedule ? 'payroll-schedule-column payroll-separate-schedule-column' : 'payroll-schedule-column'} />)}</colgroup>
       <thead className="bg-slate-50 text-xs font-semibold text-slate-700">
         <tr><th scope="col" className="px-3 py-2 text-left">Сотрудник</th>{dates.map(date => (
-          <th key={date.label} scope="col" className="px-3 py-2 text-right">{date.label}<br />{date.separateSchedule ? 'Отдельный график' : date.past ? 'Остаток с этой даты' : 'Осталось выдать'}</th>
+          <th key={date.label} scope="col" data-payment-date={date.next ? 'next' : date.separateSchedule ? undefined : date.past ? 'past' : 'regular'} className="px-3 py-2 text-right">
+            <span className="payroll-payment-date-label">{date.label}</span><br />
+            {date.separateSchedule ? 'Отдельный график' : date.past ? 'Остаток с этой даты' : 'Осталось выдать'}
+            {date.next && <span className="sr-only"> · Ближайшая дата выплаты</span>}
+          </th>
         ))}</tr>
       </thead>
       <tbody>{employees.map(employee => {
@@ -54,7 +58,7 @@ function MonthlyPaymentTable({ dates, employees }: { dates: PaymentDate[]; emplo
         <tr><th scope="row" className="px-3 py-2 text-left">Итого к выдаче</th>{dates.map(date => {
           const known = date.rows.filter(row => row.amount !== null);
           const unresolved = date.rows.length - known.length;
-          return <td key={date.label} className="px-3 py-2 text-right">
+          return <td key={date.label} data-payment-date={date.next ? 'next' : undefined} className="px-3 py-2 text-right">
             <strong className="whitespace-nowrap">{known.length || !unresolved ? money(known.reduce((sum, row) => sum + (row.amount ?? 0), 0)) : '—'}</strong>
             {unresolved ? <span className="block text-xs text-amber-900">{known.length ? 'Частичный итог · ' : ''}К сверке: {unresolved}</span>
               : date.totalLabel && <span className="block text-xs text-slate-600">{date.totalLabel}</span>}

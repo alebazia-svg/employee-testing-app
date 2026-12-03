@@ -1,4 +1,4 @@
-import { cashPayrollAccrualMinor, inferPayrollPlanInstallments, type PayrollPlanInput } from './payroll-upcoming-plan';
+import { cashPayrollAccrualMinor, displayedPayrollPayout, inferPayrollPlanInstallments, type PayrollPlanInput } from './payroll-upcoming-plan';
 import { employeeSalaryBalance, type PayrollBalanceRead } from './payroll-one-c-balances';
 import { resolvePayrollSettlementIdentities, type PayrollCashRead } from './payroll-one-c-payments';
 import { payrollPostedAccrual, payrollPostedFirstPayout, type PayrollLedgerRead } from './payroll-one-c-ledger';
@@ -47,7 +47,38 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
     ? Math.max(0, Math.round((accruedInOneC - periodPaid) * 100) / 100) : null;
   const reconciliationIssue = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD ? reconciliation.sourceIssue : undefined;
   return { balance, documents, monthly, assignments, allocationIssues: reconciliation.issues, reconciliationIssue, verifiedRemaining,
-    accruedInOneC, postedFirstPayout, postedInstallments,
+    accruedInOneC, postedFirstPayout, postedInstallments, reconciliationComplete: reconciliation.complete,
     advances: monthly?.advances ?? advances, periodPaid: monthly?.paid ?? periodPaid, unassigned: monthly ? 0 : reconciliation.issues.size,
     paid: documents.reduce((s, d) => s + Math.round(d.amount * 100), 0) / 100 };
+}
+
+
+export function payrollPlanSource(summary: ReturnType<typeof paymentCardSummary> | undefined) {
+  return {
+    documents: summary?.documents ?? null,
+    assignments: summary?.assignments,
+    allocationIssues: summary?.allocationIssues,
+    reconciliationIssue: summary?.reconciliationIssue,
+    postedFirstPayout: summary?.postedFirstPayout,
+    postedInstallments: summary?.postedInstallments,
+    allocatedAmounts: summary?.monthly ? new Map(summary.monthly.currentDocuments.map(item => [item.key, item.amount])) : undefined,
+  };
+}
+
+
+export function approvedCashRemainingMinor(accrual: Omit<PayrollPlanInput, 'documents'>, paid: number) {
+  const approved = cashPayrollAccrualMinor(accrual);
+  const rounded = displayedPayrollPayout(approved, false) ?? approved;
+  return Math.max(0, Math.min(approved, rounded) - Math.round(paid * 100));
+}
+
+export function verifiedHistoricalPayrollRemainingMinor(summary: ReturnType<typeof paymentCardSummary>,
+  accrual: Omit<PayrollPlanInput, 'documents'>) {
+  if (!summary || summary.unassigned || summary.reconciliationIssue) return null;
+  const fromOneC = summary.monthly?.remaining ?? summary.verifiedRemaining
+    ?? (summary.reconciliationComplete && summary.accruedInOneC !== null
+      ? Math.max(0, summary.accruedInOneC - summary.periodPaid) : null);
+  if (fromOneC === null) return null;
+  // A partial posted accrual can be fully paid before the approved salary is.
+  return Math.max(Math.round(fromOneC * 100), approvedCashRemainingMinor(accrual, summary.periodPaid));
 }

@@ -1,5 +1,5 @@
 import { payrollDisplayName } from '@/lib/payroll-display-name';
-import { buildEmployeePaymentPlan, displayedPayrollPayout, nextPayrollDate, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
+import { buildEmployeePaymentPlan, displayedPayrollPayout, monthlyPayrollRemainingMinor, nextPayrollDate, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { PayrollUpcomingPayments, type UpcomingPaymentRow } from './PayrollUpcomingPayments';
 
@@ -13,7 +13,7 @@ type PlanEvidence = {
 };
 
 type EmployeePlan = ReturnType<typeof buildEmployeePaymentPlan>;
-const monthlySlots = ['first', 'second', 'other'] as const;
+type MonthlySlot = 'first' | 'second' | 'other';
 const paidOnDate = { first: 'firstPaid', second: 'secondPaid', other: 'otherDatePaid' } as const;
 
 export function buildMonthlyPaymentPlans(accruals: Accrual[], period: string, evidence: PlanEvidence) {
@@ -22,7 +22,7 @@ export function buildMonthlyPaymentPlans(accruals: Accrual[], period: string, ev
   }, period, evidence.agreement, evidence.asOf) }));
 }
 
-function amountForSlot(plan: EmployeePlan, slot: typeof monthlySlots[number]) {
+function amountForSlot(plan: EmployeePlan, slot: MonthlySlot) {
   return displayedPayrollPayout(plan.reasons.length ? null : plan.remaining[slot], plan.fromOneC[slot]);
 }
 
@@ -30,10 +30,8 @@ export function remainingMonthlyPayment(row: ReturnType<typeof buildMonthlyPayme
   if (!row || row.midMonthOnly) return { amount: null, reason: 'Нет расчёта за месяц' };
   const { plan } = row;
   if (plan.reasons.length) return { amount: null, reason: plan.reasons.join(' · ') };
-  // Forecasts on the 1st already subtract the planned issue on the 16th.
-  const projectedMidMonth = plan.firstIsForecast ? displayedPayrollPayout(plan.midMonth?.amount ?? 0, false) ?? 0 : 0;
-  const monthly = monthlySlots.reduce((sum, slot) => sum + (plan.display[slot] ? amountForSlot(plan, slot) ?? 0 : 0), 0);
-  return { amount: (monthly + projectedMidMonth) / 100, reason: '' };
+  const amount = monthlyPayrollRemainingMinor(plan);
+  return { amount: amount === null ? null : amount / 100, reason: '' };
 }
 
 export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, accrualsOutdated, through, onEmployee }: {
@@ -105,8 +103,10 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
   const midMonth = plans.flatMap(({ name, plan }) => plan.midMonth ? [displayRow(name, displayedPayrollPayout(plan.midMonth.amount, false), plan.midMonth.basis)] : []);
   const midMonthDates = midMonth.length ? [{ label: humanDay(`${period}-16`), caption: 'За выходы текущего месяца', wide: true,
     totalLabel: evidence.asOf < `${period}-16` ? 'По выходам на сегодня' : undefined, rows: midMonth }] : [];
+  const nextPayment = dates.find(item => !item.separateSchedule && item.date >= evidence.asOf
+    && item.rows.some(row => row.amount === null || row.amount > 0));
   return <PayrollUpcomingPayments source={source} dates={midMonthDates}
-    mainDates={dates.map(item => ({ ...item, past: item.date < evidence.asOf }))}
+    mainDates={dates.map(item => ({ ...item, past: item.date < evidence.asOf, next: item === nextPayment }))}
     employees={plans.filter(row => !row.midMonthOnly).map(row => ({
       name: payrollDisplayName(row.name, period), onOpen: () => onEmployee(row.name),
     }))}
