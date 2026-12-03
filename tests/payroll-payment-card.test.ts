@@ -17,6 +17,21 @@ test('missing evidence and unmatched identity remain unknown',()=>{
   assert.equal(paymentCardSummary(null,'Чеченова Милана',['Чеченова Милана']),null);
   assert.equal(paymentCardSummary(data,'Другой сотрудник',['Другой сотрудник']),null);
 });
+
+test('a recipient with no current cash or movements uses the verified prior identity without importing old payouts', () => {
+  const name = 'Кумахова Диана';
+  const current = { dateFrom: '2026-12-01', dateTo: '2026-12-03', checkedAt: '2026-12-03T14:27:00Z' };
+  const previous = { dateFrom: '2026-11-01', dateTo: '2026-11-30', checkedAt: current.checkedAt };
+  const old = { ...data.cash.documents[0], documentDate: '2026-11-16', employeeName: name };
+  const evidence: Evidence = { periodKey: '2026-12', balance: { ...data.balance, asOf: current.dateTo, checkedAt: current.checkedAt },
+    cash: { ...current, documents: [] }, ledger: { ...current, employees: [], movementCount: 0 },
+    previousMonth: { cash: { ...previous, documents: [old] }, ledger: { ...previous, employees: [], movementCount: 0 } } };
+  assert.equal(paymentCardSummary(evidence, name, [name])?.periodPaid, 0);
+  const conflicting = { ...evidence, ledger: { ...evidence.ledger!, employees: [{ employeeName: 'Другой сотрудник', employeeRef: ref }] } };
+  assert.equal(paymentCardSummary(conflicting, name, [name, 'Другой сотрудник']), null);
+  const unverified = { ...evidence, cash: { ...evidence.cash, documents: [{ ...old, documentDate: current.dateTo, identityConfirmed: false }] } };
+  assert.equal(paymentCardSummary(unverified, name, [name]), null);
+});
 test('confirmed mixed advance updates the card without changing total paid or another month',()=>{
   const evidence: Evidence = {...data,cash:{...data.cash,documents:[{...data.cash.documents[0],employeeName:'Ахобекова Залина',documentNumber:'00OF-001802',amount:23000,comment:'13000 аванс 09.2026'}]}};
   const result=paymentCardSummary(evidence,'Ахобекова Залина',['Ахобекова Залина']);

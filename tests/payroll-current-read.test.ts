@@ -197,6 +197,18 @@ test('Diana recovered days, explicit owner zero and entered Finbox feed the same
   manual['Кумахова Диана'].source = 'schedule';
   assert.equal(calculatePersonalCurrentPayroll('2026-10', 7, input)?.daysUnmarked, true);
 });
+test('Diana is paid by percentage from December and no longer has a missing-days notice', () => {
+  const input: CurrentPayrollEvidence = JSON.parse(JSON.stringify(dianaEvidence()).replaceAll('2026-10', '2026-12').replace('"monthIndex":9', '"monthIndex":11'));
+  input.attendance!.sourceCheckedAt = new Date('2026-12-02T08:00:00Z');
+  input.attendance!.updatedAt = new Date('2026-12-02T08:00:00Z');
+  input.finboxAmount = '1234.56';
+  const result = calculatePersonalCurrentPayroll('2026-12', 7, input);
+  assert.ok(result);
+  assert.equal(result.daysUnmarked, undefined);
+  assert.equal(result.dayPay, 0);
+  assert.ok(!result.earnings?.some(row => row.label === 'Выходы'));
+  assert.equal(result.earnings?.find(row => row.label === 'Финбокс')?.amount, 1234.56);
+});
 test('Diana partial view never bypasses source, identity, attendance or invalid personal value checks', () => {
   for (const mutate of [
     (e: CurrentPayrollEvidence) => { e.attendance = null; },

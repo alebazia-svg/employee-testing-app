@@ -17,7 +17,7 @@ import { PayrollDraftGuard, PayrollDraftStatus, usePayrollDraftSync } from './Pa
 import type { PayrollAttendanceSourceSummary } from '@/lib/payroll-attendance-snapshot';
 
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildDailyPayrollBase, prepareDailyPayrollInputs } from '@/lib/payroll-daily-calculation';
+import { buildDailyPayrollBase, payrollEarnedToDate, prepareDailyPayrollInputs } from '@/lib/payroll-daily-calculation';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, Database, Eye, FileSpreadsheet, Upload } from 'lucide-react';
 import { AdminShell } from '@/components/AdminShell';
@@ -3583,7 +3583,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const retailAccessoryTier = payrollAccessoryCalculation.tier;
   const totalBonus = useMemo(() => payrollManagerSummaries.reduce((sum, row) => sum + row.totalBonus, 0), [payrollManagerSummaries]);
   const salesPayrollRows = useMemo(
-    () => buildSalesPayrollSummaries(payrollManagerSummaries, payrollEmployeeDirectory).map((summary) => buildFullPayrollRow(summary, getPayrollManualInput(summary.manager, summary.manager === 'Кумыков Мухаммед' && selectedPayrollPeriodKey >= '2026-11' ? prepareDailyPayrollInputs({directory: payrollEmployeeDirectory, manual: manualPayroll, attendance: attendancePreview, periodKey: selectedPayrollPeriodKey, finboxAmount: null}) : manualPayroll), payrollEmployeeDirectory)),
+    () => buildSalesPayrollSummaries(payrollManagerSummaries, payrollEmployeeDirectory).map((summary) => buildFullPayrollRow(summary, getPayrollManualInput(summary.manager, summary.manager === 'Кумыков Мухаммед' && selectedPayrollPeriodKey >= '2026-11' ? prepareDailyPayrollInputs({directory: payrollEmployeeDirectory, manual: manualPayroll, attendance: attendancePreview, periodKey: selectedPayrollPeriodKey, finboxAmount: null}) : manualPayroll), payrollEmployeeDirectory, selectedPayrollPeriodKey)),
     [payrollManagerSummaries, manualPayroll, payrollEmployeeDirectory, attendancePreview, selectedPayrollPeriodKey],
   );
   const fixedPayrollRows = useMemo(() => buildFixedPayrollRows(fixedPayroll, selectedPayrollPeriodKey, payrollEmployeeDirectory), [fixedPayroll, selectedPayrollPeriodKey, payrollEmployeeDirectory]);
@@ -4077,9 +4077,14 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     checkedThrough: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' })
       .format(new Date(attendancePreview.snapshot.sourceCheckedAt)),
   } : undefined;
+  const earnedAt = !workspaceFinalRun && isSelectedPayrollPeriodCurrent ? oneCShadowSource?.period.verifiedThrough : undefined;
+  const monthEnd = new Date(Date.UTC(Number(year), Number(month) + 1, 0)).toISOString().slice(0, 10);
+  const toDate = Boolean(earnedAt && earnedAt < monthEnd);
+  const earned = toDate && oneCShadowCalculation ? payrollEarnedToDate(oneCShadowCalculation.shadowRows) : null;
   const paymentPlan = {
     period: selectedPayrollPeriodKey,
     approved: Boolean(workspaceFinalRun),
+    toDate,
     accrualsOutdated: !workspaceFinalRun && (oneCShadowSourceIsStale || Boolean(
       !isSelectedPayrollPeriodCurrent && oneCShadowSource
       && oneCShadowSource.period.verifiedThrough < oneCShadowSource.period.candidateDate
@@ -4092,7 +4097,10 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
       midMonthAttendance: row.employeeName === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
       fixedDeduction: row.fixedDeduction, advance: row.advance,
     })) ?? oneCShadowCalculation?.shadowRows.map(row => ({
-      name: row.manager, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay,
+      name: row.manager, salaryType: row.salaryType,
+      grossPay: row.manager === 'Улубиев Марат' ? row.grossPay : earned?.get(row.manager) ?? row.grossPay, dayPay: row.dayPay,
+      earnedToDate: toDate && row.manager !== 'Улубиев Марат',
+      scheduledSalary: earned && row.fixedSalary && row.manager !== 'Улубиев Марат' ? row.fixedSalary : undefined,
       partnerPaidAmount: row.manager === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
       midMonthAttendance: row.manager === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
       fixedDeduction: row.fixedDeduction, advance: row.advance,

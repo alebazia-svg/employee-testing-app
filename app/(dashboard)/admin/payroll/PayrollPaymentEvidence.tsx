@@ -2,6 +2,7 @@
 import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { useEffect, useState } from 'react';
 import { cashPayrollAccrualMinor, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
+import { isDianaPercentOnly } from '@/lib/payroll-calculation-engine';
 import type { ArchivedPayrollRow, PayrollSettlementArchiveStatus } from '@/lib/payroll-settlement-archive';
 import { paymentCardSummary, type Evidence as PaymentEvidence } from '@/lib/payroll-payment-summary';
 export { paymentCardSummary } from '@/lib/payroll-payment-summary';
@@ -100,6 +101,7 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
       </div><strong className='whitespace-nowrap'>{money(d.amount)}</strong></li>;
     })}</ul>;
   return <section className='space-y-4'>
+    {isDianaPercentOnly(employee, periodKey) && <p className='text-sm text-slate-600'>Только проценты · без оплаты выходов.</p>}
     {summary.reconciliationIssue && unresolved.length === 0 && <p className='rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>{summary.reconciliationIssue}. Обновите выплаты, чтобы повторить проверку.</p>}
     {employee === 'Тохов Астемир' && ['2026-09', '2026-10'].includes(periodKey) && <p className='rounded-lg bg-[#faf3ed] p-3 text-sm text-[#805b43]'>По договорённости: 1-го числа — 30 000 ₽ в счёт зарплаты за предыдущий месяц. Ниже показаны фактические выдачи.</p>}
     {monthly && <p className='text-sm text-slate-600'>Начислено в 1С после округления: <strong>{money(monthly.accrued)}</strong></p>}

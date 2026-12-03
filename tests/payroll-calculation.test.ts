@@ -10,6 +10,8 @@ import { parseFinboxReport } from '../lib/payroll-finbox';
 import { PAYROLL_COMPENSATION_VERSION, getInitialPayrollBonuses, getRetailAccessoryTier, validatePayrollBonuses, validatePayrollCompensationSnapshot, validatePayrollCompensationVersion, type PayrollBonus } from '../lib/payroll-compensation';
 import { buildPayrollSalesCompactSnapshot } from '../lib/payroll-sales-classification';
 import { FILM_TRAINEE_NAME } from '../lib/payroll-trainee';
+import { applyBelaPercentRule as calculateBelaPercent, buildFixedPayrollRows, buildFullPayrollRow as calculateSalesPayroll, buildPurchasePayrollRow as calculatePurchasePayroll, buildSalesPayrollSummaries, payrollEmployees } from '../lib/payroll-calculation-engine';
+import { payrollEarnedToDate } from '../lib/payroll-daily-calculation';
 
 type SalesRow = {
   manager: string;
@@ -85,10 +87,12 @@ type PayrollModule = {
         }
       | undefined,
     employeeDirectory?: ReturnType<PayrollModule['buildPayrollEmployeeDirectory']>,
+    period?: string,
   ) => {
     workedDays: number | null;
     lateCount: number | null;
     dayPay: number;
+    disciplineBonus: number;
     salesBonus: number;
     agentCreditCommission: number;
     grossPay: number;
@@ -171,6 +175,22 @@ before(async () => {
 });
 
 describe('compact 1C payroll projection', () => {
+  it('uses earned components for the open payout view without carrying in a full-month floor or fixed salary', () => {
+    const period = '2026-12';
+    const purchase = calculatePurchasePayroll(undefined, { fileName: 'test', base: 100_000, sourceRow: null }, undefined, { periodKey: period, workedDays: 2 });
+    const belaSummary = buildSalesPayrollSummaries([], payrollEmployees).find(row => row.manager === 'Кештова Бэла');
+    assert.ok(belaSummary);
+    const bela = calculateSalesPayroll(belaSummary, undefined);
+    const fixed = buildFixedPayrollRows({}, period);
+    const month = calculateBelaPercent([purchase, bela, ...fixed], period);
+    const earned = payrollEarnedToDate(month);
+    const earnedPurchase = purchase.dayPay + purchase.purchasePercentAmount;
+    assert.ok(purchase.grossPay > earnedPurchase);
+    assert.equal(earned.get(purchase.manager), earnedPurchase);
+    assert.equal(earned.get(bela.manager), earnedPurchase * 0.12);
+    assert.equal(earned.get('Даудова Татьяна'), 0);
+  });
+
   it('keeps the same manager components while omitting detailed sales rows', () => {
     const rows: SalesRow[] = [
       { manager: 'Ахобекова Залина', client: 'Опт', category: 'Кабели', item: 'Кабель', registrar: '', registrars: [], revenue: 100000, cost: 60000, grossProfit: 40000, profitability: 40 },
@@ -664,6 +684,11 @@ describe('payroll calculation regression rules', () => {
     assert.equal(updated.dayPay, previous.dayPay);
     assert.equal(updated.salesBonus, previous.salesBonus);
     assert.deepEqual(buildFullPayrollRow(summary, { ...updatedManual, agentCreditCommission: preview.amount }), updated);
+    const december = buildFullPayrollRow(summary, updatedManual, undefined, '2026-12');
+    assert.equal(december.dayPay, 0);
+    assert.equal(december.disciplineBonus, 0);
+    assert.equal(december.salesBonus, updated.salesBonus);
+    assert.equal(december.agentCreditCommission, updated.agentCreditCommission);
     assert.equal(manual.agentCreditCommission, '85373');
   });
 
