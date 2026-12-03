@@ -7,7 +7,9 @@ import { FIRST_INFERRED_PAYROLL_PERIOD, reconcilePayrollPayments } from './payro
 export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead; previousMonth?: { cash: PayrollCashRead; ledger: PayrollLedgerRead } };
 export function paymentCardSummary(data: Evidence | null, employee: string, names: string[], plan?: Omit<PayrollPlanInput, 'documents'>) {
   if (!data) return null;
-  const refs = resolvePayrollSettlementIdentities(employee, names, data.periodKey, data.cash, data.balance, data.ledger?.employees);
+  const prior = data.previousMonth;
+  const priorEmployees = prior ? [...prior.ledger.employees, ...prior.cash.documents.filter(doc => doc.identityConfirmed)] : [];
+  const refs = resolvePayrollSettlementIdentities(employee, names, data.periodKey, data.cash, data.balance, data.ledger?.employees, priorEmployees);
   // Single-recipient employees keep the original helper path unchanged.
   const identity = refs?.length === 1 ? refs[0] : refs;
   const balance = employeeSalaryBalance(data.balance, identity);

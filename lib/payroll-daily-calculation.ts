@@ -1,9 +1,10 @@
 import { purchasePayrollAttendance } from './payroll-purchase-attendance';
+import { isBelaBaseEmployee, payrollMoney } from './payroll-compensation';
 import {
   agentCreditCommissionEmployee, applyAutomaticAttendanceInputs, applyBelaPercentRule,
   buildFixedPayrollRows, buildFullPayrollRow, buildPurchasePayrollRow,
   buildSalesPayrollSummaries, buildUnconfiguredPayrollRows, getPayrollManualInput,
-  type BonusManagerSummary, type FixedPayrollInput, type PayrollAttendancePreviewResponse,
+  type BonusManagerSummary, type FixedPayrollInput, type FullPayrollRow, type PayrollAttendancePreviewResponse,
   type PayrollDirectoryUser, type PayrollEmployee, type PayrollManualInput, type PurchasePayrollInput,
 } from './payroll-calculation-engine';
 
@@ -36,6 +37,19 @@ export function prepareDailyPayrollInputs(input: {
   return manual;
 }
 
+// The open payout view shows earnings already supported by the working calculation.
+// Full-month guarantees and the monthly discipline award are settled when the month closes.
+export function payrollEarnedToDate(rows: FullPayrollRow[]) {
+  const earned = new Map(rows.map(row => [row.manager, Math.max(0, row.grossPay
+    - row.fixedSalary - row.purchaseTargetAdjustment - row.disciplineBonus - (row.minimumGuaranteeAdjustment ?? 0))]));
+  const percentageBase = rows.filter(row => row.salaryRule !== 'belaPercent' && isBelaBaseEmployee(row.manager))
+    .reduce((sum, row) => sum + (earned.get(row.manager) ?? 0) - (row.oneTimeBonus ?? 0), 0);
+  for (const row of rows) {
+    if (row.salaryRule === 'belaPercent') earned.set(row.manager, payrollMoney(percentageBase * 0.12 + (row.oneTimeBonus ?? 0)));
+  }
+  return earned;
+}
+
 export function buildDailyPayrollBase(input: {
   periodKey: string;
   directory: Record<string, PayrollEmployee>;
@@ -48,7 +62,7 @@ export function buildDailyPayrollBase(input: {
   attendance?: PayrollAttendancePreviewResponse | null;
 }) {
   const sales = buildSalesPayrollSummaries(input.summaries, input.directory)
-    .map(summary => buildFullPayrollRow(summary, getPayrollManualInput(summary.manager, input.manual), input.directory));
+    .map(summary => buildFullPayrollRow(summary, getPayrollManualInput(summary.manager, input.manual), input.directory, input.periodKey));
   const fixed = buildFixedPayrollRows(input.fixed, input.periodKey, input.directory);
   const purchase = buildPurchasePayrollRow(input.purchase, {
     fileName: 'Автоматические данные 1С', base: input.purchaseBase, sourceRow: null,

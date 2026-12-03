@@ -1,9 +1,10 @@
 import { payrollDisplayName } from '@/lib/payroll-display-name';
+import { isDianaPercentOnly } from '@/lib/payroll-calculation-engine';
 import { buildEmployeePaymentPlan, displayedPayrollPayout, monthlyPayrollRemainingMinor, nextPayrollDate, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { PayrollUpcomingPayments, type UpcomingPaymentRow } from './PayrollUpcomingPayments';
 
-type Accrual = Omit<PayrollPlanInput, 'documents'> & { midMonthOnly?: boolean };
+type Accrual = Omit<PayrollPlanInput, 'documents'> & { midMonthOnly?: boolean; scheduledSalary?: number };
 
 type PlanEvidence = {
   asOf: string;
@@ -17,7 +18,7 @@ type MonthlySlot = 'first' | 'second' | 'other';
 const paidOnDate = { first: 'firstPaid', second: 'secondPaid', other: 'otherDatePaid' } as const;
 
 export function buildMonthlyPaymentPlans(accruals: Accrual[], period: string, evidence: PlanEvidence) {
-  return accruals.map(row => ({ name: row.name, midMonthOnly: row.midMonthOnly, plan: buildEmployeePaymentPlan({
+  return accruals.map(row => ({ name: row.name, midMonthOnly: row.midMonthOnly, scheduledSalary: row.scheduledSalary, plan: buildEmployeePaymentPlan({
     ...row, ...evidence.documentsFor(row.name),
   }, period, evidence.agreement, evidence.asOf) }));
 }
@@ -34,20 +35,22 @@ export function remainingMonthlyPayment(row: ReturnType<typeof buildMonthlyPayme
   return { amount: amount === null ? null : amount / 100, reason: '' };
 }
 
-export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, accrualsOutdated, through, onEmployee }: {
+export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, toDate, accrualsOutdated, through, onEmployee }: {
   period: string;
   accruals: Accrual[];
   sourceError?: string;
   plans: ReturnType<typeof buildMonthlyPaymentPlans>;
   evidence: Pick<PlanEvidence, 'asOf' | 'cashCheckedAt'> | null;
   approved: boolean;
+  toDate?: boolean;
   accrualsOutdated: boolean;
   through?: string;
   onEmployee: (name: string) => void;
 }) {
   const hasMonthlyAccruals = accruals.some(row => !row.midMonthOnly);
   const status = !hasMonthlyAccruals ? 'Ведомость пока недоступна'
-    : approved ? 'Ведомость утверждена' : accrualsOutdated ? 'Показан предыдущий расчёт' : 'Рабочий расчёт';
+    : approved ? 'Ведомость утверждена' : accrualsOutdated ? 'Показан предыдущий расчёт'
+      : toDate ? 'Начислено' : 'Рабочий расчёт';
   const dateLabel = through && Number.isFinite(Date.parse(through))
     ? new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(through))
     : undefined;
@@ -57,7 +60,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     }).format(new Date(evidence.cashCheckedAt)) + ' МСК'
     : undefined;
   const source = {
-    status, approved, accrualThrough: dateLabel, cashReadLabel, sourceUnavailable: Boolean(sourceError), accrualsOutdated,
+    status, approved, toDate, accrualThrough: dateLabel, cashReadLabel, sourceUnavailable: Boolean(sourceError), accrualsOutdated,
   };
   if (!accruals.length || !evidence) return <PayrollUpcomingPayments source={source} dates={[]}
     message={sourceError || (!evidence ? 'Сверяем расходники из 1С.' : 'Загружаем начисления за выбранный месяц.')} />;
@@ -75,7 +78,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     basis, forecast, fromOneC, onOpen: () => onEmployee(name),
   });
   const dates = monthlyDates.flatMap(({ key, date }) => {
-    const rows = plans.flatMap(({ name, plan, midMonthOnly }) => {
+    const rows = plans.flatMap(({ name, plan, midMonthOnly, scheduledSalary }) => {
       if (midMonthOnly || !plan.display[key]) return [];
       const basis = key === 'first' ? plan.firstBasis : key === 'second' ? plan.secondBasis : plan.otherBasis;
       const row = displayRow(name, amountForSlot(plan, key),
@@ -87,6 +90,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
         ...row,
         overpaid: key === firstDisplayedDate ? plan.overpaid : undefined,
         paidAmount: paidAmount || undefined,
+        scheduledSalary: !plan.fromOneC[key] && scheduledSalary ? Math.round(scheduledSalary * 100) : undefined,
         basis: plan.fromOneC[key] ? paidAmount ? '' : 'Начисление по 1С'
           : row.basis,
       }];
@@ -94,8 +98,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     if (!rows.length && key === 'other') return [];
     const ready = rows.filter(row => row.amount !== null);
     const postedCount = ready.filter(row => row.fromOneC).length;
-    const totalLabel = rows.some(row => row.forecast) ? 'Прогноз к выдаче'
-      : postedCount ? postedCount === ready.length ? 'По начислениям 1С' : accrualsOutdated ? 'По 1С и предыдущему расчёту' : 'По 1С и ведомости'
+    const totalLabel = postedCount ? postedCount === ready.length ? 'По начислениям 1С' : accrualsOutdated ? 'По 1С и предыдущему расчёту' : 'По 1С и ведомости'
       : accrualsOutdated ? 'К выдаче по предыдущему расчёту' : undefined;
     const issued = plans.reduce((sum, { plan, midMonthOnly }) => sum + (midMonthOnly ? 0 : plan[paidOnDate[key]]), 0);
     return [{ date, label: humanDay(date), separateSchedule: key === 'other', totalLabel, rows, issued }];
@@ -109,6 +112,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     mainDates={dates.map(item => ({ ...item, past: item.date < evidence.asOf, next: item === nextPayment }))}
     employees={plans.filter(row => !row.midMonthOnly).map(row => ({
       name: payrollDisplayName(row.name, period), onOpen: () => onEmployee(row.name),
+      note: isDianaPercentOnly(row.name, period) ? 'Только проценты · без оплаты выходов' : undefined,
     }))}
     message={!hasMonthlyAccruals ? 'Пока доступны только подтверждённые выходы к выплате 16-го.'
       : accrualsOutdated ? 'Начисления не обновились. Перед выдачей проверьте актуальную ведомость.' : undefined} />;

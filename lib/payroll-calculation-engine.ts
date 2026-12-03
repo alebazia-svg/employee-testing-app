@@ -643,7 +643,11 @@ export function applyRetailAccessoryTier(
   return { summaries, eligibleManagers, eligibleRows, tier };
 }
 
-export function buildFullPayrollRow(summary: BonusManagerSummary, manual: PayrollManualInput | undefined, employeeDirectory: Record<string, PayrollEmployee> = payrollEmployees): FullPayrollRow {
+export function isDianaPercentOnly(name: string, period?: string) {
+  return name === agentCreditCommissionEmployee && Boolean(period && period >= '2026-12');
+}
+
+export function buildFullPayrollRow(summary: BonusManagerSummary, manual: PayrollManualInput | undefined, employeeDirectory: Record<string, PayrollEmployee> = payrollEmployees, period?: string): FullPayrollRow {
   const employee = employeeDirectory[summary.manager];
   if (!employee) {
     return {
@@ -679,7 +683,8 @@ export function buildFullPayrollRow(summary: BonusManagerSummary, manual: Payrol
   const salaryType = employee.salaryType;
   const manualWorkedDays = parseManualNumber(manual?.workedDays ?? '');
   const manualLateCount = parseManualNumber(manual?.lateCount ?? '');
-  const salaryRule = salaryType === 'purchase_daily' ? 'daily' : isBelaManager(summary.manager) ? 'belaPercent' : isNoDayPayManager(summary.manager) ? 'noDayPay' : 'standard';
+  const noDayPay = isNoDayPayManager(summary.manager) || isDianaPercentOnly(summary.manager, period);
+  const salaryRule = salaryType === 'purchase_daily' ? 'daily' : isBelaManager(summary.manager) ? 'belaPercent' : noDayPay ? 'noDayPay' : 'standard';
   const dayPayNotRequired = salaryRule !== 'standard' && salaryRule !== 'daily';
   const workedDays = dayPayNotRequired ? null : employee.agreedDays ?? (employee.qrDaysRequired && manual?.source !== 'attendance' ? null : manualWorkedDays);
   const lateCount = dayPayNotRequired || salaryRule === 'daily' ? null : manualLateCount;

@@ -1,5 +1,4 @@
 import 'server-only';
-import { readZalinaAgreement, ZALINA_FIRST_ISSUE_DATE, type ZalinaAgreementRead } from './payroll-zalina-agreement';
 import { readPayrollCashWindow } from './payroll-one-c-payments';
 import { payrollSettlementWindow } from './payroll-settlement-window';
 import { getPayrollOneCBalances, getPayrollOneCCashPayments, getPayrollOneCLedger, getPayrollOneCAdvances } from './payroll-one-c-control-source';
@@ -75,36 +74,4 @@ async function readPreviousSettlementMonth(period: string): Promise<PriorPayroll
     getPayrollOneCLedger(from, to).catch(() => { throw new PayrollSettlementReadError('accruals'); }),
   ]);
   return { cash, ledger };
-}
-
-const agreementCache = new Map<string, { at: number; value: ZalinaAgreementRead }>();
-const agreementReads = new Map<string, Promise<ZalinaAgreementRead>>();
-
-export async function readPayrollAgreementHistory(cash: Result['cash'], today: string, refresh = false,
-  archivedCash?: (period: string) => Promise<Result['cash'] | undefined>) {
-  if (today < ZALINA_FIRST_ISSUE_DATE || cash.dateFrom <= ZALINA_FIRST_ISSUE_DATE) return readZalinaAgreement(cash);
-  const key = `${today}:${cash.dateFrom}:${Boolean(archivedCash)}`;
-  const cached = agreementCache.get(key);
-  if (!refresh && cached && Date.now() - cached.at < 300000) return cached.value;
-  let pendingRead = agreementReads.get(key);
-  if (!pendingRead) {
-    pendingRead = (async () => {
-      if (!archivedCash) return readZalinaAgreement(await readPayrollCashWindow(ZALINA_FIRST_ISSUE_DATE, today, getPayrollOneCCashPayments));
-      const documents = [...cash.documents];
-      for (let from = ZALINA_FIRST_ISSUE_DATE; from < cash.dateFrom;) {
-        const [year, month] = from.split('-').map(Number);
-        const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-        const monthCash = await archivedCash(from.slice(0, 7)) ?? await getPayrollOneCCashPayments(from, to);
-        documents.push(...monthCash.documents);
-        from = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
-      }
-      return readZalinaAgreement({ ...cash, dateFrom: ZALINA_FIRST_ISSUE_DATE, documents });
-    })().then(value => {
-      if (agreementCache.size >= 24) agreementCache.delete(agreementCache.keys().next().value!);
-      agreementCache.set(key, { at: Date.now(), value });
-      return value;
-    }).finally(() => agreementReads.delete(key));
-    agreementReads.set(key, pendingRead);
-  }
-  return pendingRead;
 }

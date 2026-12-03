@@ -110,6 +110,18 @@ test('missing history, competing receipts and unverified advances require review
   assert.match(plan({ documents: [doc({ advancePeriod: null, comment: 'уточнить' })] }).reasons.join(), /Уточнить месяц/);
 });
 
+test('from December Zalina has a regular schedule and an extra amount on the 1st reduces the 16th', () => {
+  const fields = { name: 'Ахобекова Залина', grossPay: 7_586, dayPay: 1_000 };
+  const december = '2026-12';
+  const initial = plan(fields, null, december);
+  assert.deepEqual(initial.reasons, []);
+  assert.deepEqual(initial.remaining, { first: 100_000, second: 658_600, other: 0 });
+  const posted = doc({ documentDate: '2027-01-01', amount: 3_000, advancePeriod: null, comment: '' });
+  const updated = buildEmployeePaymentPlan({ ...fields, fixedDeduction: 0, advance: 0, documents: [posted] }, december, null, '2027-01-01');
+  assert.equal(updated.firstPaid, 300_000);
+  assert.deepEqual(updated.remaining, { first: 0, second: 458_600, other: 0 });
+});
+
 test('one unmarked receipt covers the first-day plan without changing its classification', () => {
   const receipt = doc({ amount: 45_500, advancePeriod: null, comment: '' });
   const agreement = readZalinaAgreement({ documents: [receipt], dateFrom: '2026-11-01', dateTo: '2026-12-01', checkedAt: '' });
@@ -188,7 +200,7 @@ test('Muhamed earns the current 16th and next 1st in the same payroll month', ()
   assert.equal(before.midMonth?.amount, 2_400_000);
   assert.equal(before.display.second, false);
   assert.equal(before.remaining.first, 3_120_000);
-  assert.match(before.firstBasis, /Прогноз остатка/);
+  assert.match(before.firstBasis, /Остаток за месяц после выдачи за выходы 16-го/);
   const missed = buildEmployeePaymentPlan(draft, december, null, '2027-01-01');
   assert.equal(missed.remaining.first, 5_520_000);
   assert.equal(missed.midMonth?.amount, 0);
@@ -280,7 +292,7 @@ test('the live statement shows the payroll balance, and flags only employees who
   const partial = render([accrual, unknown]);
   assert.match(partial, /50\u00a0000.*Частичный итог/);
   assert.match(partial, /Не удалось посчитать остаток для 1 из 2/);
-  assert.match(partial, /Получатель или расходники не сверены с 1С/);
+  assert.match(partial, /Не удалось сопоставить получателя в 1С/);
   const blocked = render([unknown]);
   assert.match(blocked, /Сумма недоступна/);
   assert.doesNotMatch(blocked, /Частичный итог/);

@@ -1,4 +1,4 @@
-import { agentCreditCommissionEmployee, applyPayrollBonuses, buildPayrollEmployeeDirectory, type PayrollDirectoryUser } from './payroll-calculation-engine';
+import { agentCreditCommissionEmployee, applyPayrollBonuses, buildPayrollEmployeeDirectory, isDianaPercentOnly, type PayrollDirectoryUser } from './payroll-calculation-engine';
 import { prepareDailyPayrollInputs, buildDailyPayrollBase } from './payroll-daily-calculation';
 import { validatePayrollBonuses } from './payroll-compensation';
 import { validatePayrollDraft } from './payroll-draft';
@@ -160,7 +160,8 @@ export function calculatePersonalCurrentPayroll(periodKey: string, userId: numbe
   } else if (summary.payrollStatus !== 'OK' || summary.payrollReasons.length) return null;
   // An explicit owner correction of zero remains authoritative. An empty
   // automatic attendance month is missing marks, not evidence of days off.
-  const daysUnmarked = dianaEstimate && (summary.workedDays === null
+  const percentOnly = isDianaPercentOnly(name, periodKey);
+  const daysUnmarked = dianaEstimate && !percentOnly && (summary.workedDays === null
     || summary.workedDays === 0 && summary.daysSource !== 'manualCorrection');
   const advanceRead = verifiedAdvances(evidence.advances, periodKey, now);
   const applied = advanceRead ? applyPayrollOneCAdvances(allRows, advanceRead) : null;
@@ -168,7 +169,7 @@ export function calculatePersonalCurrentPayroll(periodKey: string, userId: numbe
   const advance = rows[0].advance === 0 && applied && !applied.issues.length
     ? applied.rows.find(row => row.manager === name)?.advance ?? null : null;
   const earnings: EmployeeEarning[] | undefined = ['retail_sales_bonus', 'wholesale_percent'].includes(directory[name].salaryType) ? [
-    ...(!daysUnmarked ? [{ label: 'Выходы' as const, amount: summary.dayPay }] : []),
+    ...(!daysUnmarked && !percentOnly ? [{ label: 'Выходы' as const, amount: summary.dayPay }] : []),
     ...(directory[name].salaryType === 'wholesale_percent'
       ? [{ label: 'Оптовые продажи', amount: summary.wholesaleBonus }]
       : [{ label: 'Телефоны и техника', amount: summary.techBonus + summary.creditBonus },

@@ -6,7 +6,8 @@ import { calendarPayrollEvidence, inspectPayrollSettlement, payrollCalendarMonth
   type PayrollSettlementArchiveStatus, type PayrollSettlementEvidence } from './payroll-settlement-archive';
 import { payrollPaymentMonth } from './payroll-settlement-month';
 import { matchPayrollAdvanceEmployee } from './payroll-one-c-advances';
-import { readPayrollAgreementHistory, readPayrollSettlementSource } from './payroll-settlement-source';
+import { readPayrollSettlementSource } from './payroll-settlement-source';
+import { readZalinaAgreement } from './payroll-zalina-agreement';
 import type { PayrollPlanInput } from './payroll-upcoming-plan';
 
 const ARCHIVE_KIND = 'PAYOUT_RECONCILIATION';
@@ -77,15 +78,8 @@ async function loadFresh(period: string, today: string, refresh: boolean, useArc
   const settlement = await readPayrollSettlementSource(period, today, refresh, true, true,
     previousCalendar && previous ? { value: previousCalendar, revision: previous.row.revision } : undefined);
   if (!settlement.balance) throw Error('PAYROLL_BALANCE_MISSING');
-  const agreement = period >= '2026-11'
-    ? await readPayrollAgreementHistory(settlement.cash, today, refresh, useArchivedHistory ? readArchivedAgreementCash : undefined).catch(() => null) : null;
+  const agreement = period === '2026-11' ? readZalinaAgreement(settlement.cash) : null;
   return { ...settlement, balance: settlement.balance, agreement };
-}
-
-async function readArchivedAgreementCash(period: string) {
-  const previous = await readArchive(period);
-  if (!previous || previous.data.changedAt) return undefined;
-  return calendarPayrollEvidence(previous.data.evidence)?.cash;
 }
 
 async function flagChange(archive: StoredArchive, changed: boolean, auditFailed = false) {

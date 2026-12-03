@@ -15,6 +15,7 @@ export type PayrollPlanInput = {
   salaryType?: string;
   grossPay: number;
   approvedAccrual?: boolean;
+  earnedToDate?: boolean;
   dayPay: number;
   fixedDeduction: number;
   partnerPaidAmount?: number;
@@ -149,7 +150,7 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
     other: input.name === 'Улубиев Марат',
   };
   const reasons = [...(input.postedInstallments?.issues ?? [])];
-  if (input.documents === null) reasons.push('Получатель или расходники не сверены с 1С');
+  if (input.documents === null) reasons.push('Не удалось сопоставить получателя в 1С');
   if (input.reconciliationIssue) reasons.push(input.reconciliationIssue);
   if (input.postedFirstPayout?.issue) reasons.push(input.postedFirstPayout.issue);
   if (postingAboveCashAccrual) reasons.push('Начисление 1С превышает сумму к выдаче без агентских от партнёров');
@@ -185,7 +186,7 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
     if (column === 'first') firstPaid += amount;
     if (column === 'second') secondPaid += amount;
     if (display.other && document.documentDate === `${period}-25`) otherDatePaid += amount;
-    if (part && input.name === ZALINA_AGREEMENT_NAME && zalinaAgreementPart(document)) {
+    if (part && period === '2026-11' && input.name === ZALINA_AGREEMENT_NAME && zalinaAgreementPart(document)) {
       agreementPaid += minor(part.advance);
       regularFirstPaid += minor(part.days);
       continue;
@@ -208,10 +209,10 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
 
   let agreementAdvance = 0;
   let issueNumber = 0;
-  if (input.name === ZALINA_AGREEMENT_NAME && usePostedFirst) {
+  if (period === '2026-11' && input.name === ZALINA_AGREEMENT_NAME && usePostedFirst) {
     regularFirstPaid += agreementPaid;
     agreementPaid = 0;
-  } else if (input.name === ZALINA_AGREEMENT_NAME) {
+  } else if (period === '2026-11' && input.name === ZALINA_AGREEMENT_NAME) {
     if (!agreement) reasons.push('История временного аванса не загрузилась');
     else {
       const earlierIssues = agreement.issuedPeriods.filter(key => key < period).length;
@@ -280,14 +281,14 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   };
   const firstBasis = coveredAgreement ? ''
     : issueNumber ? `Выходы и временный аванс · выдача ${issueNumber} из ${ZALINA_ISSUE_LIMIT}`
-    : projectedMidIssue ? 'Прогноз остатка после запланированной выдачи 16-го'
+    : projectedMidIssue ? 'Остаток за месяц после выдачи за выходы 16-го'
       : rule.firstBasis + (advances ? ' · учтён аванс 1С' : '');
   const otherBasis = otherPaid && remaining.other === 0 ? 'Выдано за текущий месяц по расходнику 1С'
     : asOf < `${period}-25` ? 'Оплата за текущий месяц' : 'Оплата за текущий месяц · срок 25-го';
   const paid = advances + agreementPaid + regularFirstPaid + regularSecondPaid + otherPaid;
   const totalForComparison = usePostedFirst && (novemberMuhamed || splitMuhamed) ? postedPayout + advances
     : novemberMuhamed ? 5_400_000 : scheduledTotal;
-  const overpaid = Math.max(0, paid - totalForComparison);
+  const overpaid = input.earnedToDate ? 0 : Math.max(0, paid - totalForComparison);
   const fromOneC = { first: usePostedFirst || usePostedMonthly || installmentFirst !== undefined,
     second: usePostedMonthly || installmentSecond !== undefined && !carriedFirst, other: usePostedMonthly };
   const secondBasis = carriedFirst || !rule.secondBasis && display.second ? 'Остаток зарплаты за месяц' : rule.secondBasis;

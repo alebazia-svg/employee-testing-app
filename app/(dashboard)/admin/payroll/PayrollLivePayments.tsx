@@ -23,9 +23,10 @@ function paymentBalance(name: string, value: ReturnType<typeof paymentCardSummar
 export default function PayrollLivePayments({enabled,read,names,periodPicker,onEmployee,children,plan,isSnapshot=false,compactReconciliation=true,initialTab="accruals"}:{initialTab?:"accruals"|"payments";enabled:boolean;read:Pick<PayrollPaymentRead, 'data' | 'error' | 'retry'> & Partial<Pick<PayrollPaymentRead, 'archivePayments' | 'archiveAction'>>;names:string[];periodPicker:ReactNode;onEmployee:(name:string)=>void;children:ReactNode;isSnapshot?:boolean;compactReconciliation?:boolean;plan?:{
   period: string;
   approved: boolean;
+  toDate?: boolean;
   accrualsOutdated: boolean;
   through?: string;
-  accruals: (Omit<PayrollPlanInput, 'documents'> & { midMonthOnly?: boolean })[];
+  accruals: (Omit<PayrollPlanInput, 'documents'> & { midMonthOnly?: boolean; scheduledSalary?: number })[];
 }}) {
   const [tab,setTab]=useState(initialTab);
   if(!enabled)return <>{children}</>;
@@ -118,7 +119,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     : statementRows.length ? completeSettlementTotal(statementRows.map(row => ({
       ...currentPayrollSettlement(row.name, row.value), remaining: row.remaining.amount,
     })), 'remaining') : null;
-  const balanceLabel = showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
+  const balanceLabel = showPlan && plan.toDate ? 'К выдаче по начисленному' : showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
   const balanceShown = monthlyRemaining !== null ? money(monthlyRemaining) : 'Сумма недоступна';
   const showPaymentPlan = showPlan ? <PayrollMonthlyPlan {...plan}
     plans={plans} onEmployee={onEmployee} sourceError={read.error} evidence={planEvidence} /> : null;

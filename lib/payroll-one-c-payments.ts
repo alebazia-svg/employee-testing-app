@@ -70,7 +70,8 @@ export function parsePayrollCashResponse(value: unknown, dateFrom: string, dateT
 }
 
 // Existing conservative payroll alias rules; ambiguous identities never become a zero balance.
-export function resolvePayrollSettlementIdentities(name: string, names: string[], periodKey: string, cash: PayrollCashRead, balance: PayrollBalanceRead, ledgerEmployees: {employeeRef: string; employeeName: string}[] = []) {
+export function resolvePayrollSettlementIdentities(name: string, names: string[], periodKey: string, cash: PayrollCashRead, balance: PayrollBalanceRead,
+  ledgerEmployees: {employeeRef: string; employeeName: string}[] = [], priorEmployees: {employeeRef: string; employeeName: string}[] = []) {
   const candidates = [...cash.documents.filter(d => d.identityConfirmed), ...balance.rows, ...ledgerEmployees];
   const match = (d: {employeeName:string;employeeRef:string}) => {
     const source=d.employeeName.trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
@@ -79,13 +80,20 @@ export function resolvePayrollSettlementIdentities(name: string, names: string[]
     if(alias&&names.includes(alias)&&!names.some(n=>n!==alias&&n.trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е')===source))return alias;
     return matchPayrollAdvanceEmployee({ ...d, key: '', documentNumber: '', documentDate: '', amount: 0, periodKey }, names);
   };
-  const matched = candidates.filter(d => match(d) === name);
+  let matched = candidates.filter(d => match(d) === name);
+  // A complete 1C response may omit a recipient who had no movements. Use the
+  // previous month's verified identity only when current evidence is absent.
+  const usePriorIdentity = !matched.length && !cash.documents.some(doc => !doc.identityConfirmed && match(doc) === name);
+  if (usePriorIdentity) {
+    matched = priorEmployees.filter(doc => match(doc) === name);
+  }
   const refs = [...new Set(matched.map(d => d.employeeRef.toLowerCase()))];
   if (!refs.length || (refs.length !== 1
       && !(name === FILM_TRAINEE_NAME && isApprovedFilmRecipientPair(matched, periodKey)))) return null;
   // Each source identity must belong solely to this payroll employee.
   for (const ref of refs) {
-    const owners = new Set(candidates.filter(d => d.employeeRef.toLowerCase() === ref).map(match).filter(Boolean));
+    const evidence = usePriorIdentity ? [...candidates, ...priorEmployees] : candidates;
+    const owners = new Set(evidence.filter(d => d.employeeRef.toLowerCase() === ref).map(match).filter(Boolean));
     if (owners.size !== 1 || !owners.has(name)) return null;
   }
   return refs;
