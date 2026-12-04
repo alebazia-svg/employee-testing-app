@@ -50,11 +50,19 @@ test('PWA keeps a read issue task visible and never exposes another cashier’s 
   const row={id:9,status:'sent',sentAt:now,kind:CASH_ISSUE_KIND,fingerprint:cashIssueKey(status(),42),readAt:now,title:'Neutral',body:'Neutral',task:null,issue:null,review:null,taskId:null,issueId:null,reviewId:null};
   const api=await load('app/api/employee/workday-notifications/route.ts',{
    '@/lib/auth':{getCurrentUser:async()=>({id:42})},
-   '@/lib/prisma':{prisma:{workdayNotification:{findMany:async(args:any)=>{assert.equal(args.where.userId,42);assert.deepEqual(args.where.OR[0],{status:'sent',readAt:null});assert.deepEqual(args.where.OR[1].status,{in:['sent','cancelled']});return [row];}}}},
+   '@/lib/prisma':{prisma:{workdayNotification:{findMany:async(args:any)=>{assert.equal(args.where.userId, 42);
+    // The read notification is outside the recent-history window.
+    if (args.take === 200) return [];
+    assert.equal(args.where.status, 'sent');
+    assert.ok(args.where.OR.some((filter: any) => filter.kind?.in.includes(CASH_ISSUE_KIND)));
+    assert.equal(args.where.readAt, undefined);
+    return [row];}}}},
    '@/lib/workday-notifications':{reconcileActiveWorkdayNotifications:async(_:any,rows:any)=>rows,workdayNotificationHref:()=>'/employee/cash-issue',workdayTaskNotificationCopy:()=>null},
    '@/lib/procurement-cash-issue-notifications':{currentCashIssue:async()=>mode==='offline'?{state:'unknown'}:{state:'ready',userId:mode==='other'?43:42,fingerprint:row.fingerprint,title:'Выдать 5 000 ₽',body:'Тохов Астемир'}},
   });
-  const body=await(await api.GET()).json();assert.equal(body.notifications[0].readAt,now.toISOString());assert.equal(body.notifications[0].active,true);
+  const body=await(await api.GET()).json();assert.equal(body.notifications.length, 1);
+  assert.equal(body.notifications[0].readAt,now.toISOString());assert.equal(body.notifications[0].active,true);
+  assert.equal(body.notifications[0].actionRequired, true);
   assert.equal(body.notifications[0].body.includes('Тохов'),mode==='own');
  }
 });
@@ -62,9 +70,9 @@ test('cashier dispatcher claims one send, names the live request and links to as
  const env={...process.env};process.env.WEB_PUSH_VAPID_PUBLIC_KEY='mock';process.env.WEB_PUSH_VAPID_PRIVATE_KEY='mock';
  try{
  for(const decision of ['send','defer','cancel']){
-  let claimed=false;const sent:any[]=[];const row={id:1,userId:42,kind:CASH_ISSUE_KIND,fingerprint:cashIssueKey(status(),42),taskId:null,issueId:null,reviewId:null,task:null,issue:null,review:null,updatedAt:now,status:'pending',pushStatus:'pending',attemptCount:0,sentAt:null,user:{pushSubscriptions:[{id:1,endpoint:'https://push.invalid',p256dh:'mock',auth:'mock'}]}};
+  let claimed=false;let claimAttempts=0;const sent:any[]=[];const row={id:1,userId:42,kind:CASH_ISSUE_KIND,fingerprint:cashIssueKey(status(),42),taskId:null,issueId:null,reviewId:null,task:null,issue:null,review:null,updatedAt:now,status:'pending',pushStatus:'pending',attemptCount:0,sentAt:null,user:{pushSubscriptions:[{id:1,endpoint:'https://push.invalid',p256dh:'mock',auth:'mock'}]}};
   const api=await load('lib/workday-notifications.ts',{
-   '@/lib/prisma':{prisma:{workdayNotification:{findMany:async(a:any)=>a.include?[row]:[],update:async()=>{},updateMany:async(a:any)=>{if(a.data.pushStatus==='delivery_sending'){if(claimed)return{count:0};claimed=true;}return{count:1};}}}},
+   '@/lib/prisma':{prisma:{workDayEntry:{findMany:async()=>[]},portalAccessBrowserOwner:{findMany:async()=>[]},workdayNotification:{findMany:async(a:any)=>a.include?[row]:[],update:async()=>{},updateMany:async(a:any)=>{if(a.data.pushStatus==='delivery_sending'){claimAttempts++;if(claimed)return{count:0};claimed=true;}return{count:1};}}}},
    '@/lib/terminal-fiscal-admin-gate':{TERMINAL_FISCAL_ADMIN_FIRST:false},
    '@/lib/procurement-notification-lifecycle':{inactiveProcurementNotifications:async()=>new Set()},
    '@/lib/procurement-delivery-notifications':{queueDeliveryReadyPush:async()=>{}},
@@ -74,6 +82,7 @@ test('cashier dispatcher claims one send, names the live request and links to as
    'web-push':{setVapidDetails:()=>{},sendNotification:async(_:any,payload:string)=>sent.push(JSON.parse(payload))},
   });
   await Promise.all([api.dispatchDueWorkdayNotifications(now),api.dispatchDueWorkdayNotifications(now)]);
+  assert.equal(claimAttempts,decision==='send'?2:0);
   assert.equal(sent.length,decision==='send'?1:0);if(sent.length){assert.equal(sent[0].url,`/employee/cash-issue?request=${ref}`);assert.equal(sent[0].title,'Выдать Астемиру 5 000 ₽');assert.equal(sent[0].body,'Из кассы «Касса Чеченова». После выдачи оформите расходник в 1С.');}
  }
  }finally{process.env=env;}
