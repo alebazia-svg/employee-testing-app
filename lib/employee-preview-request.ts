@@ -31,7 +31,10 @@ export function employeePreviewUrl(visitId: string, input: string, init?: Reques
   if (resource === 'receipts') for (const id of url.searchParams.getAll('plan')) params.append('plan', id);
   if (resource === 'receipts' && url.searchParams.get('documents') === '1') params.set('documents','1');
   if (resource === 'payroll' || resource === 'payroll-days') for (const month of url.searchParams.getAll('month')) params.append('month', month);
-  if (resource === 'payroll') for (const mode of url.searchParams.getAll('snapshot')) params.append('snapshot', mode);
+  if (resource === 'payroll') {
+    for (const mode of url.searchParams.getAll('snapshot')) params.append('snapshot', mode);
+    for (const mode of url.searchParams.getAll('promoLive')) params.append('promoLive', mode);
+  }
   if (resource === 'change-shift' && url.searchParams.get('live') === '1') params.set('live', '1');
   if (resource === 'schedule' && url.searchParams.has('month')) params.set('month', url.searchParams.get('month')!);
   if (resource === 'schedule' && url.searchParams.has('week')) params.set('week', url.searchParams.get('week')!);

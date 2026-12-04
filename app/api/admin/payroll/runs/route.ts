@@ -1,3 +1,4 @@
+import { getRetailPromoSaveEvidence, RETAIL_PROMO_CHANGED, retailPromoChangedMessage } from '@/lib/payroll-retail-promo-store';
 import { payrollDayAccountingEnabled } from '@/lib/payroll-day-review';
 import { requireAdminApi } from '@/lib/admin-api-auth';
 import { prisma } from '@/lib/prisma';
@@ -78,7 +79,7 @@ export async function POST(req: Request) {
     validatePayrollCompensationVersion(payload.compensationVersion, payload.bonuses, periodKey);
     if (payload.compensationVersion === PAYROLL_COMPENSATION_VERSION) {
       bonuses = validatePayrollBonuses(payload.bonuses, employeeResults.map((row) => asString(row.employeeName)));
-      validatePayrollCompensationSnapshot(employeeResults, bonuses, periodKey, totals);
+      if (periodKey !== '2026-12') validatePayrollCompensationSnapshot(employeeResults, bonuses, periodKey, totals);
     }
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : 'Проверьте премии.' }, { status: 400 });
@@ -98,6 +99,33 @@ export async function POST(req: Request) {
 
     if (period.status === 'CLOSED') {
       throw new Error('PAYROLL_PERIOD_CLOSED');
+    }
+
+    if (periodKey === '2026-12') {
+      const promo = await getRetailPromoSaveEvidence(tx, periodKey, sourceSummary);
+      try {
+        if (promo && payload.compensationVersion !== PAYROLL_COMPENSATION_VERSION) throw new Error(RETAIL_PROMO_CHANGED);
+        for (const [employee, expected] of promo?.accessory ?? []) {
+          const row = employeeResults.find(item => item.employeeName === employee);
+          const details = row?.calculationDetails?.filter(detail => /^Аксессуары (5|7)%$/.test(String(detail.component)));
+          if (!row || typeof row.accessoryBonus !== 'number' || Math.abs(row.accessoryBonus - expected.amount) > 0.005
+            || (expected.amount !== 0 && (details?.length !== 1 || typeof details[0].base !== 'number'
+              || Math.abs(details[0].base - expected.base) > 0.005))) throw new Error(RETAIL_PROMO_CHANGED);
+        }
+        if (payload.compensationVersion === PAYROLL_COMPENSATION_VERSION) {
+          validatePayrollCompensationSnapshot(employeeResults, bonuses, periodKey, totals, promo?.amounts);
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message === RETAIL_PROMO_CHANGED) throw error;
+        throw new Error('PAYROLL_INVALID_COMPENSATION', { cause: error });
+      }
+      if (sourceSummary) {
+        delete sourceSummary.retailPromoBreakdown;
+        if (promo) {
+          sourceSummary.retailPromoProof = promo.proof;
+          sourceSummary.retailPromoBreakdown = promo.breakdown;
+        }
+      }
     }
 
     if (automatic) {
@@ -297,6 +325,8 @@ export async function POST(req: Request) {
 
   return Response.json(createdRun, { status: 201 });
   } catch (error) {
+    if (error instanceof Error && error.message === RETAIL_PROMO_CHANGED) return Response.json({ error: retailPromoChangedMessage }, { status: 409 });
+    if (error instanceof Error && error.message === 'PAYROLL_INVALID_COMPENSATION') return Response.json({ error: error.cause instanceof Error ? error.cause.message : 'Проверьте начисления.' }, { status: 400 });
     if (error instanceof Error && error.message === 'PAYROLL_INPUT_CHANGED') return Response.json({ error: 'Finbox изменён в другом окне. Обновите расчёт перед сохранением.' }, { status: 409 });
     if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || error.code === 'P2034')) return Response.json({ error: 'Расчёт изменён в другом окне. Обновите историю перед повторным сохранением.' }, { status: 409 });
     if (error instanceof Error && error.message === 'PAYROLL_PERIOD_CLOSED') {

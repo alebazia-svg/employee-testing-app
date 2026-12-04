@@ -58,17 +58,17 @@ function isPayrollOneCPreviewRow(value: unknown): value is PayrollOneCPreviewRow
       .every((key) => finite(row[key as keyof PayrollOneCPreviewRow]));
 }
 
+export function payrollOneCPreviewAggregateKey(row: PayrollOneCPreviewRow) {
+  return JSON.stringify([
+    row.managerRef || row.manager, row.clientRef || row.client, row.productRef,
+    row.item, row.categoryRef || row.category, row.article,
+  ]);
+}
+
 export function aggregatePayrollOneCPreviewRows(rows: PayrollOneCPreviewRow[]) {
   const grouped = new Map<string, PayrollOneCPreviewRow>();
   for (const row of rows) {
-    const key = JSON.stringify([
-      row.managerRef || row.manager,
-      row.clientRef || row.client,
-      row.productRef,
-      row.item,
-      row.categoryRef || row.category,
-      row.article,
-    ]);
+    const key = payrollOneCPreviewAggregateKey(row);
     const current = grouped.get(key) ?? {
       ...row,
       quantity: 0,

@@ -1,3 +1,6 @@
+import { readLiveRetailPromo } from '@/lib/payroll-retail-promo-live';
+import { prisma } from '@/lib/prisma';
+import { getIncludedRetailPromoThrough, retailPromoAutomaticEnabled } from '@/lib/payroll-retail-promo-store';
 import { requireAdminApi } from '@/lib/admin-api-auth';
 import { readPayrollOneCControl, refreshPayrollOneCControl } from '@/lib/payroll-one-c-refresh';
 import { withPayrollSourceLock } from '@/lib/payroll-source-lock';
@@ -8,6 +11,11 @@ export const runtime = 'nodejs';
 export async function GET(request: Request) {
   const access = await requireAdminApi();
   if (!access.ok) return access.response;
+  if (new URL(request.url).searchParams.get('promoLive') === '1') {
+    const [employees, includedThrough] = retailPromoAutomaticEnabled()
+      ? await Promise.all([readLiveRetailPromo(), getIncludedRetailPromoThrough(prisma)]) : [null, undefined];
+    return Response.json({ employees, includedThrough }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   return readPayrollOneCControl(request);
 }
 

@@ -70,6 +70,7 @@ export type BonusManagerSummary = {
   accessoryBase?: number;
   accessoryRate?: number;
   accessoryBonus: number;
+  retailPromoBonus?: number;
   wholesaleBonus: number;
   totalBonus: number;
 };

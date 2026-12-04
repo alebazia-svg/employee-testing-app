@@ -134,3 +134,43 @@ test('FINAL retains agreed nearest-100 employee display and reconciles real 1C p
       { month: '2026-09', state: 'confirmed', accrued: expected, paid: null, remaining: null });
   }
 });
+
+test('confirmed December shows only the signed-in employee’s stored campaign bonus', async () => {
+  const component = 'Бонус за продажи по акции';
+  const final: PersonalPayrollRun = {
+    ...run, period: { periodKey: '2026-12' },
+    employeeResults: [
+      { ...run.employeeResults[0], calculationDetails: [{ component, amount: 200 }, { component: 'Аксессуары 5%', amount: 800 }],
+        retailPromoBreakdown: [{ product: 'supglass', sold: 2, returned: 0, unitBonus: 100 }] },
+      { ...run.employeeResults[1], calculationDetails: [{ component, amount: 2500 }] },
+    ],
+  };
+  const read = (value: PersonalPayrollRun) => readEmployeePayroll(viewer, new URLSearchParams('month=2026-12'),
+    { currentPeriod: () => '2027-01', findFinal: async () => value });
+  assert.deepEqual((await read(final)).body, {
+    month: '2026-12', state: 'confirmed', accrued: 66000, retailPromoBonus: 200, paid: null, remaining: null,
+    retailPromoBreakdown: [{ product: 'supglass', sold: 2, returned: 0, unitBonus: 100 }],
+  });
+
+  const zero = { ...final, employeeResults: [{ ...final.employeeResults[0], calculationDetails: [{ component, amount: 0 }] }] };
+  const confirmed = (await read(zero)).body;
+  assert.ok('retailPromoBonus' in confirmed);
+  assert.equal(confirmed.retailPromoBonus, 0);
+  assert.ok(!('retailPromoBreakdown' in confirmed));
+  const duplicate = { ...zero, employeeResults: [{ ...zero.employeeResults[0], calculationDetails: [{ component, amount: 0 }, { component, amount: 200 }] }] };
+  assert.ok(!('retailPromoBonus' in (await read(duplicate)).body));
+});
+
+test('a verified zero campaign accrual is visible in the current breakdown', async () => {
+  const result = await readEmployeePayroll(viewer, new URLSearchParams('month=2026-12'), {
+    currentPeriod: () => '2026-12', findFinal: async () => null, findCurrent: async () => ({
+      userId: viewer.id, periodKey: '2026-12', grossPay: 1500, verifiedThrough: '2026-12-03',
+      attendanceCheckedAt: '2026-12-04T08:00:00Z', draftRevision: 1,
+      earnings: [{ label: 'Аксессуары', amount: 1500 }, { label: 'Бонус за продажи по акции', amount: 0 }],
+    }),
+  });
+  assert.deepEqual(result.body, { month: '2026-12', state: 'current_estimate', estimatedAccrued: 1500,
+    verifiedThrough: '2026-12-03', savedAdvance: null,
+    earnings: [{ label: 'Аксессуары', amount: 1500 }, { label: 'Бонус за продажи по акции', amount: 0 }],
+  });
+});

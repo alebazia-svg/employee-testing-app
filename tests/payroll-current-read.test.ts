@@ -7,8 +7,8 @@ import { prepareDailyPayrollInputs } from '../lib/payroll-daily-calculation';
 import { buildDailyPayrollBase } from '../lib/payroll-daily-calculation';
 import * as engine from '../lib/payroll-calculation-engine';
 
-function evidence(): CurrentPayrollEvidence {
-  const date = '2026-10-01';
+function evidence(periodKey = '2026-10'): CurrentPayrollEvidence {
+  const date = periodKey + '-01';
   const slice: PayrollOneCControlSlice = {
     version: 2, dateFrom: date, dateTo: date,
     close: { date, ready: true, executionDate: date, finishedAt: `${date} 22:00:00`, costDocument: 'test', blockingIssues: [] },
@@ -25,7 +25,7 @@ function evidence(): CurrentPayrollEvidence {
     draft: { revision: 1, payload: { manual: { 'Абшаева Зухра': { workedDays: '2', lateCount: '0', advance: '', comment: '', source: 'manualCorrection' } },
       fixed: {}, purchase: { advance: '', deduction: '', comment: '' }, bonuses: [] } },
     attendance: { sourceCheckedAt: new Date('2026-10-02T08:00:00Z'), updatedAt: new Date('2026-10-02T08:00:00Z'),
-      payload: { version: 1, period: { monthIndex: 9, year: 2026, periodKey: '2026-10' }, attendanceMode: 'google-sheets', attendanceMessage: '',
+      payload: { version: 1, period: { monthIndex: Number(periodKey.slice(5)) - 1, year: 2026, periodKey }, attendanceMode: 'google-sheets', attendanceMessage: '',
         scheduleMode: 'not-configured', scheduleMessage: '', formSummaries: [], scheduleSummaries: [] } },
     finboxAmount: null, classificationRules: [], supplierRules: [],
   };
@@ -237,4 +237,16 @@ test('automatic month preview follows refreshed attendance and retains existing 
  assert.equal(input.draft?.revision,0);
  input.draft=evidence().draft;
  assert.equal(calculatePersonalCurrentPayroll('2026-10',7,input,now)?.dayPay,1200,'saved manual correction wins over refreshed days');
+});
+
+
+test('December promotion verification does not interrupt a personal calculation outside retail', () => {
+  const input = evidence('2026-12');
+  input.users.push({ ...input.users[0], id: 8, name: 'Тестовый оклад', department: 'purchases',
+    payrollName: 'Тестовый оклад', payrollSalaryType: 'fixed_salary', payrollFixedSalary: 12000 });
+  const other = calculatePersonalCurrentPayroll('2026-12', 8, input);
+  assert.ok(other);
+  assert.ok(calculatePersonalCurrentPayroll('2026-12', 7, input));
+  assert.equal(calculatePersonalCurrentPayroll('2026-12', 7, { ...input, retailPromoNeedsReview: true }), null);
+  assert.deepEqual(calculatePersonalCurrentPayroll('2026-12', 8, { ...input, retailPromoNeedsReview: true }), other);
 });

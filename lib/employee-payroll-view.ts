@@ -1,8 +1,9 @@
 import type { PayrollRequiredAction } from './employee-payroll-access';
-import type { EmployeeEarning } from './employee-payroll-estimate';
+import { employeeRetailPromoLabel, type EmployeeEarning } from './employee-payroll-estimate';
+import { readRetailPromoBreakdown, type RetailPromoBreakdown } from './payroll-retail-promo-breakdown';
 
 export type EmployeePayrollReceipt = { date: string; amount: number; advance: boolean };
-export type EmployeePayrollView = { month: string; state: 'unavailable' | 'current_estimate' | 'confirmed' | 'requires_action'; action?: PayrollRequiredAction; daysUnmarked?: boolean; estimatedAccrued?: number; earnings?: EmployeeEarning[]; savedAdvance?: number | null; verifiedThrough?: string; accrued?: number; paid?: number | null; remaining?: number | null; creditedFromEarlier?: number; sourceFallback?: boolean; checkedAt?: string; receipts?: EmployeePayrollReceipt[] };
+export type EmployeePayrollView = { month: string; state: 'unavailable' | 'current_estimate' | 'confirmed' | 'requires_action'; action?: PayrollRequiredAction; daysUnmarked?: boolean; estimatedAccrued?: number; earnings?: EmployeeEarning[]; savedAdvance?: number | null; verifiedThrough?: string; accrued?: number; retailPromoBonus?: number; retailPromoBreakdown?: RetailPromoBreakdown; paid?: number | null; remaining?: number | null; creditedFromEarlier?: number; sourceFallback?: boolean; checkedAt?: string; receipts?: EmployeePayrollReceipt[] };
 
 // A refresh failure belongs in the existing ADMIN operation audit. It must
 // not alarm an employee who already has a usable, dated salary projection.
@@ -17,6 +18,13 @@ export function validEmployeePayrollView(value: unknown, month: string): value i
   const amount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
   if (row.month !== month) return false;
+  if (row.retailPromoBonus !== undefined && (row.state !== 'confirmed' || month !== '2026-12'
+    || !Number.isSafeInteger(row.retailPromoBonus) || row.retailPromoBonus % 100 !== 0)) return false;
+  if (row.retailPromoBreakdown !== undefined) {
+    const promoAmount = row.state === 'current_estimate' && Array.isArray(row.earnings)
+      ? row.earnings.find(item => item?.label === employeeRetailPromoLabel)?.amount : row.retailPromoBonus;
+    if (month !== '2026-12' || !readRetailPromoBreakdown(row.retailPromoBreakdown, promoAmount)) return false;
+  }
   if (row.daysUnmarked !== undefined && (row.daysUnmarked !== true || row.state !== 'current_estimate'
     || !Array.isArray(row.earnings) || row.earnings.some(item => !item || item.label === 'Выходы'))) return false;
   if (row.sourceFallback !== undefined && typeof row.sourceFallback !== 'boolean') return false;
