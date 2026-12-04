@@ -63,7 +63,7 @@ export default function PayrollOverviewPreview(p: Props) {
       </div>
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm" aria-label="Актуальность расчёта">
-      <div><p className="font-bold text-slate-900">Рассчитано по {p.date} включительно</p>
+      <div><p className="font-bold text-slate-900">{p.date === '—' ? 'Дата расчёта зарплаты пока недоступна' : `Зарплата рассчитана по ${p.date} включительно`}</p>
       <p className={'mt-1 text-xs '+(p.costVerified ? 'text-emerald-800' : 'text-amber-800')}>{p.costVerified ? 'Себестоимость рассчитана в 1С' : 'Себестоимость требует проверки'}</p></div>
       {p.stale && <span role="status" className="text-xs text-amber-800">Не удалось обновить</span>}
     </div>

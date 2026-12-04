@@ -43,7 +43,7 @@ import { PayrollFinboxEditor, useFinboxPeriod } from './PayrollFinboxEditor';
 import { applyPayrollOneCAdvances, type PayrollAdvanceRead, type PayrollAdvanceDocument } from '@/lib/payroll-one-c-advances';
 import { promoPayrollFromSnapshot } from '@/lib/payroll-retail-promo-snapshot';
 import { useRetailPromoLive } from '@/components/useRetailPromoLive';
-import { hasPendingRetailPromo, pendingRetailPromo, type RetailPromoLivePosting } from '@/lib/payroll-retail-promo-live-view';
+import { hasPendingRetailPromo, pendingRetailPromo, type RetailPromoLiveSalesPosting } from '@/lib/payroll-retail-promo-live-view';
 import { retailPromoPeriodDates } from '@/lib/payroll-retail-promo-period';
 import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
 import { PayrollRetailPromo, PayrollRetailPromoEmployee } from './PayrollRetailPromo';
@@ -4066,12 +4066,13 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     };
   }, [attendancePreview, attendancePreviewError, bonusValidation.bonuses, classificationRules, fixedPayroll, isSelectedPayrollPeriodAvailable, currentFinalRun, isOneCShadowBaselineLoading, oneCShadowBaselineError, manualPayroll, month, oneCShadowBaseline, oneCShadowSource, oneCShadowSourceIsStale, payrollDirectoryUsers, purchasePayroll, selectedPayrollPeriodKey, year, oneCAdvances, oneCAdvancesError, finboxRead.data, finboxRead.error]);
   const workspaceFinalRun = liveWorkspace ? matchingFinalPayrollRun(oneCShadowBaseline, selectedPayrollPeriodKey, currentFinalRun?.id) : null;
-  const livePromo = useRetailPromoLive<{ employees: Record<string, RetailPromoLivePosting[]> | null; includedThrough?: string }>(
+  const livePromo = useRetailPromoLive<{ employees: Record<string, RetailPromoLiveSalesPosting[]> | null; includedThrough?: string; salesThrough?: string }>(
     liveWorkspace && isSelectedPayrollPeriodCurrent && selectedPayrollPeriodKey === retailPromoPeriodDates.from.slice(0, 7) && !workspaceFinalRun
       ? '/api/admin/payroll/daily-control?promoLive=1' : null,
   );
+  const promoIncludedThrough = oneCShadowSource?.retailPromo?.verifiedThrough ?? livePromo?.includedThrough;
   const pendingPromo = new Map(Object.entries(livePromo?.employees ?? {}).map(([employee, postings]) =>
-    [employee, pendingRetailPromo(postings, oneCShadowSource?.retailPromo?.verifiedThrough ?? livePromo?.includedThrough)]));
+    [employee, pendingRetailPromo(postings, promoIncludedThrough)]));
   const hasPendingPromo = [...pendingPromo.values()].some(hasPendingRetailPromo);
   const workspaceEmployees = workspaceFinalRun?.employeeResults.filter(row => {
     const employee = payrollEmployees[row.employeeName];
@@ -6358,7 +6359,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         {workspaceFinalRun && <PayrollFinalOverview periodKey={workspaceFinalRun.period.periodKey} individualAttendanceNote={individualAttendanceNote} employees={workspaceEmployees!} periodPicker={periodPicker} runNumber={workspaceFinalRun.runNumber} savedAt={workspaceFinalRun.createdAt} verifiedThrough={getSavedPayrollVerifiedThrough(workspaceFinalRun.sourceSummary)} onEmployee={name => { setSelectedManagerSource('saved'); setSelectedManager(name); }} onExport={() => void exportSavedPayrollWorkbookData(workspaceFinalRun)} exporting={isSavedRunExporting} comparing={showCurrentComparison} onCompare={() => setShowCurrentComparison(value => !value)} onCorrect={() => void beginPayrollCorrection()} correcting={payrollHistoryActionId === 'correction'} />}
         {workspaceFinalRun && showCurrentComparison && !oneCShadowCalculation && <p role='status' className='rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-600'>Текущие данные для сверки ещё недоступны. Утверждённые суммы выше сохранены и не изменяются. Состояние загрузки можно посмотреть в «Источниках и настройках».</p>}
         {((oneCShadowCalculation?.mode === 'preliminary' && oneCShadowSource?.retailPromo) || hasPendingPromo) &&
-          <PayrollRetailPromo snapshot={oneCShadowSource?.retailPromo} pending={pendingPromo} today={new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date())}
+          <PayrollRetailPromo snapshot={oneCShadowSource?.retailPromo} pending={pendingPromo} liveSales={livePromo?.employees ?? undefined} salesThrough={livePromo?.salesThrough} today={new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date())}
             onEmployee={name => { void openOneCManagerDetails(name); }} />}
         {visualPreview && oneCShadowCalculation && (!workspaceFinalRun || showCurrentComparison) && <PayrollOverviewPreview
           key={selectedPayrollPeriodKey}
@@ -7950,6 +7951,9 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                     {(selectedManagerPayroll.retailPromoBonus !== undefined
                       || (!savedCardRun && hasPendingRetailPromo(pendingPromo.get(selectedManagerPayroll.manager)))) && <PayrollRetailPromoEmployee
                       pending={savedCardRun ? undefined : pendingPromo.get(selectedManagerPayroll.manager)}
+                      pendingPostings={savedCardRun ? undefined : livePromo?.employees?.[selectedManagerPayroll.manager]?.filter(
+                        row => row.postedDay > (promoIncludedThrough ?? ''),
+                      )}
                       snapshot={savedCardRun ? undefined : oneCShadowSource?.retailPromo}
                       details={savedCardRun ? readSavedRetailPromoBreakdown(savedCardRun.sourceSummary, selectedManagerPayroll.manager, selectedManagerPayroll.retailPromoBonus) : undefined}
                       employee={selectedManagerPayroll.manager} bonus={selectedManagerPayroll.retailPromoBonus} />}

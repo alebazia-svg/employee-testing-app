@@ -8,6 +8,25 @@ export type RetailPromoLivePosting = {
   originalPostedDay?: string;
 };
 
+type RetailPromoSalesLine = Pick<RetailPromoLivePosting, 'product' | 'quantity'> & { revenue: number };
+export type RetailPromoLiveSalesPosting = RetailPromoLivePosting & { revenue: number; document: string };
+
+export function retailPromoSalesSummary(
+  booked: readonly RetailPromoSalesLine[],
+  live: readonly RetailPromoLiveSalesPosting[],
+  bookedThrough = '',
+) {
+  const totals = { supglass: 0, samsung60: 0, units: 0, revenue: 0 };
+  for (const row of [...booked, ...live.filter(row => row.postedDay > bookedThrough)]) {
+    // The sales figures are gross. Returns still reduce the separate bonus.
+    if (row.quantity <= 0) continue;
+    totals[row.product] += row.quantity;
+    totals.units += row.quantity;
+    totals.revenue += row.revenue;
+  }
+  return totals;
+}
+
 export function pendingRetailPromo(postings: readonly RetailPromoLivePosting[], includedThrough = '') {
   const pending = postings.filter(row => row.postedDay > includedThrough);
   const relevant = pending.filter(row => !row.originalPostedDay || row.originalPostedDay > includedThrough);

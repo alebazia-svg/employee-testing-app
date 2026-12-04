@@ -87,7 +87,9 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
     const name = getPrivatePayrollBinding(users, viewer.id);
     if (!name || !isRetailPromoParticipant(name)) return Response.json({ postings: [] }, { headers });
     const [rows, includedThrough] = await Promise.all([readLiveRetailPromo(), getIncludedRetailPromoThrough(prisma)]);
-    return Response.json({ postings: rows?.[name] ?? [], includedThrough }, { headers });
+    const postings = (rows?.[name] ?? []).map(({ product, quantity, postedDay, originalPostedDay }) =>
+      ({ product, quantity, postedDay, originalPostedDay }));
+    return Response.json({ postings, includedThrough }, { headers });
   }
   if (viewer && hasMuhamedPaidPayroll(viewer)) return readMuhamedPayoutHistory(viewer, query, storedOnly, headers);
   let historicalName: string | null = null;

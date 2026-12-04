@@ -3,10 +3,10 @@ import { moscowDateKey, parseOneCDateTime } from './one-c-date';
 import { getPayrollSalesFacts } from './one-c';
 import { retailPromo } from './payroll-retail-promo';
 import { readRetailPromoPostingResult } from './payroll-retail-promo-automation';
-import type { RetailPromoLivePosting } from './payroll-retail-promo-live-view';
+import type { RetailPromoLiveSalesPosting } from './payroll-retail-promo-live-view';
 
 const names = Object.values(retailPromo.employees);
-type LiveRows = Record<string, RetailPromoLivePosting[]>;
+type LiveRows = Record<string, RetailPromoLiveSalesPosting[]>;
 let recent: { day: string; at: number; result: Promise<LiveRows | null> } | undefined;
 
 export function isRetailPromoParticipant(name: string) {
@@ -29,7 +29,7 @@ async function readPostedRetailPromo(day: string): Promise<LiveRows | null> {
     const postedDay = dates.get(row.key);
     const originalPostedDay = row.originalSaleKey ? dates.get(row.originalSaleKey) : undefined;
     if (!postedDay || (row.originalSaleKey && (!originalPostedDay || originalPostedDay > postedDay))) return null;
-    result[row.employee].push({ product: row.product, quantity: row.quantity, postedDay, ...(originalPostedDay ? { originalPostedDay } : {}) });
+    result[row.employee].push({ product: row.product, quantity: row.quantity, revenue: row.revenue, document: row.document, postedDay, ...(originalPostedDay ? { originalPostedDay } : {}) });
   }
   return result;
 }
