@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readEmployeePayroll, type PersonalPayrollRun, type PayrollViewer } from '../lib/employee-payroll-read';
+import { validEmployeePayrollView } from '../lib/employee-payroll-view';
 
 const viewer = { id: 7, role: 'EMPLOYEE', isActive: true, portalArea: 'WORKDAY' };
 const run: PersonalPayrollRun = { status: 'FINAL', period: { periodKey: '2026-09' }, employeeResults: [
@@ -20,6 +21,15 @@ test('only the signed-in employee receives approved FINAL accrual without intern
 test('missing 1C evidence preserves approved FINAL accrual with unknown payments', async () => {
   const result = await readEmployeePayroll(viewer, query(), { ...deps(), findSettlement: async () => null });
   assert.deepEqual(result.body, { month: '2026-09', state: 'confirmed', accrued: 66000, paid: null, remaining: null });
+});
+test('a statement reports cash separately from gross earnings and is accepted by the employee client', async () => {
+  const settlement = { accrued: 66000, paid: 11000, remaining: 12000, paymentBasis: 'statement' as const };
+  const { body } = await readEmployeePayroll(viewer, query(), { ...deps(), findSettlement: async () => settlement });
+  assert.deepEqual(body, { month: '2026-09', state: 'confirmed', ...settlement });
+  assert.ok(validEmployeePayrollView(body, '2026-09'));
+  for (const patch of [{ paymentBasis: undefined }, { remaining: null }, { creditedToNextMonth: 1500 }, { paid: -1 }]) {
+    assert.equal(validEmployeePayrollView({ ...body, ...patch }, '2026-09'), false);
+  }
 });
 test('authentication and role checks happen before any payroll read', async () => {
   for (const user of [null, { ...viewer, isActive: false }, { ...viewer, role: 'ADMIN' },

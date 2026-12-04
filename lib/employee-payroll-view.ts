@@ -3,7 +3,18 @@ import { employeeRetailPromoLabel, type EmployeeEarning } from './employee-payro
 import { readRetailPromoBreakdown, type RetailPromoBreakdown } from './payroll-retail-promo-breakdown';
 
 export type EmployeePayrollReceipt = { date: string; amount: number; advance: boolean };
-export type EmployeePayrollView = { month: string; state: 'unavailable' | 'current_estimate' | 'confirmed' | 'requires_action'; action?: PayrollRequiredAction; daysUnmarked?: boolean; estimatedAccrued?: number; earnings?: EmployeeEarning[]; savedAdvance?: number | null; verifiedThrough?: string; accrued?: number; retailPromoBonus?: number; retailPromoBreakdown?: RetailPromoBreakdown; paid?: number | null; remaining?: number | null; creditedFromEarlier?: number; creditedToNextMonth?: number; confirmedAdvanceDebt?: number; sourceFallback?: boolean; checkedAt?: string; receipts?: EmployeePayrollReceipt[] };
+export type EmployeePayrollView = { month: string; state: 'unavailable' | 'current_estimate' | 'confirmed' | 'requires_action'; action?: PayrollRequiredAction; daysUnmarked?: boolean; estimatedAccrued?: number; earnings?: EmployeeEarning[]; savedAdvance?: number | null; verifiedThrough?: string; accrued?: number; retailPromoBonus?: number; retailPromoBreakdown?: RetailPromoBreakdown; paid?: number | null; remaining?: number | null; paymentBasis?: 'statement'; creditedFromEarlier?: number; creditedToNextMonth?: number; confirmedAdvanceDebt?: number; sourceFallback?: boolean; checkedAt?: string; receipts?: EmployeePayrollReceipt[] };
+
+export function validConfirmedPayrollPayments(row: Pick<EmployeePayrollView, 'paid' | 'remaining' | 'accrued' | 'paymentBasis'
+  | 'creditedFromEarlier' | 'creditedToNextMonth' | 'confirmedAdvanceDebt'>) {
+  const { paid, remaining, accrued, paymentBasis, creditedFromEarlier = 0, creditedToNextMonth = 0 } = row;
+  const amount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  if (!amount(accrued) || !amount(paid) || !amount(remaining) || !amount(creditedFromEarlier) || !amount(creditedToNextMonth) || row.confirmedAdvanceDebt) return false;
+  // A verified cash plan can differ from earnings because of 1C postings, cash rounding or outside payers.
+  if (paymentBasis === 'statement') return !creditedFromEarlier && !creditedToNextMonth;
+  return paymentBasis === undefined && (!creditedToNextMonth || remaining === 0 && !creditedFromEarlier)
+    && Math.round((paid + remaining + creditedFromEarlier - creditedToNextMonth) * 100) === Math.round(accrued * 100);
+}
 
 // A refresh failure belongs in the existing ADMIN operation audit. It must
 // not alarm an employee who already has a usable, dated salary projection.
@@ -18,6 +29,7 @@ export function validEmployeePayrollView(value: unknown, month: string): value i
   const amount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
   const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
   if (row.month !== month) return false;
+  if (row.paymentBasis !== undefined && (row.state !== 'confirmed' || !validConfirmedPayrollPayments(row))) return false;
   if (row.creditedFromEarlier !== undefined && (!amount(row.creditedFromEarlier)
     || row.state !== 'current_estimate' && row.state !== 'confirmed')) return false;
   if (row.creditedToNextMonth !== undefined && (row.state !== 'confirmed' || !amount(row.creditedToNextMonth)
@@ -50,9 +62,7 @@ export function validEmployeePayrollView(value: unknown, month: string): value i
     && row.earnings.reduce((sum, item) => sum + item.amount, 0) === row.estimatedAccrued
     && (row.savedAdvance == null || amount(row.savedAdvance));
   return row.state === 'confirmed' && amount(row.accrued)
-    && ((row.paid == null && row.remaining == null) || amount(row.paid) && amount(row.remaining)
-      && Math.round((row.paid! + row.remaining! + (row.creditedFromEarlier ?? 0)
-        - (row.creditedToNextMonth ?? 0)) * 100) === Math.round(row.accrued! * 100));
+    && ((row.paid == null && row.remaining == null) || validConfirmedPayrollPayments(row));
 }
 
 export function employeePayrollMonthAt(now = new Date()) {

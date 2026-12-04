@@ -10,6 +10,8 @@ import { readPayrollSettlementSource } from './payroll-settlement-source';
 import { readZalinaAgreement } from './payroll-zalina-agreement';
 import type { PayrollPlanInput } from './payroll-upcoming-plan';
 import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_TRAINEE_NAME } from './payroll-trainee';
+import { createPersonalPayrollSourceCache } from './payroll-personal-source-cache';
+import { employeePayrollMonths } from './employee-payroll-view';
 
 const ARCHIVE_KIND = 'PAYOUT_RECONCILIATION';
 const AUDIT_KIND = 'PAYOUT_RECONCILIATION_AUDIT';
@@ -86,6 +88,30 @@ async function loadFresh(period: string, today: string, refresh: boolean, useArc
   const agreement = period === '2026-11' ? readZalinaAgreement(settlement.cash) : null;
   return { ...settlement, balance: settlement.balance, agreement,
     timurNovemberAccrual: priorFinal ? archiveAccruals(priorFinal, previousPeriod).find(row => row.name === FILM_TRAINEE_NAME) : undefined };
+}
+
+const processCache = globalThis as typeof globalThis & {
+  __moboPersonalPayrollStatementV1?: ReturnType<typeof createPersonalPayrollSourceCache<PayrollSettlementEvidence & {
+    ledger: NonNullable<PayrollSettlementEvidence['ledger']>;
+  }>>;
+};
+const readLivePersonalPayrollStatement = processCache.__moboPersonalPayrollStatementV1 ??=
+  createPersonalPayrollSourceCache(async (period, today) => {
+    const source = await loadFresh(period, today, false, true);
+    if (!source.ledger) throw Error('PAYROLL_SETTLEMENT_MISSING');
+    return { ...source, ledger: source.ledger };
+  });
+
+/** The employee reader uses the same evidence without closing or auditing a month. */
+export async function readPersonalPayrollStatement(period: string, today: string, finalRunId: number, storedOnly: boolean) {
+  if (!employeePayrollMonths(today.slice(0, 7)).includes(period)) return null;
+  const archived = await readArchive(period);
+  if (archived && archived.data.runId === finalRunId && !archived.data.changedAt) {
+    return { source: archived.data.evidence, archivedRows: archived.data.totals,
+      sourceFallback: Boolean(archived.data.auditFailedAt), checkedAt: archived.data.evidence.cash.checkedAt };
+  }
+  const snapshot = await readLivePersonalPayrollStatement(period, today, storedOnly);
+  return snapshot ? { ...snapshot, archivedRows: undefined } : null;
 }
 
 async function flagChange(archive: StoredArchive, changed: boolean, auditFailed = false) {

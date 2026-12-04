@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bindPersonalPayrollHistory, projectPersonalSettlement } from '../lib/employee-payroll-history';
+import { bindPersonalPayrollHistory, projectPersonalPayrollStatement, projectPersonalSettlement } from '../lib/employee-payroll-history';
 import type { PayrollDirectoryUser } from '../lib/payroll-calculation-engine';
 import type { PayrollCashRead } from '../lib/payroll-one-c-payments';
 import type { PayrollLedgerRead } from '../lib/payroll-one-c-ledger';
@@ -70,7 +70,7 @@ test('December history keeps November credit separate from January cash', () => 
 test('another employee gets debt information only after a real advance exceeds the approved cash plan', () => {
   const period = '2026-11';
   const dates = { dateFrom: '2026-11-01', dateTo: '2026-12-04', checkedAt: '2026-12-04' };
-  const employee = { employeeRef: 'person', employeeName: name };
+  const employee = { employeeRef: '77bedf4d-224e-4d16-9a50-cec1dd19cd25', employeeName: name };
   const project = (issued: number, grossPay: number, options?: { noEvidence?: boolean; differentMonth?: boolean; regularSalary?: boolean }) => {
     const receipt = { ...employee, key: 'expense:1', documentNumber: '1', documentDate: '2026-11-18', amount: issued,
       identityConfirmed: true, comment: options?.regularSalary ? 'зарплата за 2026-11' : 'аванс',
@@ -86,14 +86,46 @@ test('another employee gets debt information only after a real advance exceeds t
     return {
       withCard: projectPersonalSettlement(period, name, cash, ledger, accrued, { grossPay, approvedDebtPlan }),
       before: projectPersonalSettlement(period, name, cash, ledger, accrued),
+      statement: projectPersonalPayrollStatement({ periodKey: period, cash, ledger,
+        balance: { version: 1, asOf: dates.dateTo, checkedAt: dates.checkedAt, rows: [] } }, approvedDebtPlan, [name], accrued),
     };
   };
   const confirmed = project(55_000, 50_000);
   assert.deepEqual(confirmed.withCard, { ...confirmed.before, confirmedAdvanceDebt: 5000 });
+  assert.deepEqual(confirmed.statement, confirmed.withCard);
   assert.deepEqual(confirmed.before, { accrued: 50_000, paid: null, remaining: null });
   for (const result of [project(90_000, 89_803.62), project(50_000, 50_000),
     project(55_000, 50_000, { noEvidence: true }), project(55_000, 50_000, { differentMonth: true }),
-    project(55_000, 50_000, { regularSalary: true })]) assert.deepEqual(result.withCard, result.before);
+    project(55_000, 50_000, { regularSalary: true })]) {
+    assert.deepEqual(result.withCard, result.before);
+    assert.equal(result.statement?.confirmedAdvanceDebt, undefined);
+  }
+});
+
+test('personal cash figures follow the verified statement each month and fail closed on a conflicting recipient', () => {
+  const employeeRef = 'b1f3de63-a3cd-11e9-b160-0025901e48ee';
+  const employee = { employeeRef, employeeName: 'Татьяна' };
+  const name = 'Даудова Татьяна';
+  const approved = { name, salaryType: 'fixed_salary', grossPay: 15_000, dayPay: 0, advance: 0, fixedDeduction: 0 };
+  for (const [periodKey, dateTo] of [['2026-11', '2026-12-17'], ['2026-12', '2027-01-17']]) {
+    const dates = { dateFrom: `${periodKey}-01`, dateTo, checkedAt: `${dateTo}T12:00:00Z` };
+    const documentDate = `${dateTo.slice(0, 7)}-16`;
+    const document = { ...employee, key: 'cash:1', documentNumber: '1', documentDate, amount: 5000,
+      comment: '', advancePeriod: null, identityConfirmed: true };
+    const cash = { ...dates, documents: [document] };
+    const ledger: PayrollLedgerRead = { ...dates, employees: [employee], movementCount: 1,
+      allocationEvidence: { opening: [], movements: [{ key: 'cash:2', employeeRef, organizationRef: 'org',
+        sign: 1, kind: 'cash_expense', amountMinor: 500_000, date: documentDate, comment: '' }] } };
+    const evidence = { periodKey, cash, ledger, balance: { version: 1 as const, asOf: dateTo, checkedAt: dates.checkedAt, rows: [] } };
+    assert.deepEqual(projectPersonalPayrollStatement(evidence, approved, [name], 15_000),
+      { accrued: 15_000, paid: 5000, remaining: 10_000, paymentBasis: 'statement' });
+    assert.equal(projectPersonalPayrollStatement(evidence, approved, [name, 'Татьяна'], 15_000), null);
+    const conflicting = { ...evidence, cash: { ...cash, documents: [{ ...document, employeeName: 'Другая Татьяна' }] } };
+    assert.equal(projectPersonalPayrollStatement(conflicting, approved, [name], 15_000), null);
+    const sealed = [{ name, paidMinor: 1_500_000, advanceMinor: 0, remainingMinor: 0 }];
+    assert.deepEqual(projectPersonalPayrollStatement(evidence, approved, [name], 15_000, sealed),
+      { accrued: 15_000, paid: 15_000, remaining: 0, paymentBasis: 'statement' });
+  }
 });
 
 // Reproduces the complete live September/October evidence read on 23 October:

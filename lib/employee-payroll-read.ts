@@ -4,6 +4,7 @@ import type { PayrollRequiredAction } from './employee-payroll-access';
 import type { PersonalCurrentPayroll } from './payroll-current-read';
 import type { PersonalSettlement } from './employee-payroll-history';
 import { employeeRetailPromoLabel, roundEmployeeAccrued, roundEmployeeEarnings } from './employee-payroll-estimate';
+import { validConfirmedPayrollPayments } from './employee-payroll-view';
 export type PayrollViewer = { id: number; role: string; isActive: boolean; portalArea: string; payrollName?: string | null };
 export type PersonalPayrollRow = {
   userId: number | null;
@@ -93,13 +94,7 @@ export async function readEmployeePayroll(
       && !settlement.creditedFromEarlier && !settlement.creditedToNextMonth
       && Number.isFinite(settlement.confirmedAdvanceDebt) && (settlement.confirmedAdvanceDebt ?? 0) > 0
       ? settlement.confirmedAdvanceDebt : undefined;
-    const verifiedPayments = settlement?.accrued === accrued && settlement.paid !== null && settlement.remaining !== null
-      && [settlement.paid, settlement.remaining].every(value => Number.isFinite(value) && value >= 0)
-      && Number.isFinite(settlement.creditedFromEarlier ?? 0) && (settlement.creditedFromEarlier ?? 0) >= 0
-      && Number.isFinite(settlement.creditedToNextMonth ?? 0) && (settlement.creditedToNextMonth ?? 0) >= 0
-      && (!settlement.creditedToNextMonth || settlement.remaining === 0 && !settlement.creditedFromEarlier)
-      && Math.round((settlement.paid + settlement.remaining + (settlement.creditedFromEarlier ?? 0)
-        - (settlement.creditedToNextMonth ?? 0)) * 100) === Math.round(settlement.accrued * 100);
+    const verifiedPayments = settlement?.accrued === accrued && validConfirmedPayrollPayments(settlement);
     return { status: 200, body: {
       month: period,
       state: 'confirmed' as const,
@@ -108,6 +103,7 @@ export async function readEmployeePayroll(
       ...(retailPromoBreakdown ? { retailPromoBreakdown } : {}),
       paid: verifiedPayments ? settlement!.paid : null,
       remaining: verifiedPayments ? settlement!.remaining : null,
+      ...(verifiedPayments && settlement!.paymentBasis ? { paymentBasis: settlement!.paymentBasis } : {}),
       ...(verifiedPayments && settlement!.creditedFromEarlier ? { creditedFromEarlier: settlement!.creditedFromEarlier } : {}),
       ...(verifiedPayments && settlement!.creditedToNextMonth ? { creditedToNextMonth: settlement!.creditedToNextMonth } : {}),
       ...(confirmedAdvanceDebt ? { confirmedAdvanceDebt } : {}),

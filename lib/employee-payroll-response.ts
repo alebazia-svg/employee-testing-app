@@ -9,8 +9,9 @@ import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakd
 import { employeeRetailPromoLabel, roundEmployeeAccrued } from '@/lib/employee-payroll-estimate';
 import { readEmployeePayroll } from '@/lib/employee-payroll-read';
 import { readStoredPersonalCurrentPayroll } from '@/lib/payroll-current-store';
-import { bindPersonalPayrollHistory, projectPersonalSettlement } from '@/lib/employee-payroll-history';
+import { bindPersonalPayrollHistory, projectPersonalPayrollStatement, projectPersonalSettlement } from '@/lib/employee-payroll-history';
 import { readPayrollSettlementSource, readPersonalPayrollSettlementSource } from '@/lib/payroll-settlement-source';
+import { readPersonalPayrollStatement } from '@/lib/payroll-settlement-archive-store';
 import { getPrivatePayrollBinding } from '@/lib/payroll-current-read';
 import { payrollFeatureState } from '@/lib/payroll-features';
 import { employeePaidPayrollMonths, employeePayrollMonthAt } from '@/lib/employee-payroll-view';
@@ -19,6 +20,7 @@ import { MUHAMED_NOVEMBER_ACCRUAL } from '@/lib/payroll-muhamed-schedule';
 import { createPersonalPayrollSourceCache } from '@/lib/payroll-personal-source-cache';
 import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME } from '@/lib/payroll-trainee';
 import { agentCreditCommissionEmployee } from '@/lib/payroll-calculation-engine';
+import { FIRST_PLANNED_PERIOD } from '@/lib/payroll-upcoming-plan';
 
 
 const directorySelect = { id: true, name: true, role: true, department: true, isActive: true, payrollName: true,
@@ -94,7 +96,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
     return Response.json({ postings, includedThrough }, { headers });
   }
   if (viewer && hasMuhamedPaidPayroll(viewer)) return readMuhamedPayoutHistory(viewer, query, storedOnly, headers);
-  let historicalName: string | null = null;
+  let historicalFinal: { id: number; name: string; names: string[] } | null = null;
   const verifiedNovemberCredit = async (userId: number, today: string): Promise<number | null> => {
     const final = await dependencies.findFinal(FILM_PERSONAL_FROM, userId);
     const row = final?.employeeResults[0];
@@ -118,19 +120,25 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
       // Payments remain 1C evidence; the approved FINAL supplies monthly accrual.
       const users = await prisma.user.findMany({ select: directorySelect });
       const name = getPrivatePayrollBinding(users, userId);
-      if (!name || name !== historicalName) return null;
+      if (!name || !historicalFinal || name !== historicalFinal.name) return null;
       const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date());
+      const approved = row.salaryType && row.dayPay !== undefined && row.fixedDeduction !== undefined ? {
+        name, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay, advance: row.advance,
+        fixedDeduction: row.fixedDeduction, partnerPaidAmount: name === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
+      } : undefined;
+      if (approved && period >= FIRST_PLANNED_PERIOD && name !== FILM_TRAINEE_NAME) {
+        const statement = await readPersonalPayrollStatement(period, today, historicalFinal.id, storedOnly);
+        if (!statement) return null;
+        const result = projectPersonalPayrollStatement(statement.source, approved, historicalFinal.names, accrued, statement.archivedRows);
+        return result ? { ...result, ...(statement.sourceFallback ? { sourceFallback: true, checkedAt: statement.checkedAt } : {}) } : null;
+      }
       const snapshot = await readPersonalPayrollSettlementSource(period, today, storedOnly);
       if (!snapshot) return null;
       const credit = name === FILM_TRAINEE_NAME && period === FILM_NOVEMBER_CREDIT_PERIOD
         ? await verifiedNovemberCredit(userId, today) : undefined;
       if (credit === null) return null;
-      const approvedDebtPlan = row.salaryType && row.dayPay !== undefined && row.fixedDeduction !== undefined ? {
-        name, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay, advance: row.advance,
-        fixedDeduction: row.fixedDeduction, partnerPaidAmount: name === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
-      } : undefined;
       const result = projectPersonalSettlement(period, name, snapshot.source.cash, snapshot.source.ledger, accrued,
-        { grossPay: row.grossPay, novemberCredit: credit, approvedDebtPlan });
+        { grossPay: row.grossPay, novemberCredit: credit, approvedDebtPlan: approved });
       return result ? { ...result, ...(snapshot.sourceFallback ? { sourceFallback: true, checkedAt: snapshot.checkedAt } : {}) } : null;
     },
     findFinal: async (periodKey, userId) => {
@@ -138,6 +146,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
       where: { status: 'FINAL', period: { periodKey } },
       take: 2,
       select: {
+        id: true,
         status: true,
         sourceSummary: periodKey === '2026-12',
         period: { select: { periodKey: true } },
@@ -157,7 +166,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
       const users = await prisma.user.findMany({ select: directorySelect });
       const bound = bindPersonalPayrollHistory(runs[0], users, userId);
       if (!bound) return null;
-      historicalName = bound.name;
+      historicalFinal = { id: runs[0].id, name: bound.name, names: runs[0].employeeResults.map(row => row.employeeName) };
       const [employee] = bound.run.employeeResults;
       const details = employee.calculationDetails ?? [];
       const retailPromoBreakdown = periodKey === '2026-12' && details.length === 1
