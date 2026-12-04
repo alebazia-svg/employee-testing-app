@@ -866,7 +866,7 @@ function applyClassificationRules(
   };
 }
 
-function isAccessoryBonusRow(row: ClassifiedSalesRow) {
+export function isAccessoryBonusRow(row: ClassifiedSalesRow) {
   const calculationType = String(row.calculationType).trim();
   if (calculationType === 'RETAIL_ACCESSORY_5' || calculationType === 'CREDIT_ACCESSORY_NO_BONUS') return true;
   if (row.formula === calculationFormulas.RETAIL_ACCESSORY_5 && row.percent === 0.05) return true;

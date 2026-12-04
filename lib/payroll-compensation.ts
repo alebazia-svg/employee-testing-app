@@ -1,3 +1,4 @@
+import { employeeRetailPromoLabel } from './employee-payroll-estimate';
 import { MUHAMED_NOVEMBER_ACCRUAL, MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, muhamedNovemberAdjustment } from './payroll-muhamed-schedule';
 import { MUHAMED_DAY_NAME } from './payroll-muhamed-day-source';
 import { FILM_TRAINEE_PERIOD, isFilmTrainee, getPayrollServicePercent } from './payroll-trainee';
@@ -109,7 +110,7 @@ export function isBelaBaseEmployee(manager: string) {
   return ['тохов', 'астемир', 'ахобекова', 'залина', 'хурцокова', 'хурзокова', 'ляна', 'лиана', 'кумакова', 'кумахова', 'диана', 'чиченова', 'чеченова', 'милана', 'абшаева', 'зухра', 'икаев', 'асад', 'магомед', 'стажеррозница', 'стажёррозница'].some((part) => normalized.includes(part));
 }
 
-function validatePayrollCalculationDetails(row: Record<string, unknown>, bonuses: PayrollBonus[], periodKey: string, accessoryRate: number) {
+function validatePayrollCalculationDetails(row: Record<string, unknown>, bonuses: PayrollBonus[], periodKey: string, accessoryRate: number, retailPromoBonus?: number) {
   const fail = () => { throw new Error(`Расшифровка начислений не совпадает с расчётом: ${row.employeeName}. Обновите расчёт перед сохранением.`); };
   const amount = (field: string) => {
     const value = row[field];
@@ -153,6 +154,7 @@ function validatePayrollCalculationDetails(row: Record<string, unknown>, bonuses
       add('Техника 10% от ВП', 'techBonus', true);
       add(`Аксессуары ${Math.round(accessoryRate * 100)}%`, 'accessoryBonus', true);
       add('Кредитный бонус', 'creditBonus', true);
+      if (retailPromoBonus !== undefined) expected.push({ component: employeeRetailPromoLabel, amount: retailPromoBonus });
     }
     add('Дисциплина', 'disciplineBonus', true);
     if (amount('agentCreditCommission') > 0) add('Агентские по кредитам', 'agentCreditCommission');
@@ -179,9 +181,12 @@ function validatePayrollCalculationDetails(row: Record<string, unknown>, bonuses
   }
 }
 
-export function validatePayrollCompensationSnapshot(rows: Array<Record<string, unknown>>, bonuses: PayrollBonus[], periodKey: string, totals: Record<string, unknown>) {
+export function validatePayrollCompensationSnapshot(rows: Array<Record<string, unknown>>, bonuses: PayrollBonus[], periodKey: string, totals: Record<string, unknown>, retailPromoAmounts?: ReadonlyMap<string, number>) {
   const names = rows.map((row) => row.employeeName);
   if (new Set(names).size !== names.length) throw new Error('В расчёте повторяется сотрудник.');
+  if (retailPromoAmounts && (periodKey !== '2026-12' || [...retailPromoAmounts.keys()].some(name => !names.includes(name)))) {
+    throw new Error('В ведомости отсутствуют сотрудники акции.');
+  }
   const number = (value: unknown) => {
     if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('В расчёте отсутствует корректная сумма.');
     return value;
@@ -213,7 +218,9 @@ export function validatePayrollCompensationSnapshot(rows: Array<Record<string, u
       equal(row.minimumGuaranteeAdjustment, topUp);
       equal(row.grossPay, percent + topUp + bonus);
     }
-    validatePayrollCalculationDetails(row, bonuses, periodKey, accessoryTier.rate);
+    const retailPromoBonus = retailPromoAmounts?.get(String(row.employeeName));
+    if (retailPromoBonus !== undefined && row.salaryType !== 'retail_sales_bonus') throw new Error('Проверьте роль сотрудника акции.');
+    validatePayrollCalculationDetails(row, bonuses, periodKey, accessoryTier.rate, retailPromoBonus);
   }
   for (const field of ['grossPay', 'netPay', 'advance']) equal(totals[field], rows.reduce((sum, row) => sum + number(row[field]), 0));
 }

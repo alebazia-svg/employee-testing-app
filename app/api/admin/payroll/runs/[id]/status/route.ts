@@ -1,3 +1,5 @@
+import { getRetailPromoSaveEvidence, RETAIL_PROMO_CHANGED, retailPromoChangedMessage } from '@/lib/payroll-retail-promo-store';
+import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
 import { payrollDayAccountingEnabled } from '@/lib/payroll-day-review';
 import { Prisma } from '@prisma/client';
 import { requireAdminApi } from '@/lib/admin-api-auth';
@@ -64,6 +66,17 @@ export async function PATCH(req: Request, props: RouteContext) {
             if(JSON.stringify(approved.map(r=>r.id).sort())!==JSON.stringify(Array.isArray(source.approvedDayReviewIds)?[...source.approvedDayReviewIds].sort():[]))return {error:'DAY_REVIEW_CHANGED' as const};
           }
         }
+        if (run.period.periodKey === '2026-12') {
+          const source = run.sourceSummary as Record<string, unknown> | null;
+          const promo = await getRetailPromoSaveEvidence(tx, run.period.periodKey, source);
+          if (promo) {
+            const sameDetails = Object.entries(promo.breakdown.employees).every(([employee, lines]) =>
+              JSON.stringify(readSavedRetailPromoBreakdown(source, employee, promo.amounts.get(employee))) === JSON.stringify(lines));
+            if ((source?.retailPromoProof as { digest?: string } | null)?.digest !== promo.proof.digest || !sameDetails) {
+              return { error: 'RETAIL_PROMO_CHANGED' as const };
+            }
+          }
+        }
         const review = payrollApprovalReview(run.sourceSummary, run.reviewCount, body.acceptedIssues, body.approvalComment);
         if (review.pending.length) return { error: 'REVIEW_REQUIRED' as const, issues: review.pending, reviewableIssues: review.reviewable };
         if (review.acceptedIssues.length) acceptance = {
@@ -120,6 +133,7 @@ export async function PATCH(req: Request, props: RouteContext) {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     if ('error' in outcome) {
+      if (outcome.error === 'RETAIL_PROMO_CHANGED') return Response.json({ error: retailPromoChangedMessage }, { status: 409 });
       if(outcome.error==='DAY_REVIEW_PENDING')return Response.json({error:'Сначала рассмотрите запросы сотрудников на подтверждение выходов.'},{status:409});
       if(outcome.error==='DAY_REVIEW_CHANGED')return Response.json({error:'Подтверждённые выходы изменились. Обновите и сохраните расчёт заново.'},{status:409});
       if (outcome.error === 'REVIEW_REQUIRED') return Response.json({ error: `До утверждения: ${outcome.issues.join(' ')}`, reviewableIssues: outcome.reviewableIssues }, { status: 409 });
@@ -135,6 +149,7 @@ export async function PATCH(req: Request, props: RouteContext) {
 
     return Response.json({ ...outcome.updatedRun, replacedFinal: outcome.replacedFinal });
   } catch (error) {
+    if (error instanceof Error && error.message === RETAIL_PROMO_CHANGED) return Response.json({ error: retailPromoChangedMessage }, { status: 409 });
     if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2002' || error.code === 'P2034')) {
       return Response.json({ error: 'Финальный расчёт изменился. Обновите список и повторите действие.' }, { status: 409 });
     }

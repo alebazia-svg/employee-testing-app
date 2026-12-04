@@ -1,3 +1,5 @@
+import { getRetailPromoRulesFingerprint, readStoredRetailPromo, retailPromoAutomaticEnabled, saveRefreshedRetailPromoProof } from '@/lib/payroll-retail-promo-store';
+import { refreshRetailPromoProof } from '@/lib/payroll-retail-promo-automation';
 import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { getPayrollSalesReport } from '@/lib/one-c';
@@ -182,10 +184,44 @@ function buildEmployeeControlResponse(response: ControlResponse, employeeName: s
   };
 }
 
-function presentControlResponse(response: ControlResponse, request: Request, classificationRules: PayrollSalesClassificationRule[]) {
+let lastPromoRefreshAttempt: { key: string; at: number } | undefined;
+
+async function presentControlResponse(
+  response: ControlResponse,
+  request: Request,
+  classificationRules: PayrollSalesClassificationRule[],
+  refreshPromo = false,
+) {
   const employeeName = getEmployeeView(request);
   if (employeeName) return buildEmployeeControlResponse(response, employeeName);
-  return isFullView(request) ? response : buildCompactControlResponse(response, classificationRules);
+  const projected = isFullView(request) ? response : buildCompactControlResponse(response, classificationRules);
+  const promoScope = {
+    periodKey: response.period.periodKey, verifiedThrough: response.period.verifiedThrough, salesFingerprint: response.salesFingerprint,
+  };
+  const sourceKind = response.snapshot.kind === 'FINAL' ? 'FINAL' : 'DAILY';
+  let retailPromo = await readStoredRetailPromo(prisma, promoScope, classificationRules, sourceKind);
+  if (retailPromo?.state === 'review' && refreshPromo && retailPromoAutomaticEnabled() && response.close.ready) {
+    const rulesFingerprint = getRetailPromoRulesFingerprint(classificationRules);
+    const key = `${promoScope.salesFingerprint}:${rulesFingerprint}`;
+    if (lastPromoRefreshAttempt?.key !== key || Date.now() - lastPromoRefreshAttempt.at > 5 * 60 * 1000) {
+      lastPromoRefreshAttempt = { key, at: Date.now() };
+      try {
+        const proof = await refreshRetailPromoProof({ ...promoScope, rulesFingerprint }, response.sales.rows, classificationRules, sourceKind);
+        if (proof && await saveRefreshedRetailPromoProof(prisma, proof, sourceKind)) {
+          retailPromo = await readStoredRetailPromo(prisma, promoScope, classificationRules, sourceKind);
+        }
+      } catch (error) {
+        console.error('Failed to refresh verified retail promo proof', error instanceof Error ? error.name : 'unknown');
+      }
+    }
+  }
+  if (retailPromo?.state === 'ready') return { ...projected, retailPromo: retailPromo.snapshot };
+  if (retailPromo?.state === 'review') return {
+    ...projected, readyForControl: false,
+    blockingIssues: [...projected.blockingIssues, 'Нужно подтвердить продажи и возвраты по акции.'],
+    retailPromoNeedsReview: true,
+  };
+  return projected;
 }
 
 function buildCompactControlResponse(
@@ -261,6 +297,7 @@ function buildControlResponse(
     },
     close: combined.close,
     source: combined.source,
+    salesFingerprint: getPayrollOneCSourceFingerprint(rows),
     sales: combined.sales,
     purchases: {
       ...purchases,
@@ -342,7 +379,7 @@ async function loadAggregateResponse(
       && response.period.verifiedThrough.startsWith(`${period.periodKey}-`)
       && response.snapshot.kind === sourceKind,
   );
-  return envelope ? asStoredResponse(envelope.response) : null;
+  return envelope ? asStoredResponse({ ...envelope.response, salesFingerprint: envelope.sourceFingerprint }) : null;
 }
 
 function buildAggregateWrite(
@@ -396,7 +433,7 @@ export async function readPayrollOneCControl(request: Request) {
     prisma.payrollClassificationRule.findMany({ orderBy: [{ priority: 'asc' }, { id: 'asc' }] }),
   ]);
   const aggregate = await loadAggregateResponse(period, supplierRules);
-  if (aggregate) return Response.json(presentControlResponse(aggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+  if (aggregate) return Response.json(await presentControlResponse(aggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
   let sourceKind = getSourceKind(period);
   let rows = await loadStored(period);
   // Month rollover must not hide the last daily source while a final source
@@ -404,7 +441,7 @@ export async function readPayrollOneCControl(request: Request) {
   if (!rows.length && !period.currentPeriod) {
     sourceKind = 'DAILY';
     const dailyAggregate = await loadAggregateResponse(period, supplierRules, sourceKind);
-    if (dailyAggregate) return Response.json(presentControlResponse(dailyAggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+    if (dailyAggregate) return Response.json(await presentControlResponse(dailyAggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
     rows = await loadStored(period, sourceKind);
   }
   if (!rows.length) return Response.json({ ok: false, error: 'Серверный снимок ещё не создан.' }, { status: 404 });
@@ -420,7 +457,7 @@ export async function readPayrollOneCControl(request: Request) {
     } catch (cacheError) {
       console.error('Failed to warm payroll 1C aggregate snapshot', cacheError);
     }
-    return Response.json(presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+    return Response.json(await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
   } catch (error) {
     return Response.json({ ok: false, error: error instanceof Error ? error.message : 'Снимок 1С не читается.' }, { status: 503 });
   }
@@ -436,7 +473,7 @@ export async function refreshPayrollOneCControl(request: Request) {
   ]);
   if (!period.currentPeriod && !period.force) {
     const aggregate = await loadAggregateResponse(period, supplierRulesBefore);
-    if (aggregate) return Response.json(presentControlResponse(aggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+    if (aggregate) return Response.json(await presentControlResponse(aggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[], true));
   }
   const storedBefore = await loadStored(period);
   if (!period.currentPeriod && storedBefore.length && !period.force) {
@@ -452,7 +489,7 @@ export async function refreshPayrollOneCControl(request: Request) {
       } catch (cacheError) {
         console.error('Failed to warm payroll 1C aggregate snapshot', cacheError);
       }
-      return Response.json(presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+      return Response.json(await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], true));
     } catch {
       // A malformed or obsolete final snapshot must be rebuilt from 1C rather
       // than returned as a zero/partial control result.
@@ -533,7 +570,7 @@ export async function refreshPayrollOneCControl(request: Request) {
       ...snapshotWrites,
       buildAggregateWrite(period, rows, supplierRulesBefore, response, existingAggregate),
     ]);
-    return Response.json(presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+    return Response.json(await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], true));
   } catch (error) {
     return Response.json({
       ok: false,

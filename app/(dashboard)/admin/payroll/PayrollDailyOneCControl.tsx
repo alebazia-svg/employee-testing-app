@@ -6,6 +6,7 @@ import { PAYROLL_CONTROL_RECHECK_MS, shouldRecheckPayrollControl } from '@/lib/p
 import { currentPayrollWorkspacePeriod } from '@/lib/payroll-workspace';
 import { requestPayrollControl } from '@/lib/payroll-control-request';
 import { Card } from '@/components/ui/card';
+import type { RetailPromoSnapshot } from '@/lib/payroll-retail-promo-snapshot';
 import type { PayrollSalesCompactSnapshot } from '@/lib/payroll-sales-classification';
 
 type PurchaseRow = {
@@ -24,6 +25,8 @@ export type DailyControlResponse = {
   mode: 'control';
   affectsPayroll: false;
   readyForControl: boolean;
+  retailPromo?: RetailPromoSnapshot;
+  retailPromoNeedsReview?: boolean;
   period: {
     periodKey: string;
     dateFrom: string;

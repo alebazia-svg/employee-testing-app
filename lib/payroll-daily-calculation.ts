@@ -1,3 +1,4 @@
+import { applyVerifiedRetailPromoPayroll, type VerifiedRetailPromoPayroll } from './payroll-retail-promo';
 import { purchasePayrollAttendance } from './payroll-purchase-attendance';
 import { isBelaBaseEmployee, payrollMoney } from './payroll-compensation';
 import {
@@ -60,8 +61,9 @@ export function buildDailyPayrollBase(input: {
   purchase: PurchasePayrollInput;
   purchaseBase: number;
   attendance?: PayrollAttendancePreviewResponse | null;
+  retailPromoEvidence?: VerifiedRetailPromoPayroll;
 }) {
-  const sales = buildSalesPayrollSummaries(input.summaries, input.directory)
+  const sales = applyVerifiedRetailPromoPayroll(input.periodKey, buildSalesPayrollSummaries(input.summaries, input.directory), input.retailPromoEvidence)
     .map(summary => buildFullPayrollRow(summary, getPayrollManualInput(summary.manager, input.manual), input.directory, input.periodKey));
   const fixed = buildFixedPayrollRows(input.fixed, input.periodKey, input.directory);
   const purchase = buildPurchasePayrollRow(input.purchase, {

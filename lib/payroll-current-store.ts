@@ -1,3 +1,5 @@
+import { getPayrollOneCSourceFingerprint } from './payroll-one-c-control-aggregate';
+import { readStoredRetailPromo } from './payroll-retail-promo-store';
 import { overlayApprovedDays } from './payroll-day-review-store';
 import { readPayrollAttendanceSnapshotPayload } from './payroll-attendance-snapshot';
 import 'server-only';
@@ -26,16 +28,19 @@ export async function readStoredPersonalCurrentPayroll(periodKey: string, userId
     const [users, slices, attendance, draft, finbox, classificationRules, supplierRules] = await Promise.all([
       tx.user.findMany({ select: { id: true, name: true, role: true, department: true, isActive: true, payrollName: true,
         payrollSalaryType: true, payrollReportGroup: true, payrollFixedSalary: true, payrollRuleFrom: true, payrollRuleThrough: true } }),
-      tx.payrollOneCControlSnapshot.findMany({ where: { periodKey, kind: 'DAILY' }, orderBy: { dateFrom: 'asc' }, select: { dateFrom: true, dateTo: true, payload: true } }),
+      tx.payrollOneCControlSnapshot.findMany({ where: { periodKey, kind: 'DAILY' }, orderBy: { dateFrom: 'asc' }, select: { kind: true, dateFrom: true, dateTo: true, contentHash: true, revision: true, payload: true } }),
       tx.payrollAttendanceSnapshot.findUnique({ where: { periodKey }, select: { payload: true, sourceCheckedAt: true, updatedAt: true } }),
       tx.payrollDraftRevision.findFirst({ where: { periodKey }, orderBy: { revision: 'desc' }, select: { payload: true, revision: true } }),
       tx.payrollFinboxRevision.findFirst({ where: { periodKey }, orderBy: { revision: 'desc' }, select: { amountCents: true } }),
       tx.payrollClassificationRule.findMany({ orderBy: [{ priority: 'asc' }, { id: 'asc' }] }),
       tx.payrollPurchaseSupplierRule.findMany({ orderBy: [{ isActive: 'desc' }, { supplierName: 'asc' }] }),
     ]);
+    const retailPromo = await readStoredRetailPromo(tx, {
+      periodKey, verifiedThrough: slices.at(-1)?.dateTo ?? '', salesFingerprint: getPayrollOneCSourceFingerprint(slices),
+    }, classificationRules as unknown as PayrollSalesClassificationRule[]);
     const rawAttendance = attendance ? readPayrollAttendanceSnapshotPayload(attendance.payload, periodKey) : null;
     const personalAttendance = attendance && rawAttendance ? { ...attendance, payload: await overlayApprovedDays(tx, rawAttendance, userId) } : attendance;
-    return { users, slices, attendance: personalAttendance, draft: payrollDraftForAutomaticEstimate(periodKey, draft),
+    return { users, slices, retailPromo: retailPromo?.snapshot, retailPromoNeedsReview: retailPromo?.state === 'review', attendance: personalAttendance, draft: payrollDraftForAutomaticEstimate(periodKey, draft),
       finboxAmount: finbox ? (finbox.amountCents / 100).toFixed(2) : null,
       classificationRules: classificationRules as unknown as PayrollSalesClassificationRule[], supplierRules };
   }, { isolationLevel: 'RepeatableRead' });

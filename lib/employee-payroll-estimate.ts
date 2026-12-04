@@ -1,4 +1,5 @@
-export const employeeEarningLabels = ['Выходы', 'Телефоны и техника', 'Аксессуары', 'Поклейка и услуги', 'Оптовые продажи', 'Финбокс'] as const;
+export const employeeRetailPromoLabel = 'Бонус за продажи по акции';
+export const employeeEarningLabels = ['Выходы', 'Телефоны и техника', 'Аксессуары', 'Поклейка и услуги', 'Оптовые продажи', 'Финбокс', employeeRetailPromoLabel] as const;
 export type EmployeeEarning = { label: typeof employeeEarningLabels[number]; amount: number };
 
 /** Existing employee display precision; never changes a saved ADMIN amount. */
@@ -24,5 +25,5 @@ export function roundEmployeeEarnings(parts: EmployeeEarning[] | undefined) {
   [...rounded].sort((a, b) => b.fraction - a.fraction || a.index - b.index).slice(0, remainder)
     .forEach(row => { row.amount += 100; });
   return { estimatedAccrued: units * 100,
-    earnings: rounded.filter(row => row.amount !== 0).map(({ label, amount }) => ({ label, amount })) };
+    earnings: rounded.filter(row => row.amount !== 0 || row.label === employeeRetailPromoLabel).map(({ label, amount }) => ({ label, amount })) };
 }

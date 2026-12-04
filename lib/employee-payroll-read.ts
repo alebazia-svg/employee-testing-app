@@ -1,8 +1,9 @@
+import { readRetailPromoBreakdown, type RetailPromoBreakdown } from './payroll-retail-promo-breakdown';
 import type { PayrollRequiredAction } from './employee-payroll-access';
 /** Private response boundary. Never serialize a payroll database row directly. */
 import type { PersonalCurrentPayroll } from './payroll-current-read';
 import type { PersonalSettlement } from './employee-payroll-history';
-import { roundEmployeeAccrued, roundEmployeeEarnings } from './employee-payroll-estimate';
+import { employeeRetailPromoLabel, roundEmployeeAccrued, roundEmployeeEarnings } from './employee-payroll-estimate';
 export type PayrollViewer = { id: number; role: string; isActive: boolean; portalArea: string; payrollName?: string | null };
 export type PersonalPayrollRow = {
   userId: number | null;
@@ -10,6 +11,8 @@ export type PersonalPayrollRow = {
   grossPay: number;
   advance: number;
   dayPay?: number;
+  retailPromoBreakdown?: RetailPromoBreakdown;
+  calculationDetails?: { component: string; amount: number }[];
 };
 export type PersonalPayrollRun = {
   status: string;
@@ -54,8 +57,11 @@ export async function readEmployeePayroll(
         || !/^\d{4}-\d{2}-\d{2}$/.test(daily.verifiedThrough) || !daily.verifiedThrough.startsWith(period + '-')) return unavailable;
       const estimate = roundEmployeeEarnings(daily.earnings);
       if (!estimate) return unavailable;
+      const promoAmount = estimate.earnings.find(row => row.label === employeeRetailPromoLabel)?.amount;
+      const retailPromoBreakdown = readRetailPromoBreakdown(daily.retailPromoBreakdown, promoAmount);
       return { status: 200, body: { month: period, state: 'current_estimate' as const,
         ...estimate,
+        ...(retailPromoBreakdown ? { retailPromoBreakdown } : {}),
         ...(daily.daysUnmarked ? { daysUnmarked: true } : {}),
         verifiedThrough: daily.verifiedThrough,
         ...(daily.sourceFallback ? { sourceFallback: true } : {}),
@@ -72,6 +78,13 @@ export async function readEmployeePayroll(
     // A source outage cannot hide an administrator-approved monthly accrual.
     // Preserve the agreed employee rounding when FINAL replaces the 1C source.
     const accrued = roundEmployeeAccrued(row.grossPay);
+    const promoDetails = period === '2026-12'
+      ? row.calculationDetails?.filter(detail => detail.component === employeeRetailPromoLabel)
+      : undefined;
+    const retailPromoBonus = promoDetails?.length === 1
+      && Number.isSafeInteger(promoDetails[0].amount) && promoDetails[0].amount % 100 === 0
+      ? promoDetails[0].amount : undefined;
+    const retailPromoBreakdown = readRetailPromoBreakdown(row.retailPromoBreakdown, retailPromoBonus);
     const settlement = await dependencies.findSettlement?.(period, viewer.id, accrued).catch(() => null);
     const verifiedPayments = settlement?.accrued === accrued && settlement.paid !== null && settlement.remaining !== null
       && [settlement.paid, settlement.remaining].every(value => Number.isFinite(value) && value >= 0)
@@ -81,6 +94,8 @@ export async function readEmployeePayroll(
       month: period,
       state: 'confirmed' as const,
       accrued,
+      ...(retailPromoBonus !== undefined ? { retailPromoBonus } : {}),
+      ...(retailPromoBreakdown ? { retailPromoBreakdown } : {}),
       paid: verifiedPayments ? settlement!.paid : null,
       remaining: verifiedPayments ? settlement!.remaining : null,
       ...(verifiedPayments && settlement!.creditedFromEarlier ? { creditedFromEarlier: settlement!.creditedFromEarlier } : {}),

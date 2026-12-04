@@ -1,3 +1,5 @@
+import { buildRetailPromoBreakdown, type RetailPromoBreakdown } from './payroll-retail-promo-breakdown';
+import { promoPayrollFromSnapshot, type RetailPromoSnapshot } from './payroll-retail-promo-snapshot';
 import { agentCreditCommissionEmployee, applyPayrollBonuses, buildPayrollEmployeeDirectory, isDianaPercentOnly, type PayrollDirectoryUser } from './payroll-calculation-engine';
 import { prepareDailyPayrollInputs, buildDailyPayrollBase } from './payroll-daily-calculation';
 import { validatePayrollBonuses } from './payroll-compensation';
@@ -8,7 +10,7 @@ import { readPayrollAttendanceSnapshotPayload } from './payroll-attendance-snaps
 import type { PayrollPurchaseSupplierRuleValue } from './payroll-purchase-suppliers';
 import { buildPayrollPurchaseSupplierPreview } from './payroll-purchase-suppliers';
 import { applyPayrollOneCAdvances, type PayrollAdvanceRead } from './payroll-one-c-advances';
-import type { EmployeeEarning } from './employee-payroll-estimate';
+import { employeeRetailPromoLabel, type EmployeeEarning } from './employee-payroll-estimate';
 
 export type CurrentPayrollEvidence = {
   users: PayrollDirectoryUser[];
@@ -19,6 +21,8 @@ export type CurrentPayrollEvidence = {
   classificationRules: PayrollSalesClassificationRule[];
   supplierRules: PayrollPurchaseSupplierRuleValue[];
   advances?: unknown;
+  retailPromo?: RetailPromoSnapshot | null;
+  retailPromoNeedsReview?: boolean;
 };
 export type PersonalCurrentPayroll = {
   userId: number; periodKey: string; grossPay: number; verifiedThrough: string;
@@ -26,6 +30,7 @@ export type PersonalCurrentPayroll = {
   advance?: number | null;
   dayPay?: number;
   earnings?: EmployeeEarning[];
+  retailPromoBreakdown?: RetailPromoBreakdown;
   sourceFallback?: boolean;
   daysUnmarked?: boolean;
 };
@@ -139,12 +144,13 @@ export function calculatePersonalCurrentPayroll(periodKey: string, userId: numbe
     || attendance.period.year !== Number(periodKey.slice(0, 4))) return null;
   const draft = validatePayrollDraft(evidence.draft.payload);
   const directory = buildPayrollEmployeeDirectory(evidence.users, periodKey, new Set(compact.managerSummaries.map(row => row.manager)), true);
-  if (!directory[name]) return null;
+  if (!directory[name] || (evidence.retailPromoNeedsReview && directory[name].salaryType === 'retail_sales_bonus')) return null;
   const purchases = buildPayrollPurchaseSupplierPreview(combined.purchases.settlements, evidence.supplierRules);
   if (directory[name].salaryType === 'purchase_manager' && (!purchases.ready || combined.purchases.reviewDocumentCount)) return null;
   const manual = prepareDailyPayrollInputs({ directory, manual: draft.manual, periodKey, finboxAmount: evidence.finboxAmount,
     attendance: { ...attendance, snapshot: { servedFrom: 'stored', sourceCheckedAt: evidence.attendance.sourceCheckedAt.toISOString(), savedAt: evidence.attendance.updatedAt.toISOString() } } });
   const base = buildDailyPayrollBase({ periodKey, directory, users: evidence.users, summaries: compact.managerSummaries,
+    retailPromoEvidence: evidence.retailPromo?.verifiedThrough === through ? promoPayrollFromSnapshot(evidence.retailPromo) : undefined,
     manual, fixed: draft.fixed, purchase: draft.purchase, purchaseBase: purchases.approvedBase, attendance: { ...attendance, snapshot: { servedFrom: 'stored', sourceCheckedAt: evidence.attendance.sourceCheckedAt.toISOString(), savedAt: evidence.attendance.updatedAt.toISOString() } } });
   const bonuses = validatePayrollBonuses(draft.bonuses, base.map(row => row.manager));
   const allRows = applyPayrollBonuses(base, bonuses);
@@ -174,12 +180,17 @@ export function calculatePersonalCurrentPayroll(periodKey: string, userId: numbe
       ? [{ label: 'Оптовые продажи', amount: summary.wholesaleBonus }]
       : [{ label: 'Телефоны и техника', amount: summary.techBonus + summary.creditBonus },
         { label: 'Аксессуары', amount: summary.accessoryBonus },
+        ...(summary.retailPromoBonus !== undefined ? [{ label: employeeRetailPromoLabel, amount: summary.retailPromoBonus }] : []),
         { label: 'Поклейка и услуги', amount: summary.filmBonus + summary.plotterBonus }]),
   ] as EmployeeEarning[] : undefined;
   if (dianaEstimate && evidence.finboxAmount !== null) earnings?.push({ label: 'Финбокс', amount: summary.agentCreditCommission });
   // Day pay and sales, plus Diana’s entered Finbox. Discipline and one-time bonuses remain in ADMIN.
   // A changed compensation formula must not silently lose a sales component.
   if (earnings && Math.abs(earnings.reduce((sum, row) => sum + row.amount, 0) - rows[0].dayPay - rows[0].salesBonus - (dianaEstimate && evidence.finboxAmount !== null ? summary.agentCreditCommission : 0)) > 0.005) return null;
+  const promo = evidence.retailPromo?.verifiedThrough === through ? evidence.retailPromo.result : undefined;
+  const retailPromoBreakdown = promo && summary.retailPromoBonus !== undefined
+    ? buildRetailPromoBreakdown([...promo.sales, ...promo.returns], name) : undefined;
   return { userId, periodKey, grossPay: rows[0].grossPay, dayPay: rows[0].dayPay, earnings, verifiedThrough: through, advance,
+    ...(retailPromoBreakdown ? { retailPromoBreakdown } : {}),
     attendanceCheckedAt: evidence.attendance.sourceCheckedAt.toISOString(), draftRevision: evidence.draft.revision, ...(daysUnmarked ? { daysUnmarked: true } : {}) };
 }

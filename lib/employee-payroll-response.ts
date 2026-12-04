@@ -2,6 +2,11 @@ import { readPayrollAccess } from './employee-payroll-access-store';
 import 'server-only';
 import type { PayrollViewer } from './employee-payroll-read';
 import { prisma } from '@/lib/prisma';
+import { readLiveRetailPromo, isRetailPromoParticipant } from '@/lib/payroll-retail-promo-live';
+import { getIncludedRetailPromoThrough, retailPromoAutomaticEnabled } from '@/lib/payroll-retail-promo-store';
+import { retailPromoPeriod } from '@/lib/payroll-retail-promo-snapshot';
+import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
+import { employeeRetailPromoLabel } from '@/lib/employee-payroll-estimate';
 import { readEmployeePayroll } from '@/lib/employee-payroll-read';
 import { readStoredPersonalCurrentPayroll } from '@/lib/payroll-current-store';
 import { bindPersonalPayrollHistory, projectPersonalSettlement } from '@/lib/employee-payroll-history';
@@ -68,6 +73,22 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
   if (!payrollFeatureState().employeeEnabled) {
     return Response.json({ error: 'Раздел недоступен.' }, { status: 404, headers });
   }
+  if (query.has('promoLive')) {
+    if (!viewer) return Response.json({ error: 'Войдите в приложение.' }, { status: 401, headers });
+    if (!viewer.isActive || viewer.role !== 'EMPLOYEE' || viewer.portalArea !== 'WORKDAY') {
+      return Response.json({ error: 'Личный расчёт недоступен.' }, { status: 403, headers });
+    }
+    if (query.getAll('promoLive').length !== 1 || query.get('promoLive') !== '1' || query.getAll('month').length !== 1
+      || [...query.keys()].some(key => key !== 'promoLive' && key !== 'month')) {
+      return Response.json({ error: 'Некорректный запрос.' }, { status: 400, headers });
+    }
+    if (!retailPromoAutomaticEnabled() || query.get('month') !== retailPromoPeriod) return Response.json({ postings: [] }, { headers });
+    const users = await prisma.user.findMany({ select: directorySelect });
+    const name = getPrivatePayrollBinding(users, viewer.id);
+    if (!name || !isRetailPromoParticipant(name)) return Response.json({ postings: [] }, { headers });
+    const [rows, includedThrough] = await Promise.all([readLiveRetailPromo(), getIncludedRetailPromoThrough(prisma)]);
+    return Response.json({ postings: rows?.[name] ?? [], includedThrough }, { headers });
+  }
   if (viewer && hasMuhamedPaidPayroll(viewer)) return readMuhamedPayoutHistory(viewer, query, storedOnly, headers);
   let historicalName: string | null = null;
   const result = await readEmployeePayroll(viewer, query, {
@@ -91,17 +112,31 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
       take: 2,
       select: {
         status: true,
+        sourceSummary: periodKey === '2026-12',
         period: { select: { periodKey: true } },
         employeeResults: {
-          select: { userId: true, employeeName: true, grossPay: true, advance: true, dayPay: true },
+          select: { userId: true, employeeName: true, grossPay: true, advance: true, dayPay: true,
+            ...(periodKey === '2026-12' ? { calculationDetails: {
+              where: { component: employeeRetailPromoLabel },
+              select: { component: true, amount: true },
+              take: 2,
+            } } : {}),
+          },
         },
       },
       });
       if (runs.length !== 1) return null;
       const users = await prisma.user.findMany({ select: directorySelect });
       const bound = bindPersonalPayrollHistory(runs[0], users, userId);
-      historicalName = bound?.name ?? null;
-      return bound?.run ?? null;
+      if (!bound) return null;
+      historicalName = bound.name;
+      const [employee] = bound.run.employeeResults;
+      const details = employee.calculationDetails ?? [];
+      const retailPromoBreakdown = periodKey === '2026-12' && details.length === 1
+        ? readSavedRetailPromoBreakdown(runs[0].sourceSummary, bound.name, details[0].amount) : undefined;
+      return { status: bound.run.status, period: bound.run.period, employeeResults: [{
+        ...employee, ...(retailPromoBreakdown ? { retailPromoBreakdown } : {}),
+      }] };
     },
   });
   return Response.json(result.body, { status: result.status, headers });
