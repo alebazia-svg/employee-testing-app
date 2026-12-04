@@ -5,7 +5,7 @@ import { buildDailyPayrollBase } from '../lib/payroll-daily-calculation';
 import { moscowDateKey } from '../lib/one-c-date';
 import { buildRetailPromoBreakdown, readRetailPromoBreakdown, readSavedRetailPromoBreakdown } from '../lib/payroll-retail-promo-breakdown';
 import { getRetailPromoStatus } from '../lib/payroll-retail-promo-period';
-import { employeeRetailPromoTotal, pendingRetailPromo } from '../lib/payroll-retail-promo-live-view';
+import { employeeRetailPromoTotal, pendingRetailPromo, retailPromoSalesSummary } from '../lib/payroll-retail-promo-live-view';
 import { roundEmployeeEarnings } from '../lib/employee-payroll-estimate';
 import { applyVerifiedRetailPromoPayroll, calculateRetailPromo, linkRetailPromoRealizationReturns, retailPromo } from '../lib/payroll-retail-promo';
 
@@ -212,4 +212,17 @@ test('employee gets one itemized bonus before and after the same sale enters sal
   assert.deepEqual(employeeRetailPromoTotal({ amount: 200, details: [...glass], through: '2026-12-03' }, [
     ...postings, { product: 'supglass', quantity: -1, postedDay: '2026-12-04', originalPostedDay: '2026-12-03' },
   ]), { amount: 600, details: [{ ...glass[0], returned: 1 }, ...samsung] });
+});
+
+test('ADMIN shows current sales amounts and counts without duplicating the covered 1C documents', () => {
+  const glass = { product: 'supglass', quantity: 2, revenue: 1600, postedDay: '2026-12-03', document: 'Продажи стекла' } as const;
+  const charger = { product: 'samsung60', quantity: 1, revenue: 2600, postedDay: '2026-12-04', document: 'Продажа зарядки' } as const;
+  const live = [glass, charger];
+  const totals = { supglass: 2, samsung60: 1, units: 3, revenue: 4200 };
+  assert.deepEqual(retailPromoSalesSummary([glass], live, '2026-12-03'), totals);
+  assert.deepEqual(retailPromoSalesSummary([glass, charger], live, '2026-12-04'), totals);
+  assert.deepEqual(retailPromoSalesSummary([], live), totals);
+  const refund = { ...charger, quantity: -1, revenue: -2600, originalPostedDay: '2026-12-04' };
+  assert.deepEqual(retailPromoSalesSummary([glass], [...live, refund], '2026-12-03'), totals);
+  assert.equal(pendingRetailPromo([...live, refund], '2026-12-03').amount, 0);
 });

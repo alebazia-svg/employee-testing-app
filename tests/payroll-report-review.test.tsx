@@ -20,7 +20,7 @@ test('blocked automatic overview explains why and retains a safe review download
     columns={[]} issues={[]} employeeIssues={[]} advancesValid={false} saveDisabled exportDisabled
     saveReasons={['Расходник 123: получатель не сопоставлен.']} exportReasons={['Аванс не подтверждён.']}
     onEmployee={noop} onSource={noop} onExport={noop} onSave={noop} onReviewExport={noop} onProducts={async () => []} onSaveProducts={async () => []} />);
-  assert.match(html, /Рассчитано по 31.10.2026 включительно/);
+  assert.match(html, /Зарплата рассчитана по 31\.10\.2026 включительно/);
   assert.match(html, /Себестоимость рассчитана в 1С/);
   assert.doesNotMatch(html, /Время указано по Москве|Продажи за более поздние|Замечания по себестоимости/);
   assert.match(html, /Не удалось обновить/);

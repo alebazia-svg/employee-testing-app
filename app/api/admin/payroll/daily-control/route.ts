@@ -1,3 +1,4 @@
+import { moscowDateKey } from '@/lib/one-c-date';
 import { readLiveRetailPromo } from '@/lib/payroll-retail-promo-live';
 import { prisma } from '@/lib/prisma';
 import { getIncludedRetailPromoThrough, retailPromoAutomaticEnabled } from '@/lib/payroll-retail-promo-store';
@@ -12,9 +13,11 @@ export async function GET(request: Request) {
   const access = await requireAdminApi();
   if (!access.ok) return access.response;
   if (new URL(request.url).searchParams.get('promoLive') === '1') {
+    const now = new Date();
     const [employees, includedThrough] = retailPromoAutomaticEnabled()
-      ? await Promise.all([readLiveRetailPromo(), getIncludedRetailPromoThrough(prisma)]) : [null, undefined];
-    return Response.json({ employees, includedThrough }, { headers: { 'Cache-Control': 'private, no-store' } });
+      ? await Promise.all([readLiveRetailPromo(now), getIncludedRetailPromoThrough(prisma)]) : [null, undefined];
+    const salesThrough = employees ? moscowDateKey(now) : undefined;
+    return Response.json({ employees, includedThrough, salesThrough }, { headers: { 'Cache-Control': 'private, no-store' } });
   }
   return readPayrollOneCControl(request);
 }
