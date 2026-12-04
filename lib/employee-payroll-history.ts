@@ -1,12 +1,14 @@
 import { getPrivatePayrollBinding } from './payroll-current-read';
 import type { PayrollDirectoryUser } from './payroll-calculation-engine';
 import type { PersonalPayrollRun } from './employee-payroll-read';
-import type { PayrollCashRead } from './payroll-one-c-payments';
+import { resolvePayrollSettlementIdentities, type PayrollCashRead } from './payroll-one-c-payments';
 import type { PayrollLedgerRead } from './payroll-one-c-ledger';
 import { payrollPostedAccrual, payrollLedgerAccrualPeriod, payrollPostedFirstPayout } from './payroll-one-c-ledger';
 import { payrollPaymentMonth } from './payroll-settlement-month';
 import { reconcilePayrollPayments } from './payroll-payment-allocation';
-import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, FIRST_PLANNED_PERIOD, inferPayrollPlanInstallments, type PayrollPlanInput } from './payroll-upcoming-plan';
+import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, FIRST_PLANNED_PERIOD, inferPayrollPlanInstallments, monthlyPayrollRemainingMinor, type PayrollPlanInput } from './payroll-upcoming-plan';
+import { paymentCardSummary, payrollPlanSource } from './payroll-payment-summary';
+import type { ArchivedPayrollRow, PayrollSettlementEvidence } from './payroll-settlement-archive';
 import { readZalinaAgreement, ZALINA_AGREEMENT_NAME } from './payroll-zalina-agreement';
 import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, isApprovedFilmRecipientPair, isConfirmedFilmLegacyRecipient,
   isFilmPersonalName, roundFilmNovemberAdvanceMinor } from './payroll-trainee';
@@ -68,7 +70,8 @@ function earlierPayrollCreditMinor(period: string, name: string, ref: string, ca
 }
 
 export type PersonalSettlement = { accrued: number; paid: number | null; remaining: number | null;
-  creditedFromEarlier?: number; creditedToNextMonth?: number; confirmedAdvanceDebt?: number; sourceFallback?: boolean; checkedAt?: string };
+  paymentBasis?: 'statement'; creditedFromEarlier?: number; creditedToNextMonth?: number; confirmedAdvanceDebt?: number;
+  sourceFallback?: boolean; checkedAt?: string };
 
 type ApprovedDebtPlan = Pick<PayrollPlanInput, 'name' | 'grossPay' | 'salaryType' | 'dayPay' | 'advance' | 'fixedDeduction' | 'partnerPaidAmount'>;
 
@@ -122,6 +125,44 @@ function projectFilmSettlement(period: string, cash: PayrollCashRead, ledger: Pa
     ...(balance < 0 ? { creditedToNextMonth: transferred / 100 } : {}) };
 }
 
+function samePersonalPayrollName(value: string, name: string) {
+  const normalize = (text: string) => text.trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+  const source = normalize(value), target = normalize(name);
+  return source === target || (target.split(' ').length === 2 && source.startsWith(`${target} `)
+    && source.split(' ').length === 3);
+}
+
+/** Project just the authenticated employee's cash figures from the ADMIN calculation. */
+export function projectPersonalPayrollStatement(evidence: PayrollSettlementEvidence, approved: ApprovedDebtPlan,
+  names: string[], accrued: number, archivedRows?: ArchivedPayrollRow[]): PersonalSettlement | null {
+  const { name } = approved;
+  const { cash, ledger, balance, periodKey: period, previousMonth } = evidence;
+  if (!ledger || period < FIRST_PLANNED_PERIOD || name === FILM_TRAINEE_NAME || names.filter(candidate => candidate === name).length !== 1) return null;
+  const priorIdentities = previousMonth ? [...previousMonth.ledger.employees, ...previousMonth.cash.documents] : [];
+  const refs = resolvePayrollSettlementIdentities(name, names, period, cash, balance, ledger.employees, priorIdentities);
+  const identities = [...ledger.employees, ...cash.documents, ...balance.rows, ...priorIdentities];
+  // 1C still records the verified fixed-salary recipient under her first name.
+  const confirmedTatyana = name === 'Даудова Татьяна' && refs?.[0] === 'b1f3de63-a3cd-11e9-b160-0025901e48ee';
+  if (refs?.length !== 1 || identities.some(row => row.employeeRef.toLowerCase() === refs[0]
+    && ((!samePersonalPayrollName(row.employeeName, name) && !(confirmedTatyana && row.employeeName.trim() === 'Татьяна'))
+      || ('identityConfirmed' in row && !row.identityConfirmed)))) return null;
+
+  const debt = confirmedAdvanceDebt(period, refs[0], cash, ledger, approved);
+  if (debt > 0) return { accrued, paid: null, remaining: null, confirmedAdvanceDebt: debt };
+  if (archivedRows) {
+    const rows = archivedRows.filter(row => row.name === name);
+    const row = rows[0];
+    if (rows.length !== 1 || !Number.isSafeInteger(row.paidMinor) || row.paidMinor < 0 || row.remainingMinor !== 0) return null;
+    return { accrued, paid: row.paidMinor / 100, remaining: 0, paymentBasis: 'statement' };
+  }
+  const planInput = { ...approved, approvedAccrual: true };
+  const summary = paymentCardSummary(evidence, name, names, planInput);
+  if (!summary || summary.unassigned || summary.reconciliationIssue || (!summary.monthly && !summary.reconciliationComplete)) return null;
+  const plan = buildEmployeePaymentPlan({ ...planInput, ...payrollPlanSource(summary) }, period, evidence.agreement ?? null, cash.dateTo);
+  const remaining = monthlyPayrollRemainingMinor(plan);
+  return remaining === null ? null : { accrued, paid: summary.periodPaid, remaining: remaining / 100, paymentBasis: 'statement' };
+}
+
 export function projectPersonalSettlement(period: string, name: string, cash: PayrollCashRead, ledger: PayrollLedgerRead,
   finalAccrued?: number, options?: { grossPay: number; novemberCredit?: number; approvedDebtPlan?: ApprovedDebtPlan }): PersonalSettlement | null {
   if (cash.dateFrom > `${period}-01` || ledger.dateFrom > `${period}-01` || cash.dateTo !== ledger.dateTo) return null;
@@ -129,14 +170,7 @@ export function projectPersonalSettlement(period: string, name: string, cash: Pa
     return projectFilmSettlement(period, cash, ledger, finalAccrued, options.grossPay, options.novemberCredit);
   }
   // Strict personal identity, not the ADMIN's broader reviewed alias resolver.
-  const normalize = (value: string) => value.trim().toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
-  const samePerson = (value: string) => {
-    const source = normalize(value), target = normalize(name);
-    // 1C may include one patronymic after the exact surname and given name.
-    // Never accept initials, misspellings, reordered names or trainee aliases.
-    return source === target || (target.split(' ').length === 2 && source.startsWith(`${target} `)
-      && source.split(' ').length === 3);
-  };
+  const samePerson = (value: string) => samePersonalPayrollName(value, name);
   const matches = [...ledger.employees, ...cash.documents].filter(row => samePerson(row.employeeName));
   const refs = new Set(matches.map(row => row.employeeRef.toLowerCase()));
   if (refs.size !== 1) return null;
