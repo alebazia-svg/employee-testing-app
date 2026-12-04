@@ -1,5 +1,6 @@
 import { FILM_TRAINEE_NAME } from './payroll-trainee';
 import { payrollFeatureState } from './payroll-features';
+import { hasMuhamedPaidPayroll } from './muhamed-paid-payroll';
 import 'server-only';
 import { getEmployeeWorkdaySnapshot } from '@/lib/employee-workday-snapshot';
 import { prisma } from '@/lib/prisma';
@@ -25,7 +26,7 @@ function serializeScheduleEntry(entry: {
   };
 }
 
-export async function loadEmployeeHome(user: { id: number; name: string; department: string; qrScanMode?: string; portalArea?: string; workdayControlMode?: string; payrollName?: string | null }) {
+export async function loadEmployeeHome(user: { id: number; name: string; department: string; qrScanMode?: string; portalArea?: string; workdayControlMode?: string; payrollName?: string | null; role?: string; isActive?: boolean }) {
 
   const today = getMoscowDateKey();
   const { dates, monthKey: initialScheduleMonth } = buildInitialScheduleRange(today);
@@ -63,9 +64,12 @@ export async function loadEmployeeHome(user: { id: number; name: string; departm
     }),
   ]);
 
+  const payrollEnabled = payrollFeatureState().employeeEnabled;
+  const payrollPaidHistory = payrollEnabled && hasMuhamedPaidPayroll(user);
   return {
     cashMetadataFirstEnabled: process.env.CASH_OPERATION_METADATA_FIRST_ENABLED !== '0',
-    payrollEnabled: user.department !== 'procurement' && (!usesRetailCashHandover(user) || user.payrollName === FILM_TRAINEE_NAME) && payrollFeatureState().employeeEnabled,
+    payrollEnabled: payrollPaidHistory || (user.department !== 'procurement' && (!usesRetailCashHandover(user) || user.payrollName === FILM_TRAINEE_NAME) && payrollEnabled),
+    ...(payrollPaidHistory ? { payrollPaidHistory: true } : {}),
     user: { id: user.id, name: user.name, department: user.department, qrScanMode: user.qrScanMode, portalArea: user.portalArea, workdayControlMode: user.workdayControlMode },
     today: today,
     initialScheduleMonth,

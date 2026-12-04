@@ -434,6 +434,7 @@ type WorkdayCloseException = {
 type Props = {
   cashMetadataFirstEnabled?: boolean;
   payrollEnabled?: boolean;
+  payrollPaidHistory?: boolean;
   user: UserSummary;
   today: string;
   initialScheduleMonth?: string;
@@ -1284,6 +1285,7 @@ function ColleagueGroup({
 export function EmployeeTodayClient({
   cashMetadataFirstEnabled = true,
   payrollEnabled = false,
+  payrollPaidHistory = false,
   user,
   today: initialToday,
   initialScheduleMonth,
@@ -5441,7 +5443,7 @@ export function EmployeeTodayClient({
 
           {!mobileNavigation && activeTab !== 'payroll' && <EmployeeActionReminder view={activeTab === 'day' && showShiftControl ? 'actual-day' : activeTab} onOpen={() => setActiveTab('day')} />}
 
-          {activeTab === 'payroll' && <PersonalPayrollClient currentMonth={today.slice(0, 7)} embedded onOpenReminder={() => setActiveTab('day')} />}
+          {activeTab === 'payroll' && <PersonalPayrollClient currentMonth={today.slice(0, 7)} paidHistory={payrollPaidHistory} embedded onOpenReminder={() => setActiveTab('day')} />}
 
           {activeTab === 'day' && (
             <div className={cn('pwa-review-day space-y-3', showCloseResolution && 'pwa-review-day-closing', !workDay && !unfinished && 'pwa-day-before-start')}>

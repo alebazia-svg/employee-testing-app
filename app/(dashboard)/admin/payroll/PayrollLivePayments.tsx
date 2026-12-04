@@ -101,7 +101,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
   const balanceFor = (name: string, value: ReturnType<typeof paymentCardSummary>) => {
     if (showPlan) return { ...remainingMonthlyPayment(plansByEmployee.get(name)), kind: 'plan' };
     const approved = activeAccruals?.find(row => row.name === name && row.approvedAccrual);
-    const remaining = approved ? verifiedHistoricalPayrollRemainingMinor(value, approved) : null;
+    const remaining = approved && plan ? verifiedHistoricalPayrollRemainingMinor(value, approved, plan.period) : null;
     return remaining === null ? paymentBalance(name, value) : { amount: remaining / 100, kind: 'balance', reason: '' };
   };
   const statementRows = paymentRows.map(row => {
@@ -119,7 +119,9 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     : statementRows.length ? completeSettlementTotal(statementRows.map(row => ({
       ...currentPayrollSettlement(row.name, row.value), remaining: row.remaining.amount,
     })), 'remaining') : null;
-  const balanceLabel = showPlan && plan.toDate ? 'К выдаче по начисленному' : showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
+  const balanceLabel = showPlan && plan.toDate
+    ? plans.some(row => row.plan.firstByAgreement) ? 'К выдаче по текущим данным' : 'К выдаче по начисленному'
+    : showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
   const balanceShown = monthlyRemaining !== null ? money(monthlyRemaining) : 'Сумма недоступна';
   const showPaymentPlan = showPlan ? <PayrollMonthlyPlan {...plan}
     plans={plans} onEmployee={onEmployee} sourceError={read.error} evidence={planEvidence} /> : null;

@@ -11,6 +11,7 @@ export type UpcomingPaymentRow = {
   overpaid?: number;
   paidAmount?: number;
   fromOneC?: boolean;
+  byAgreement?: boolean;
   forecast?: boolean;
   scheduledSalary?: number;
   onOpen?: () => void;
@@ -53,12 +54,13 @@ function MonthlyPaymentTable({ dates, employees, toDate }: { dates: PaymentDate[
                   {row.overpaid !== undefined && row.overpaid > 0 && <span className="inline-block whitespace-nowrap text-xs font-medium text-amber-900">Сверх расчёта {money(row.overpaid)}</span>}
                   {row.forecast && <span className="block text-xs text-slate-600">После выплаты 16-го</span>}
                   {row.scheduledSalary && <span className="block text-xs text-slate-600">Оклад по графику {money(row.scheduledSalary)}</span>}
+                  {row.byAgreement && <span className="block text-xs text-slate-600">По договорённости</span>}
                 </>}
           </td>)}
         </tr>;
       })}</tbody>
       <tfoot className="border-t bg-[#faf3ed] tabular-nums">
-        <tr><th scope="row" className="px-3 py-2 text-left">{toDate ? 'Итого по начисленному' : 'Итого к выдаче'}</th>{dates.map(date => {
+        <tr><th scope="row" className="px-3 py-2 text-left">{toDate && !dates.some(date => date.rows.some(row => row.byAgreement)) ? 'Итого по начисленному' : 'Итого к выдаче'}</th>{dates.map(date => {
           const known = date.rows.filter(row => row.amount !== null);
           const unresolved = date.rows.length - known.length;
           return <td key={date.label} data-payment-date={date.next ? 'next' : undefined} className="px-3 py-2 text-right">

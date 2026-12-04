@@ -1,7 +1,8 @@
 import type { PayrollRequiredAction } from './employee-payroll-access';
 import type { EmployeeEarning } from './employee-payroll-estimate';
 
-export type EmployeePayrollView = { month: string; state: 'unavailable' | 'current_estimate' | 'confirmed' | 'requires_action'; action?: PayrollRequiredAction; daysUnmarked?: boolean; estimatedAccrued?: number; earnings?: EmployeeEarning[]; savedAdvance?: number | null; verifiedThrough?: string; accrued?: number; paid?: number | null; remaining?: number | null; creditedFromEarlier?: number; sourceFallback?: boolean; checkedAt?: string };
+export type EmployeePayrollReceipt = { date: string; amount: number; advance: boolean };
+export type EmployeePayrollView = { month: string; state: 'unavailable' | 'current_estimate' | 'confirmed' | 'requires_action'; action?: PayrollRequiredAction; daysUnmarked?: boolean; estimatedAccrued?: number; earnings?: EmployeeEarning[]; savedAdvance?: number | null; verifiedThrough?: string; accrued?: number; paid?: number | null; remaining?: number | null; creditedFromEarlier?: number; sourceFallback?: boolean; checkedAt?: string; receipts?: EmployeePayrollReceipt[] };
 
 // A refresh failure belongs in the existing ADMIN operation audit. It must
 // not alarm an employee who already has a usable, dated salary projection.
@@ -19,6 +20,9 @@ export function validEmployeePayrollView(value: unknown, month: string): value i
   if (row.daysUnmarked !== undefined && (row.daysUnmarked !== true || row.state !== 'current_estimate'
     || !Array.isArray(row.earnings) || row.earnings.some(item => !item || item.label === 'Выходы'))) return false;
   if (row.sourceFallback !== undefined && typeof row.sourceFallback !== 'boolean') return false;
+  if (row.receipts !== undefined && (row.state !== 'confirmed' || !amount(row.paid) || !Array.isArray(row.receipts)
+    || !row.receipts.every(receipt => receipt && /^20\d{2}-\d{2}-\d{2}$/.test(receipt.date) && amount(receipt.amount) && typeof receipt.advance === 'boolean')
+    || row.receipts.reduce((sum, receipt) => sum + Math.round(receipt.amount * 100), 0) !== Math.round(row.paid! * 100))) return false;
   if (row.sourceFallback && (row.state === 'current_estimate'
     ? !/^20\d{2}-\d{2}-\d{2}$/.test(row.verifiedThrough ?? '') || !row.verifiedThrough?.startsWith(`${month}-`)
     : !row.checkedAt || !Number.isFinite(Date.parse(row.checkedAt)))) return false;
@@ -44,6 +48,9 @@ export function employeePayrollMonths(current: string) {
   const previous = new Date(`${current}-01T12:00:00Z`);
   previous.setUTCMonth(previous.getUTCMonth() - 1);
   return [current, previous.toISOString().slice(0, 7)];
+}
+export function employeePaidPayrollMonths(current: string) {
+  return employeePayrollMonths(employeePayrollMonths(current)[1]);
 }
 // One sleeping timer, bounded below the browser's maximum timeout. No polling
 // requests; rollover is also rechecked on foreground/focus.

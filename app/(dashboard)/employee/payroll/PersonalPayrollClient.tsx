@@ -3,17 +3,18 @@ import Link from 'next/link';
 import { EmployeeNavigation } from '@/components/EmployeeNavigation';
 import { useEmployeePreview } from '@/components/EmployeePreviewProvider';
 import { useEffect, useRef, useState } from 'react';
-import { employeePayrollErrorNotice, employeePayrollMonths, type EmployeePayrollView as Salary } from '@/lib/employee-payroll-view';
+import { employeePaidPayrollMonths, employeePayrollErrorNotice, employeePayrollMonths, type EmployeePayrollView as Salary } from '@/lib/employee-payroll-view';
 import { EmployeePayrollAccessError, loadEmployeePayroll } from '@/lib/employee-payroll-load';
 import { useEmployeePayrollMonth } from '@/components/useEmployeePayrollMonth';
 import { useEmployeePayrollSnapshots } from '@/components/EmployeePayrollSnapshots';
 import { EmployeeActionReminder } from '@/components/workday/EmployeeActionReminder';
 import { beginEmployeeOperation, useEmployeePeriodView } from '@/components/EmployeeOperationAudit';
+import { PersonalPaidPayroll } from './PersonalPaidPayroll';
 
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
 const monthTitle = (period: string) => new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${period}-01T12:00:00Z`));
 
-export function PersonalPayrollClient({ currentMonth, initialSalary = null, embedded = false, onOpenReminder }: { currentMonth: string; initialSalary?: Salary | null; embedded?: boolean; onOpenReminder?: () => void }) {
+export function PersonalPayrollClient({ currentMonth, initialSalary = null, embedded = false, onOpenReminder, paidHistory = false }: { currentMonth: string; initialSalary?: Salary | null; embedded?: boolean; onOpenReminder?: () => void; paidHistory?: boolean }) {
   const preview = useEmployeePreview();
   const request = preview?.request ?? fetch;
   const actionHref = (href:string) => {
@@ -24,9 +25,12 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
     return preview.href('/employee');
   };
   const activeMonth = useEmployeePayrollMonth(currentMonth);
-  const months = employeePayrollMonths(activeMonth);
+  const months = paidHistory ? employeePaidPayrollMonths(activeMonth) : employeePayrollMonths(activeMonth);
+  const [lastClosed, setLastClosed] = useState<{ current: string; month: string } | null>(null);
+  const defaultMonth = paidHistory && lastClosed?.current === activeMonth ? lastClosed.month : months[0];
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
-  const month = selectedMonth && months.includes(selectedMonth) ? selectedMonth : activeMonth;
+  const automaticallySelectPaidMonth = paidHistory && selectedMonth === null;
+  const month = selectedMonth && months.includes(selectedMonth) ? selectedMonth : defaultMonth;
   useEmployeePeriodView('payroll_view', month);
   const store = useEmployeePayrollSnapshots();
   const remember = store?.remember, clear = store?.clear;
@@ -53,10 +57,18 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
     void loadEmployeePayroll({ month, request, signal: controller.signal, hasSaved: !!salary && salary.state !== 'requires_action',
       onStored: result => { setSalary(result); remember?.(result, months); },
     })
-      .then(result => {
+      .then(async result => {
         if (controller.signal.aborted) return;
         setSalary(result); remember?.(result, months);
         finishAudit(result.state === 'unavailable' ? 'failed' : 'completed', result.state === 'unavailable' ? 'unavailable' : undefined);
+        if (automaticallySelectPaidMonth && month === months[0] && result.remaining !== 0) {
+          const previous = await loadEmployeePayroll({ month: months[1], request, signal: controller.signal, hasSaved: false, onStored: () => {} })
+            .catch(() => null);
+          if (!controller.signal.aborted && previous?.state === 'confirmed' && previous.remaining === 0) {
+            setSalary(previous); remember?.(previous, months);
+            setLastClosed({ current: activeMonth, month: previous.month });
+          }
+        }
       }).catch(cause => { if (!controller.signal.aborted) {
         if (cause instanceof EmployeePayrollAccessError) { clear?.(); setSalary(null); }
         finishAudit('failed', navigator.onLine ? 'request' : 'network');
@@ -64,9 +76,12 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
       } })
       .finally(() => { if (!controller.signal.aborted) setUpdating(false); });
     return () => controller.abort();
-  }, [month, refresh, request, remember, clear, activeMonth, embedded]);
+  }, [month, refresh, request, remember, clear, activeMonth, embedded, automaticallySelectPaidMonth]);
   useEffect(() => {
-    const onVisible = () => { if (document.visibilityState === 'visible' && Date.now() - lastStarted.current >= 30000) setRefresh(value => value + 1); };
+    const onVisible = () => { if (document.visibilityState === 'visible' && Date.now() - lastStarted.current >= 30000) {
+      if (paidHistory) setLastClosed(null);
+      setRefresh(value => value + 1);
+    } };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('pageshow', onVisible);
     window.addEventListener('focus', onVisible);
@@ -75,11 +90,11 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
       window.removeEventListener('pageshow', onVisible);
       window.removeEventListener('focus', onVisible);
     };
-  }, []);
+  }, [paidHistory]);
   return <div className='salary-content personal-payroll-content'>
     <EmployeeActionReminder view='payroll' onOpen={onOpenReminder} />
     <div className='salary-heading'><h1>Моя зарплата</h1><label className='salary-month-picker'>
-      <span className='sr-only'>Месяц зарплаты</span><select value={month} onChange={event => { setError(''); setSelectedMonth(event.target.value === activeMonth ? null : event.target.value); }} className='min-h-11 max-w-[190px] rounded-xl border border-[#e5e2da] bg-transparent px-2 font-semibold'>
+      <span className='sr-only'>Месяц зарплаты</span><select value={month} onChange={event => { setError(''); setSelectedMonth(paidHistory ? event.target.value : event.target.value === activeMonth ? null : event.target.value); }} className='min-h-11 max-w-[190px] rounded-xl border border-[#e5e2da] bg-transparent px-2 font-semibold'>
         {months.map(period => <option key={period} value={period}>{monthTitle(period)}</option>)}
       </select>
     </label></div>
@@ -88,6 +103,7 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
       {!salary ? !error && <p className='py-8 text-base'>Обновляем расчёт…</p>
         : salary.state === 'requires_action' ? <section className='salary-breakdown rounded-[22px] border border-[#e5e2da] bg-white p-5'><h2 className='text-xl font-bold'>{salary.action!.title}</h2><p className='my-4 text-base leading-relaxed text-[#60636a]'>{salary.action!.message}</p><Link href={actionHref(salary.action!.href)} onClick={() => { if (salary.action?.kind === 'start' || salary.action?.kind === 'finish') onOpenReminder?.(); }} className='flex min-h-[50px] items-center justify-center rounded-[14px] bg-[#272b30] px-4 font-semibold text-white'>{salary.action!.label}</Link></section>
         : salary.state === 'unavailable' ? !errorNotice && <div className='salary-hero pwa-review-task'><p>Расчёт временно недоступен.</p></div>
+        : paidHistory && salary.state === 'confirmed' && salary.receipts ? <PersonalPaidPayroll salary={salary} />
         : salary.state === 'current_estimate' ? <div className='space-y-3'>
           <section aria-label='Начисленная зарплата' className='relative overflow-hidden rounded-[24px] border border-[#e4ddd3] bg-gradient-to-br from-[#ffffff] via-[#faf7f2] to-[#f2e9df] px-5 pb-5 pt-5 text-[#252c30] shadow-[0_8px_24px_rgba(74,55,40,0.08)]'>
             <p className='text-sm font-semibold text-[#67645f]'>Начислено за месяц</p>

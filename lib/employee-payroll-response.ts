@@ -5,13 +5,55 @@ import { prisma } from '@/lib/prisma';
 import { readEmployeePayroll } from '@/lib/employee-payroll-read';
 import { readStoredPersonalCurrentPayroll } from '@/lib/payroll-current-store';
 import { bindPersonalPayrollHistory, projectPersonalSettlement } from '@/lib/employee-payroll-history';
-import { readPersonalPayrollSettlementSource } from '@/lib/payroll-settlement-source';
+import { readPayrollSettlementSource, readPersonalPayrollSettlementSource } from '@/lib/payroll-settlement-source';
 import { getPrivatePayrollBinding } from '@/lib/payroll-current-read';
 import { payrollFeatureState } from '@/lib/payroll-features';
+import { employeePaidPayrollMonths, employeePayrollMonthAt } from '@/lib/employee-payroll-view';
+import { hasMuhamedPaidPayroll, muhamedPaidPayrollView } from '@/lib/muhamed-paid-payroll';
+import { MUHAMED_NOVEMBER_ACCRUAL } from '@/lib/payroll-muhamed-schedule';
+import { createPersonalPayrollSourceCache } from '@/lib/payroll-personal-source-cache';
 
 
 const directorySelect = { id: true, name: true, role: true, department: true, isActive: true, payrollName: true,
   payrollSalaryType: true, payrollReportGroup: true, payrollFixedSalary: true, payrollRuleFrom: true, payrollRuleThrough: true } as const;
+
+const readMuhamedPayoutSource = createPersonalPayrollSourceCache(
+  (period, today) => readPayrollSettlementSource(period, today, false, false, true), Date.now, employeePaidPayrollMonths);
+
+async function readMuhamedPayoutHistory(viewer: PayrollViewer, query: URLSearchParams, storedOnly: boolean, headers: Record<string, string>) {
+  const now = new Date();
+  const periods = employeePaidPayrollMonths(employeePayrollMonthAt(now));
+  const period = query.get('month') ?? periods[0];
+  if (query.getAll('month').length > 1 || [...query.keys()].some(key => key !== 'month') || !periods.includes(period)) {
+    return Response.json({ error: 'Выберите месяц в истории выплат.' }, { status: 400, headers });
+  }
+  const unavailable = { month: period, state: 'unavailable' };
+  try {
+    const [users, runs] = await Promise.all([
+      prisma.user.findMany({ select: directorySelect }),
+      prisma.payrollRun.findMany({ where: { status: 'FINAL', period: { periodKey: period } }, take: 2,
+        select: { status: true, period: { select: { periodKey: true } }, employeeResults: {
+          where: { employeeName: viewer.payrollName! }, select: { userId: true, employeeName: true, grossPay: true, advance: true },
+        } } }),
+    ]);
+    if (getPrivatePayrollBinding(users, viewer.id) !== viewer.payrollName?.trim()) {
+      return Response.json({ error: 'Личный расчёт недоступен.' }, { status: 403, headers });
+    }
+    const bound = runs.length === 1 ? bindPersonalPayrollHistory(runs[0], users, viewer.id) : null;
+    // These two agreements were confirmed before the split schedule began.
+    const agreedHistorical = period === '2026-10' ? 24_000 : period === '2026-11' ? MUHAMED_NOVEMBER_ACCRUAL : null;
+    const accrued = bound?.run.employeeResults[0].grossPay ?? (runs.length === 0 || runs.length === 1 && !runs[0].employeeResults.length ? agreedHistorical : null);
+    if (accrued === null) return Response.json(unavailable, { headers });
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(now);
+    const snapshot = await readMuhamedPayoutSource(period, today, storedOnly);
+    if (!snapshot) return Response.json(unavailable, { headers });
+    const view = muhamedPaidPayrollView(period, accrued, snapshot.source.cash, snapshot.source.ledger, snapshot.source.previousMonth);
+    return Response.json(view.state === 'confirmed' && snapshot.sourceFallback
+      ? { ...view, sourceFallback: true, checkedAt: snapshot.checkedAt } : view, { headers });
+  } catch {
+    return Response.json({ error: 'Не удалось загрузить историю выплат.' }, { status: 503, headers });
+  }
+}
 
 export async function employeePayrollResponse(viewer: PayrollViewer | null, query: URLSearchParams, storedOnly = false) {
   const headers = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
@@ -26,6 +68,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
   if (!payrollFeatureState().employeeEnabled) {
     return Response.json({ error: 'Раздел недоступен.' }, { status: 404, headers });
   }
+  if (viewer && hasMuhamedPaidPayroll(viewer)) return readMuhamedPayoutHistory(viewer, query, storedOnly, headers);
   let historicalName: string | null = null;
   const result = await readEmployeePayroll(viewer, query, {
     currentPeriod: () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit' }).format(new Date()),

@@ -1,6 +1,6 @@
 import { payrollDisplayName } from '@/lib/payroll-display-name';
 import { isDianaPercentOnly } from '@/lib/payroll-calculation-engine';
-import { buildEmployeePaymentPlan, displayedPayrollPayout, monthlyPayrollRemainingMinor, nextPayrollDate, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
+import { buildEmployeePaymentPlan, monthlyPayrollRemainingMinor, nextPayrollDate, payrollPayoutForSlot, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { PayrollUpcomingPayments, type UpcomingPaymentRow } from './PayrollUpcomingPayments';
 
@@ -13,18 +13,12 @@ type PlanEvidence = {
   documentsFor: (name: string) => Pick<PayrollPlanInput, 'documents' | 'allocatedAmounts' | 'assignments' | 'allocationIssues' | 'reconciliationIssue' | 'postedFirstPayout' | 'postedInstallments'>;
 };
 
-type EmployeePlan = ReturnType<typeof buildEmployeePaymentPlan>;
-type MonthlySlot = 'first' | 'second' | 'other';
 const paidOnDate = { first: 'firstPaid', second: 'secondPaid', other: 'otherDatePaid' } as const;
 
 export function buildMonthlyPaymentPlans(accruals: Accrual[], period: string, evidence: PlanEvidence) {
   return accruals.map(row => ({ name: row.name, midMonthOnly: row.midMonthOnly, scheduledSalary: row.scheduledSalary, plan: buildEmployeePaymentPlan({
     ...row, ...evidence.documentsFor(row.name),
   }, period, evidence.agreement, evidence.asOf) }));
-}
-
-function amountForSlot(plan: EmployeePlan, slot: MonthlySlot) {
-  return displayedPayrollPayout(plan.reasons.length ? null : plan.remaining[slot], plan.fromOneC[slot]);
 }
 
 export function remainingMonthlyPayment(row: ReturnType<typeof buildMonthlyPaymentPlans>[number] | undefined) {
@@ -81,7 +75,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     const rows = plans.flatMap(({ name, plan, midMonthOnly, scheduledSalary }) => {
       if (midMonthOnly || !plan.display[key]) return [];
       const basis = key === 'first' ? plan.firstBasis : key === 'second' ? plan.secondBasis : plan.otherBasis;
-      const row = displayRow(name, amountForSlot(plan, key),
+      const row = displayRow(name, payrollPayoutForSlot(plan, key),
         plan.reasons.join(' · ') || basis, key === 'first' && plan.firstIsForecast, plan.fromOneC[key]);
       if (row.amount === null) return [row];
       const firstDisplayedDate = plan.display.first ? 'first' : plan.display.second ? 'second' : 'other';
@@ -90,6 +84,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
         ...row,
         overpaid: key === firstDisplayedDate ? plan.overpaid : undefined,
         paidAmount: paidAmount || undefined,
+        byAgreement: key === 'first' && plan.firstByAgreement,
         scheduledSalary: !plan.fromOneC[key] && scheduledSalary ? Math.round(scheduledSalary * 100) : undefined,
         basis: plan.fromOneC[key] ? paidAmount ? '' : 'Начисление по 1С'
           : row.basis,
@@ -103,7 +98,10 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     const issued = plans.reduce((sum, { plan, midMonthOnly }) => sum + (midMonthOnly ? 0 : plan[paidOnDate[key]]), 0);
     return [{ date, label: humanDay(date), separateSchedule: key === 'other', totalLabel, rows, issued }];
   });
-  const midMonth = plans.flatMap(({ name, plan }) => plan.midMonth ? [displayRow(name, displayedPayrollPayout(plan.midMonth.amount, false), plan.midMonth.basis)] : []);
+  const midMonth = plans.flatMap(({ name, plan }) => plan.midMonth ? [{
+    ...displayRow(name, payrollPayoutForSlot(plan, 'midMonth'), plan.midMonth.basis),
+    paidAmount: plan.midMonth.paid || undefined,
+  }] : []);
   const midMonthDates = midMonth.length ? [{ label: humanDay(`${period}-16`), caption: 'За выходы текущего месяца', wide: true,
     totalLabel: evidence.asOf < `${period}-16` ? 'По выходам на сегодня' : undefined, rows: midMonth }] : [];
   const nextPayment = dates.find(item => !item.separateSchedule && item.date >= evidence.asOf

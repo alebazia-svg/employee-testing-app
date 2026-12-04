@@ -26,7 +26,7 @@ import { isPayrollPeriodAvailable } from '@/lib/payroll-period-availability';
 import PayrollOverviewPreview from './PayrollOverviewPreview';
 import PayrollFinalOverview from './PayrollFinalOverview';
 import PayrollLivePayments from './PayrollLivePayments';
-import PayrollPaymentEvidence, { usePayrollPaymentEvidence, paymentCardSummary, type Evidence } from './PayrollPaymentEvidence';
+import PayrollPaymentEvidence, { PayrollMuhamedMonth, usePayrollPaymentEvidence, paymentCardSummary, type Evidence } from './PayrollPaymentEvidence';
 import { currentPayrollSettlement, completeSettlementTotal, type CurrentPayrollSettlement } from '@/lib/payroll-current-export';
 import { currentPayrollWorkspacePeriod, matchingFinalPayrollRun } from '@/lib/payroll-workspace';
 import { automaticPayrollApprovalIssues, automaticPayrollDisplayedTotal, payrollApprovalAcceptanceText, payrollApprovalReview } from '@/lib/payroll-automatic-approval';
@@ -4130,6 +4130,8 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     } as FullPayrollRow : (selectedManagerSource === 'oneC' ? oneCShadowCalculation?.shadowRows : fullPayrollRows)?.find((summary) => summary.manager === selectedManager) ?? null,
     [savedCardEmployee, fullPayrollRows, oneCShadowCalculation, selectedManager, selectedManagerSource],
   );
+  const showMuhamedMonth = liveWorkspace && selectedManagerPayroll?.manager === MUHAMED_DAY_NAME
+    && selectedPayrollPeriodKey >= MUHAMED_SPLIT_FROM;
   const selectedManagerClassification = savedCardEmployee && savedCardClassification ? savedCardClassification : selectedManagerSource === 'oneC' && oneCShadowCalculation
     ? oneCDetailPeriodKey === selectedPayrollPeriodKey && oneCDetailEmployeeName === selectedManager && oneCDetailClassification
       ? oneCDetailClassification
@@ -7835,7 +7837,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                     <div className='min-w-0'>
                       <h2 className='break-words text-[22px] font-bold leading-tight text-slate-900'>{payrollDisplayName(selectedManagerPayroll.manager, selectedPayrollPeriodKey)}</h2>
                       <p className='mt-1 text-sm text-slate-500'>{months[Number(month)]} {year} · {getPayrollWorkbookGroup(selectedManagerPayroll.salaryType)} · {selectedManagerPayroll.position}</p>
-                      {selectedManagerSource === 'oneC' && (
+                      {selectedManagerSource === 'oneC' && !showMuhamedMonth && (
                         <p className='mt-2 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800'>{selectedManagerPayroll.salaryType === 'purchase_daily' ? selectedPayrollPeriodKey >= '2026-11' && !selectedManagerPayroll.managementAdjustment ? 'Начислено за отработанные дни' : 'Согласованное начисление за месяц' : 'Автоматический расчёт по данным 1С'}</p>
                       )}
                       {savedCardEmployee && <p className='mt-2 text-xs text-slate-500'>Утверждённая ведомость №{savedCardRun?.runNumber}</p>}
@@ -7868,7 +7870,12 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                       </button>
                     </div>
                     </div>
-                    <div className='mt-4 grid gap-2 sm:grid-cols-2'>
+                    {showMuhamedMonth ? <>
+                      {testEnvironment && <p className='mt-4 text-xs text-amber-800'>Тестовый экран · не для выдачи зарплаты</p>}
+                      <PayrollMuhamedMonth periodKey={selectedPayrollPeriodKey} plan={managerPaymentPlan}
+                        workedDays={selectedManagerPayroll.workedDays} through={paymentPlan.through}
+                        read={paymentRead} summary={livePaymentSummary} />
+                    </> : <div className='mt-4 grid gap-2 sm:grid-cols-2'>
                       {testEnvironment && <p className='col-span-full text-xs text-amber-800'>Тестовый экран · не для выдачи зарплаты</p>}
                       <div className='rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3'>
                         <p className='text-xs font-bold uppercase tracking-wide text-emerald-700'>{settlementRows ? 'Начислено за месяц' : 'Начислено'}</p>
@@ -7891,7 +7898,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                         {settlementRows && selectedSettlement && <p className='text-xs text-slate-600'>{selectedSettlement.remaining === 0 ? 'По 1С всё выплачено' : 'По 1С, включая прошлые месяцы'}</p>}
                         {settlementRows && selectedSettlement?.accrual !== undefined && <p className='mt-1 text-xs text-slate-600'>{selectedSettlementRemainder === null ? 'Начисление изменилось: требуется повторная сверка.' : 'За подтверждённые 12–16 октября. Месяц ещё не закрыт.'}</p>}
                       </div>
-                    </div>
+                    </div>}
                   </div>
 
                   {modernManagerCard && <div className='admin-section-tabs mb-3' role='tablist' aria-label='Разделы карточки сотрудника'>
@@ -7904,7 +7911,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                     periodKey={selectedPayrollPeriodKey} employee={selectedManagerPayroll.manager}
                     read={paymentRead}
                     plan={managerPaymentPlan}
-                    names={savedCardRun ? savedCardRun.employeeResults.map(row => row.employeeName) : (selectedManagerSource === 'oneC' ? oneCShadowCalculation?.shadowRows ?? [] : fullPayrollRows).map(row => row.manager)}
+                    names={showMuhamedMonth ? paymentNames : savedCardRun ? savedCardRun.employeeResults.map(row => row.employeeName) : (selectedManagerSource === 'oneC' ? oneCShadowCalculation?.shadowRows ?? [] : fullPayrollRows).map(row => row.manager)}
                   />}
                   <div className={modernManagerCard && managerCardTab === 'payments' ? 'hidden' : 'grid gap-5'}>
                     {!savedCardRun && isAttendancePreviewPeriodCurrent && attendancePreview?.attendanceSources
