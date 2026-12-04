@@ -12,6 +12,7 @@ import type { ArchivedPayrollRow, PayrollSettlementEvidence } from './payroll-se
 import { readZalinaAgreement, ZALINA_AGREEMENT_NAME } from './payroll-zalina-agreement';
 import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, isApprovedFilmRecipientPair, isConfirmedFilmLegacyRecipient,
   isFilmPersonalName, roundFilmNovemberAdvanceMinor } from './payroll-trainee';
+import { resolveTimurNovemberPosting, timurNovemberPostedDebt } from './payroll-timur-settlement';
 
 // Legacy FINAL rows lack userId. An explicit, unique ADMIN payrollName owns a
 // named person's history; shared/reused trainee labels never grant access.
@@ -71,7 +72,7 @@ function earlierPayrollCreditMinor(period: string, name: string, ref: string, ca
 
 export type PersonalSettlement = { accrued: number; paid: number | null; remaining: number | null;
   paymentBasis?: 'statement'; creditedFromEarlier?: number; creditedToNextMonth?: number; confirmedAdvanceDebt?: number;
-  sourceFallback?: boolean; checkedAt?: string };
+  remainingAdvanceDebt?: number; sourceFallback?: boolean; checkedAt?: string };
 
 type ApprovedDebtPlan = Pick<PayrollPlanInput, 'name' | 'grossPay' | 'salaryType' | 'dayPay' | 'advance' | 'fixedDeduction' | 'partnerPaidAmount'>;
 
@@ -97,7 +98,7 @@ function confirmedAdvanceDebt(period: string, ref: string, cash: PayrollCashRead
 }
 
 function projectFilmSettlement(period: string, cash: PayrollCashRead, ledger: PayrollLedgerRead, accrued: number,
-  grossPay: number, novemberCredit?: number): PersonalSettlement {
+  grossPay: number, novemberCredit?: number, novemberAccruedMinor?: number): PersonalSettlement {
   const pending = { accrued, paid: null, remaining: null };
   const rows = [...ledger.employees, ...cash.documents];
   const identified = (row: typeof rows[number]) => isConfirmedFilmLegacyRecipient(row) || isFilmPersonalName(row.employeeName);
@@ -105,7 +106,13 @@ function projectFilmSettlement(period: string, cash: PayrollCashRead, ledger: Pa
   const refs = [...new Set(matched.map(row => row.employeeRef.toLowerCase()))];
   if (!refs.length || (refs.length > 1 && !isApprovedFilmRecipientPair(matched, period))
     || rows.some(row => refs.includes(row.employeeRef.toLowerCase()) && !identified(row))) return pending;
-  const reconciled = reconcilePayrollPayments(FILM_TRAINEE_NAME, refs, cash, ledger, undefined,
+  const approvedMinor = Math.round(grossPay * 100);
+  const priorApproved = period === FILM_PERSONAL_FROM ? approvedMinor : novemberAccruedMinor;
+  const resolvedLedger = priorApproved ? resolveTimurNovemberPosting(ledger, refs, priorApproved) : ledger;
+  const postedDebt = period === FILM_PERSONAL_FROM ? timurNovemberPostedDebt(cash, resolvedLedger, refs, approvedMinor) : null;
+  if (postedDebt) return { accrued, paid: postedDebt.paidMinor / 100, remaining: 0, paymentBasis: 'statement',
+    ...(postedDebt.debtMinor ? { creditedToNextMonth: postedDebt.debtMinor / 100 } : {}) };
+  const reconciled = reconcilePayrollPayments(FILM_TRAINEE_NAME, refs, cash, resolvedLedger, undefined,
     { approvedAccrual: { period, amountMinor: Math.round(grossPay * 100) }, approvedRecipientPair: refs.length === 2 });
   if (!reconciled.complete) return pending;
   const paidMinor = cash.documents.reduce((sum, document) => sum + (reconciled.parts.get(document.key)?.period === period
@@ -119,9 +126,11 @@ function projectFilmSettlement(period: string, cash: PayrollCashRead, ledger: Pa
   const transferred = roundFilmNovemberAdvanceMinor(FILM_TRAINEE_NAME, period, overpayment);
   if (balance < 0 && (period !== FILM_PERSONAL_FROM || transferred !== -balance || advancesMinor < overpayment)) return pending;
   // When December closes, keep the same verified November advance in history.
-  const credit = period === FILM_NOVEMBER_CREDIT_PERIOD ? Math.min(Math.max(0, balance), Math.round((novemberCredit ?? 0) * 100)) : 0;
+  const previousDebt = period === FILM_NOVEMBER_CREDIT_PERIOD ? Math.round((novemberCredit ?? 0) * 100) : 0;
+  const credit = Math.min(Math.max(0, balance), previousDebt);
   return { accrued, paid: paidMinor / 100, remaining: Math.max(0, balance - credit) / 100,
     ...(credit > 0 ? { creditedFromEarlier: credit / 100 } : {}),
+    ...(previousDebt > credit ? { remainingAdvanceDebt: (previousDebt - credit) / 100 } : {}),
     ...(balance < 0 ? { creditedToNextMonth: transferred / 100 } : {}) };
 }
 
@@ -164,10 +173,11 @@ export function projectPersonalPayrollStatement(evidence: PayrollSettlementEvide
 }
 
 export function projectPersonalSettlement(period: string, name: string, cash: PayrollCashRead, ledger: PayrollLedgerRead,
-  finalAccrued?: number, options?: { grossPay: number; novemberCredit?: number; approvedDebtPlan?: ApprovedDebtPlan }): PersonalSettlement | null {
+  finalAccrued?: number, options?: { grossPay: number; novemberCredit?: number; novemberAccruedMinor?: number;
+    approvedDebtPlan?: ApprovedDebtPlan }): PersonalSettlement | null {
   if (cash.dateFrom > `${period}-01` || ledger.dateFrom > `${period}-01` || cash.dateTo !== ledger.dateTo) return null;
   if (name === FILM_TRAINEE_NAME && period >= FILM_PERSONAL_FROM && finalAccrued !== undefined && options) {
-    return projectFilmSettlement(period, cash, ledger, finalAccrued, options.grossPay, options.novemberCredit);
+    return projectFilmSettlement(period, cash, ledger, finalAccrued, options.grossPay, options.novemberCredit, options.novemberAccruedMinor);
   }
   // Strict personal identity, not the ADMIN's broader reviewed alias resolver.
   const samePerson = (value: string) => samePersonalPayrollName(value, name);

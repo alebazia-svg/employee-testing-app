@@ -248,7 +248,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
                     : 'font-medium underline-offset-2 hover:underline'}`}>
                   {actionLabel}{compactReconciliation && <span aria-hidden='true'>›</span>}
                 </button>}
-              {remaining !== null && priorCreditMinor ? <p className='text-xs font-normal text-slate-600'>Аванс из прошлого месяца {money(priorCreditMinor / 100)}</p> : null}
+              {priorCreditMinor ? <p className='text-xs font-normal text-slate-600'>Аванс из прошлого месяца {money(priorCreditMinor / 100)}</p> : null}
             </td>
           </tr>;
         })}</tbody><tfoot className='border-t-2 border-slate-200 bg-slate-50 font-semibold tabular-nums'><tr>

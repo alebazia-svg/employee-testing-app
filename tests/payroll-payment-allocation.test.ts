@@ -7,6 +7,8 @@ import { buildEmployeePaymentPlan, monthlyPayrollRemainingMinor, payrollPayoutFo
 import { paymentCardSummary, payrollPlanSource, type Evidence } from '../lib/payroll-payment-summary';
 import { FILM_TRAINEE_NAME } from '../lib/payroll-trainee';
 import { inspectPayrollSettlement } from '../lib/payroll-settlement-archive';
+import { projectPersonalSettlement } from '../lib/employee-payroll-history';
+import { validEmployeePayrollView } from '../lib/employee-payroll-view';
 
 type Payment = PayrollCashRead['documents'][number];
 type Movement = NonNullable<PayrollLedgerRead['allocationEvidence']>['movements'][number];
@@ -248,4 +250,59 @@ test('credits confirmed November excess once, without moving the receipt or chan
   assert.equal(archive.rows[0].remainingMinor, 0);
   assert.equal(archive.rows[0].priorCreditMinor, 190_000);
   assert.equal(archive.rows[0].paidMinor, 100_000);
+});
+
+test('Timur’s verified older balance and November excess are credited once, including with blank 1C comments', () => {
+  const name = FILM_TRAINEE_NAME;
+  const identity = { employeeRef: 'c5f81026-e36a-11f1-95c1-002590803daf', employeeName: 'Назранов Тимур' };
+  const opening = [{ employeeRef: identity.employeeRef, organizationRef: 'organization', signedMinor: 700_000 }];
+  const october = { ...payment('october', '2026-11-01', 64_800), ...identity };
+  const november = { ...payment('november', '2026-11-11', 58_000), ...identity };
+  const movements = [accrual('october-accrual:1', '2026-11-01', 64_800, 'Проценты за окт'), withdrawal(october), withdrawal(november)];
+  const day = '2026-12-04';
+  const cash = (dateFrom: string, dateTo: string, documents: Payment[]): PayrollCashRead => ({ dateFrom, dateTo, checkedAt, documents });
+  const ledger = (dateFrom: string, dateTo: string, rows: Movement[], balance = opening): PayrollLedgerRead => ({
+    dateFrom, dateTo, checkedAt, employees: [identity], movementCount: rows.length,
+    allocationEvidence: { opening: balance, movements: rows.map(row => ({ ...row, employeeRef: identity.employeeRef })) },
+  });
+  const prior = { name, grossPay: 56_084, dayPay: 0, fixedDeduction: 0, advance: 58_000, approvedAccrual: true };
+  const december = { ...prior, grossPay: 3_600, advance: 0, approvedAccrual: false, earnedToDate: true };
+  const nov = { cash: cash('2026-11-01', '2026-11-30', [october, november]), ledger: ledger('2026-11-01', '2026-11-30', movements) };
+  const fullCash = cash('2026-11-01', day, [october, november]);
+  const currentCash = cash('2026-12-01', day, []);
+  const initialDecember = [{ ...opening[0], signedMinor: 6_500_000 }];
+  for (const comment of ['ноябрь', '', 'Зарплата за ноябрь 2026']) {
+    const posting = accrual('november-accrual:1', '2026-12-01', 56_000, comment);
+    const decemberLedger = ledger('2026-12-01', day, [posting], initialDecember);
+    const source: Evidence = { periodKey: '2026-12', cash: currentCash, ledger: decemberLedger,
+      balance: { version: 1, checkedAt, asOf: day, rows: [{ ...identity, ...opening[0], signedMinor: 900_000 }] },
+      previousMonth: nov, timurNovemberAccrual: prior };
+    const summary = paymentCardSummary(source, name, [name], december);
+    assert.equal(summary?.priorCreditMinor, 900_000);
+    assert.equal(summary?.periodPaid, 0);
+    assert.equal(summary?.reconciliationComplete, true);
+    const planSource = payrollPlanSource(summary);
+    const plan = buildEmployeePaymentPlan({ ...december, ...planSource }, '2026-12', null, day);
+    assert.equal(monthlyPayrollRemainingMinor(plan), 0);
+    const larger = buildEmployeePaymentPlan({ ...december, ...planSource, grossPay: 30_000 }, '2026-12', null, day);
+    assert.equal(payrollPayoutForSlot(larger, 'first'), 600_000);
+    assert.equal(payrollPayoutForSlot(larger, 'second'), 1_500_000);
+    assert.equal(monthlyPayrollRemainingMinor(larger), 2_100_000);
+
+    const novemberView = projectPersonalSettlement('2026-11', name, fullCash,
+      ledger('2026-11-01', day, [...movements, posting]), 56_100, { grossPay: prior.grossPay });
+    assert.deepEqual(novemberView, { accrued: 56_100, paid: 58_000, remaining: 0, paymentBasis: 'statement', creditedToNextMonth: 9_000 });
+    assert.ok(validEmployeePayrollView({ ...novemberView, month: '2026-11', state: 'confirmed' }, '2026-11'));
+    const finalDecember = projectPersonalSettlement('2026-12', name, currentCash, decemberLedger, 3_600,
+      { grossPay: 3_600, novemberCredit: 9_000, novemberAccruedMinor: 5_608_400 });
+    assert.deepEqual(finalDecember, { accrued: 3_600, paid: 0, remaining: 0, creditedFromEarlier: 3_600, remainingAdvanceDebt: 5_400 });
+    assert.ok(validEmployeePayrollView({ ...finalDecember, month: '2026-12', state: 'confirmed' }, '2026-12'));
+  }
+
+  for (const entries of [[accrual('unknown:1', '2026-12-01', 25_000, '')], [
+    accrual('first:1', '2026-12-01', 56_000, ''), accrual('duplicate:1', '2026-12-01', 56_000, '')]]) {
+    const unclear = projectPersonalSettlement('2026-11', name, fullCash, ledger('2026-11-01', day, [...movements, ...entries]),
+      56_100, { grossPay: prior.grossPay });
+    assert.equal(unclear?.creditedToNextMonth, undefined);
+  }
 });

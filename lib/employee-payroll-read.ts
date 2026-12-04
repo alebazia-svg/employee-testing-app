@@ -106,6 +106,7 @@ export async function readEmployeePayroll(
       ...(verifiedPayments && settlement!.paymentBasis ? { paymentBasis: settlement!.paymentBasis } : {}),
       ...(verifiedPayments && settlement!.creditedFromEarlier ? { creditedFromEarlier: settlement!.creditedFromEarlier } : {}),
       ...(verifiedPayments && settlement!.creditedToNextMonth ? { creditedToNextMonth: settlement!.creditedToNextMonth } : {}),
+      ...(verifiedPayments && settlement!.remainingAdvanceDebt ? { remainingAdvanceDebt: settlement!.remainingAdvanceDebt } : {}),
       ...(confirmedAdvanceDebt ? { confirmedAdvanceDebt } : {}),
       ...(settlement?.sourceFallback ? { sourceFallback: true, checkedAt: settlement.checkedAt } : {}),
     } };

@@ -5,6 +5,7 @@ import { payrollPostedAccrual, payrollPostedFirstPayout, type PayrollLedgerRead 
 import { oldestPayrollDebt } from './payroll-oldest-debt';
 import { FIRST_INFERRED_PAYROLL_PERIOD, reconcilePayrollPayments } from './payroll-payment-allocation';
 import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, roundFilmNovemberAdvanceMinor } from './payroll-trainee';
+import { resolveTimurNovemberPosting, timurNovemberPostedDebt } from './payroll-timur-settlement';
 
 type Accrual = Omit<PayrollPlanInput, 'documents'>;
 export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead;
@@ -25,12 +26,14 @@ function previousPayrollCredit(data: Evidence, employee: string, refs: readonly 
     documents: [...previous.cash.documents, ...data.cash.documents.filter(doc => doc.documentDate < nextCycle)] };
   const movements = [...previous.ledger.allocationEvidence.movements,
     ...data.ledger.allocationEvidence.movements.filter(row => row.date < nextCycle)];
-  const ledger = { ...data.ledger, dateFrom: previous.ledger.dateFrom, movementCount: movements.length,
-    allocationEvidence: { opening: previous.ledger.allocationEvidence.opening, movements } };
+  const approvedMinor = cashPayrollAccrualMinor(prior);
+  const ledger = resolveTimurNovemberPosting({ ...data.ledger, dateFrom: previous.ledger.dateFrom, movementCount: movements.length,
+    allocationEvidence: { opening: previous.ledger.allocationEvidence.opening, movements } }, refs, approvedMinor);
+  const postedDebt = timurNovemberPostedDebt(cash, ledger, refs, approvedMinor);
+  if (postedDebt) return postedDebt.debtMinor;
   const postedFirstPayout = payrollPostedFirstPayout(ledger, refs, period);
   const postedInstallments = inferPayrollPlanInstallments(prior, period, ledger, refs, postedFirstPayout);
   const accruedInOneC = payrollPostedAccrual(ledger, [...refs], period);
-  const approvedMinor = cashPayrollAccrualMinor(prior);
   const accruedMinor = Math.max(approvedMinor, Math.round((accruedInOneC ?? 0) * 100));
   // Resolve has already verified the single permitted pair of 1C recipients.
   const reconciled = reconcilePayrollPayments(employee, refs, cash, ledger, postedInstallments.matched,
@@ -53,11 +56,14 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   const identity = refs?.length === 1 ? refs[0] : refs;
   const balance = employeeSalaryBalance(data.balance, identity);
   if (!refs || !identity || !balance) return null;
+  const novemberPlan = data.periodKey === FILM_PERSONAL_FROM ? plan : data.timurNovemberAccrual;
+  const ledger = data.ledger && employee === FILM_TRAINEE_NAME && novemberPlan?.approvedAccrual
+    ? resolveTimurNovemberPosting(data.ledger, refs, cashPayrollAccrualMinor(novemberPlan)) : data.ledger;
   const currentDocuments = data.cash.documents.filter(d => d.identityConfirmed && refs.includes(d.employeeRef.toLowerCase()));
   const oldestDebt = refs.length === 1 ? oldestPayrollDebt(employee, refs[0], data.periodKey, data.ledger, data.cash, balance.remainingMinor) : null;
-  const postedFirstPayout = payrollPostedFirstPayout(data.ledger, refs, data.periodKey);
+  const postedFirstPayout = payrollPostedFirstPayout(ledger, refs, data.periodKey);
   const priorCreditMinor = previousPayrollCredit(data, employee, refs);
-  const postedInstallments = plan ? inferPayrollPlanInstallments(plan, data.periodKey, data.ledger, refs, postedFirstPayout, priorCreditMinor) : undefined;
+  const postedInstallments = plan ? inferPayrollPlanInstallments(plan, data.periodKey, ledger, refs, postedFirstPayout, priorCreditMinor) : undefined;
   const approvedAccrual = plan?.approvedAccrual ? { period: data.periodKey, amountMinor: cashPayrollAccrualMinor(plan) } : undefined;
   const previous = data.previousMonth;
   const previousParts = previous && reconcilePayrollPayments(employee, refs, previous.cash, previous.ledger,
@@ -69,7 +75,7 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   const previousAdvanceMinor = previousAdvances.reduce((sum, document) =>
     sum + Math.round((previousParts?.get(document.key)?.advance ?? 0) * 100), 0);
   const carriedAdvance = previousAdvanceMinor ? { period: data.periodKey, amountMinor: previousAdvanceMinor } : undefined;
-  const reconciliation = reconcilePayrollPayments(employee, refs, data.cash, data.ledger, postedInstallments?.matched,
+  const reconciliation = reconcilePayrollPayments(employee, refs, data.cash, ledger, postedInstallments?.matched,
     { approvedAccrual, carriedAdvance });
   const documents = [...previousAdvances, ...currentDocuments];
   const assignments = new Map(reconciliation.parts);
@@ -84,7 +90,7 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   // Do not assume the same meaning for later first-day postings.
   const firstPayoutIsMonthly = data.periodKey === '2026-11' && refs.length === 1
     && (employee === 'Даудова Татьяна' || employee === 'Тохов Астемир');
-  const accruedInOneC = payrollPostedAccrual(data.ledger, identity, data.periodKey, firstPayoutIsMonthly);
+  const accruedInOneC = payrollPostedAccrual(ledger, identity, data.periodKey, firstPayoutIsMonthly);
   const verifiedRemaining = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD && reconciliation.complete && accruedInOneC !== null
     ? Math.max(0, Math.round((accruedInOneC - periodPaid) * 100) - priorCreditMinor) / 100 : null;
   const reconciliationIssue = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD ? reconciliation.sourceIssue : undefined;
