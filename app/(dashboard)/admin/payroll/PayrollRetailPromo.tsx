@@ -38,7 +38,7 @@ export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough,
   const bonus = rows.reduce((sum, row) => sum + row.bonus, 0);
 
   return <details className='group overflow-hidden rounded-xl border border-[#dfc9b3] bg-white shadow-sm'>
-    <summary className='cursor-pointer list-none px-4 py-3 hover:bg-[#fffaf4] [&::-webkit-details-marker]:hidden'>
+    <summary className='cursor-pointer list-none px-4 py-3 [container-type:inline-size] hover:bg-[#fffaf4] [&::-webkit-details-marker]:hidden'>
       <span className='flex items-start justify-between gap-3'>
         <span className='flex min-w-0 items-start gap-2'>
           <span className='grid size-8 shrink-0 place-items-center rounded-lg bg-[#f4e9df] text-[#754725]'><Tag aria-hidden='true' className='size-4' /></span>
@@ -55,13 +55,13 @@ export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough,
           <ChevronDown aria-hidden='true' className='size-4 group-open:rotate-180' />
         </span>
       </span>
-      <span className='mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm'>
-        <span><small className='block text-slate-600'>{liveSales ? 'Продано с начала акции' : 'Продано по закрытым дням'}</small><strong>Стёкла: {totals.supglass} · зарядки: {totals.samsung60}</strong></span>
+      <span className='mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-sm [&>span]:row-span-2 [&>span]:grid [&>span]:[grid-template-rows:subgrid] [@container_(min-width:36rem)]:grid-cols-[minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,1.16fr)_minmax(0,1fr)]'>
+        <span><small className='block text-slate-600'>{liveSales ? 'Продано с начала акции' : 'Продано по закрытым дням'}</small><strong>Стёкла: {totals.supglass} · Зарядки: {totals.samsung60}</strong></span>
         <span><small className='block text-slate-600'>Сумма продаж</small><strong>{money(totals.revenue)}</strong></span>
         {snapshot && <span><small className='block text-slate-600'>Бонус учтён в зарплате</small><strong>{money(bonus)}</strong></span>}
         {activePending.length > 0 && <span className='text-[#754725]'><small className='block'>Бонус ожидает учёта</small><strong>{money(activePending.reduce((sum, row) => sum + row.amount, 0))}</strong></span>}
       </span>
-      {salesCoverage && <span className='mt-2 block text-xs text-slate-600'>
+      {salesCoverage && <span className='mt-2 block text-[11px] leading-4 text-slate-600'>
         Продажи 1С по {dayLabel(salesCoverage)} включительно
         {returns.length > 0 && ' · бонус с учётом возвратов'}
       </span>}
