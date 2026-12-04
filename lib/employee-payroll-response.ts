@@ -97,7 +97,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
   }
   if (viewer && hasMuhamedPaidPayroll(viewer)) return readMuhamedPayoutHistory(viewer, query, storedOnly, headers);
   let historicalFinal: { id: number; name: string; names: string[] } | null = null;
-  const verifiedNovemberCredit = async (userId: number, today: string): Promise<number | null> => {
+  const verifiedNovemberCredit = async (userId: number, today: string) => {
     const final = await dependencies.findFinal(FILM_PERSONAL_FROM, userId);
     const row = final?.employeeResults[0];
     if (!row || row.employeeName !== FILM_TRAINEE_NAME) return null;
@@ -110,7 +110,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
     if (!source) return null;
     const settlement = projectPersonalSettlement(FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, source.cash, source.ledger,
       roundEmployeeAccrued(row.grossPay), { grossPay: row.grossPay });
-    return settlement?.paid != null ? settlement.creditedToNextMonth ?? 0 : null;
+    return settlement?.paid != null ? { amount: settlement.creditedToNextMonth ?? 0, accruedMinor: Math.round(row.grossPay * 100) } : null;
   };
   const dependencies: EmployeePayrollDependencies = {
     currentPeriod: () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit' }).format(new Date()),
@@ -138,7 +138,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
         ? await verifiedNovemberCredit(userId, today) : undefined;
       if (credit === null) return null;
       const result = projectPersonalSettlement(period, name, snapshot.source.cash, snapshot.source.ledger, accrued,
-        { grossPay: row.grossPay, novemberCredit: credit, approvedDebtPlan: approved });
+        { grossPay: row.grossPay, novemberCredit: credit?.amount, novemberAccruedMinor: credit?.accruedMinor, approvedDebtPlan: approved });
       return result ? { ...result, ...(snapshot.sourceFallback ? { sourceFallback: true, checkedAt: snapshot.checkedAt } : {}) } : null;
     },
     findFinal: async (periodKey, userId) => {
@@ -178,13 +178,17 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
   };
   const result = await readEmployeePayroll(viewer, query, dependencies);
   if (viewer?.payrollName === FILM_TRAINEE_NAME && 'state' in result.body
-    && result.body.state === 'current_estimate' && result.body.month === FILM_NOVEMBER_CREDIT_PERIOD) {
+    && (result.body.state === 'current_estimate' || result.body.state === 'unavailable')
+    && result.body.month === FILM_NOVEMBER_CREDIT_PERIOD) {
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date());
     const credit = await verifiedNovemberCredit(viewer.id, today).catch(() => null);
-    if (credit) return Response.json({ ...result.body, creditedFromEarlier: credit }, { status: result.status, headers });
+    if (credit?.amount) return Response.json({ ...result.body, ...(result.body.state === 'current_estimate'
+      ? { creditedFromEarlier: credit.amount } : { remainingAdvanceDebt: credit.amount }) }, { status: result.status, headers });
     // On a cold opening, wait for the live calculation before showing a sum
     // whose confirmed prior advance may still need to be deducted.
-    if (storedOnly && credit === null) return Response.json({ month: result.body.month, state: 'unavailable' }, { headers });
+    if (result.body.state === 'current_estimate' && storedOnly && credit === null) {
+      return Response.json({ month: result.body.month, state: 'unavailable' }, { headers });
+    }
   }
   return Response.json(result.body, { status: result.status, headers });
 }

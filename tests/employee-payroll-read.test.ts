@@ -25,10 +25,11 @@ test('missing 1C evidence preserves approved FINAL accrual with unknown payments
 test('a statement reports cash separately from gross earnings and is accepted by the employee client', async () => {
   const settlement = { accrued: 66000, paid: 11000, remaining: 12000, paymentBasis: 'statement' as const };
   const { body } = await readEmployeePayroll(viewer, query(), { ...deps(), findSettlement: async () => settlement });
-  assert.deepEqual(body, { month: '2026-09', state: 'confirmed', ...settlement });
+  const expected = { month: '2026-09', state: 'confirmed', ...settlement };
+  assert.deepEqual(body, expected);
   assert.ok(validEmployeePayrollView(body, '2026-09'));
   for (const patch of [{ paymentBasis: undefined }, { remaining: null }, { creditedToNextMonth: 1500 }, { paid: -1 }]) {
-    assert.equal(validEmployeePayrollView({ ...body, ...patch }, '2026-09'), false);
+    assert.equal(validEmployeePayrollView({ ...expected, ...patch }, '2026-09'), false);
   }
 });
 test('authentication and role checks happen before any payroll read', async () => {
