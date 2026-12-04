@@ -3,24 +3,24 @@ import type { PayrollLedgerRead } from './payroll-one-c-ledger';
 import { employeePayrollMonthAt, employeePayrollMonths } from './employee-payroll-view';
 
 type Source = { cash: PayrollCashRead; ledger: PayrollLedgerRead };
-type Snapshot = { source: Source; sourceFallback: boolean; checkedAt: string };
+type Snapshot<T> = { source: T; sourceFallback: boolean; checkedAt: string };
 
 /** Two shared source months, never a per-employee cache or a browser database.
  * Retain validated evidence on an outage, and throttle retries without hiding
  * the evidence date. Authentication and personal projection remain outside. */
-export function createPersonalPayrollSourceCache(load: (period: string, today: string) => Promise<Source>, now = Date.now) {
-  const saved = new Map<string, { source: Source; at: number }>();
-  const pending = new Map<string, Promise<Snapshot>>();
+export function createPersonalPayrollSourceCache<T extends Source>(load: (period: string, today: string) => Promise<T>, now = Date.now, periods = employeePayrollMonths) {
+  const saved = new Map<string, { source: T; at: number }>();
+  const pending = new Map<string, Promise<Snapshot<T>>>();
   const retryAfter = new Map<string, number>();
-  const visible = () => employeePayrollMonths(employeePayrollMonthAt(new Date(now())));
-  const asSnapshot = (source: Source, fallback: boolean): Snapshot => ({ source, sourceFallback: fallback,
+  const visible = () => periods(employeePayrollMonthAt(new Date(now())));
+  const asSnapshot = (source: T, fallback: boolean): Snapshot<T> => ({ source, sourceFallback: fallback,
     checkedAt: new Date(Math.min(Date.parse(source.cash.checkedAt), Date.parse(source.ledger.checkedAt))).toISOString() });
-  function snapshot(period: string, fallback: boolean): Snapshot | null {
+  function snapshot(period: string, fallback: boolean): Snapshot<T> | null {
     const entry = saved.get(period);
     if (!entry) return null;
     return asSnapshot(entry.source, fallback);
   }
-  return async (period: string, today: string, storedOnly = false): Promise<Snapshot | null> => {
+  return async (period: string, today: string, storedOnly = false): Promise<Snapshot<T> | null> => {
     const months = visible();
     for (const key of saved.keys()) if (!months.includes(key)) saved.delete(key);
     for (const [key, expires] of retryAfter) if (expires <= now() || !months.includes(key.slice(0, 7))) retryAfter.delete(key);

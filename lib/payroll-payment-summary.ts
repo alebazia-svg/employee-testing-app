@@ -1,4 +1,4 @@
-import { cashPayrollAccrualMinor, displayedPayrollPayout, inferPayrollPlanInstallments, type PayrollPlanInput } from './payroll-upcoming-plan';
+import { cashPayrollAccrualMinor, displayedPayrollPayout, inferPayrollPlanInstallments, usesExactPayrollPayout, type PayrollPlanInput } from './payroll-upcoming-plan';
 import { employeeSalaryBalance, type PayrollBalanceRead } from './payroll-one-c-balances';
 import { resolvePayrollSettlementIdentities, type PayrollCashRead } from './payroll-one-c-payments';
 import { payrollPostedAccrual, payrollPostedFirstPayout, type PayrollLedgerRead } from './payroll-one-c-ledger';
@@ -68,19 +68,19 @@ export function payrollPlanSource(summary: ReturnType<typeof paymentCardSummary>
 }
 
 
-export function approvedCashRemainingMinor(accrual: Omit<PayrollPlanInput, 'documents'>, paid: number) {
+export function approvedCashRemainingMinor(accrual: Omit<PayrollPlanInput, 'documents'>, paid: number, period: string) {
   const approved = cashPayrollAccrualMinor(accrual);
-  const rounded = displayedPayrollPayout(approved, false) ?? approved;
+  const rounded = displayedPayrollPayout(approved, usesExactPayrollPayout(accrual.name, period)) ?? approved;
   return Math.max(0, Math.min(approved, rounded) - Math.round(paid * 100));
 }
 
 export function verifiedHistoricalPayrollRemainingMinor(summary: ReturnType<typeof paymentCardSummary>,
-  accrual: Omit<PayrollPlanInput, 'documents'>) {
+  accrual: Omit<PayrollPlanInput, 'documents'>, period: string) {
   if (!summary || summary.unassigned || summary.reconciliationIssue) return null;
   const fromOneC = summary.monthly?.remaining ?? summary.verifiedRemaining
     ?? (summary.reconciliationComplete && summary.accruedInOneC !== null
       ? Math.max(0, summary.accruedInOneC - summary.periodPaid) : null);
   if (fromOneC === null) return null;
   // A partial posted accrual can be fully paid before the approved salary is.
-  return Math.max(Math.round(fromOneC * 100), approvedCashRemainingMinor(accrual, summary.periodPaid));
+  return Math.max(Math.round(fromOneC * 100), approvedCashRemainingMinor(accrual, summary.periodPaid, period));
 }

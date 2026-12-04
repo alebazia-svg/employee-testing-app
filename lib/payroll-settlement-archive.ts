@@ -52,8 +52,8 @@ export function inspectPayrollSettlement(evidence: PayrollSettlementEvidence, ac
     }
     const plan = period >= FIRST_PLANNED_PERIOD
       ? buildEmployeePaymentPlan({ ...accrual, ...payrollPlanSource(summary) }, period, agreement ?? null, cash.dateTo) : null;
-    const planned = plan ? monthlyPayrollRemainingMinor(plan) : verifiedHistoricalPayrollRemainingMinor(summary, accrual);
-    const remainingMinor = planned === null ? null : Math.max(planned, approvedCashRemainingMinor(accrual, summary.periodPaid));
+    const planned = plan ? monthlyPayrollRemainingMinor(plan) : verifiedHistoricalPayrollRemainingMinor(summary, accrual, period);
+    const remainingMinor = planned === null ? null : Math.max(planned, approvedCashRemainingMinor(accrual, summary.periodPaid, period));
     const allocated = summary.monthly ? summary.monthly.currentDocuments
       : summary.documents.filter(doc => summary.assignments.get(doc.key)?.period === period);
     let duplicate = false;

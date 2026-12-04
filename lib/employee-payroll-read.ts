@@ -3,7 +3,7 @@ import type { PayrollRequiredAction } from './employee-payroll-access';
 import type { PersonalCurrentPayroll } from './payroll-current-read';
 import type { PersonalSettlement } from './employee-payroll-history';
 import { roundEmployeeAccrued, roundEmployeeEarnings } from './employee-payroll-estimate';
-export type PayrollViewer = { id: number; role: string; isActive: boolean; portalArea: string };
+export type PayrollViewer = { id: number; role: string; isActive: boolean; portalArea: string; payrollName?: string | null };
 export type PersonalPayrollRow = {
   userId: number | null;
   employeeName?: string;

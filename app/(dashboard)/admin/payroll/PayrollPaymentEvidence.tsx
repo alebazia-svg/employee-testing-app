@@ -1,10 +1,13 @@
 'use client';
 import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { useEffect, useState } from 'react';
-import { cashPayrollAccrualMinor, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
+import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, monthlyPayrollRemainingMinor,
+  nextPayrollDate, payrollPayoutForSlot, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import { isDianaPercentOnly } from '@/lib/payroll-calculation-engine';
+import { MUHAMED_PAYROLL_NAME, muhamedCurrentMonthIssue } from '@/lib/payroll-payment-breakdown';
+import { MUHAMED_SPLIT_FROM, muhamedDayRate } from '@/lib/payroll-muhamed-schedule';
 import type { ArchivedPayrollRow, PayrollSettlementArchiveStatus } from '@/lib/payroll-settlement-archive';
-import { paymentCardSummary, type Evidence as PaymentEvidence } from '@/lib/payroll-payment-summary';
+import { paymentCardSummary, payrollPlanSource, type Evidence as PaymentEvidence } from '@/lib/payroll-payment-summary';
 export { paymentCardSummary } from '@/lib/payroll-payment-summary';
 
 export type Evidence = PaymentEvidence & { agreement?: ZalinaAgreementRead | null;
@@ -12,6 +15,10 @@ export type Evidence = PaymentEvidence & { agreement?: ZalinaAgreementRead | nul
 export type PayrollPaymentRead = ReturnType<typeof usePayrollPaymentEvidence>;
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' }).format(value);
 const date = (value: string) => value.split('-').reverse().join('.');
+const payoutMoney = (value: number) => `${value.toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`;
+const payrollDay = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'long', timeZone: 'UTC'});
+const payrollMonth = new Intl.DateTimeFormat('ru-RU', {month: 'long', timeZone: 'UTC'});
+const dayLabel = (day: string) => payrollDay.format(new Date(`${day}T12:00:00Z`));
 const settlementErrors = {
   cash: 'Не удалось загрузить расходники из 1С.',
   accruals: 'Не удалось сверить начисления и выдачи в 1С.',
@@ -68,6 +75,67 @@ export function usePayrollPaymentEvidence(periodKey: string | null) {
     retry: () => setRetry(x => ({ revision: x.revision + 1, forcePeriod: periodKey ?? '' })),
     archivePayments, archiveAction: archiveAction?.period === periodKey ? archiveAction : null };
 }
+
+export function PayrollMuhamedMonth({ periodKey, plan, workedDays, through, read, summary }: {
+  periodKey: string;
+  plan?: Omit<PayrollPlanInput, 'documents'>;
+  workedDays?: number | null;
+  through?: string;
+  read: Pick<PayrollPaymentRead, 'data' | 'error'>;
+  summary: ReturnType<typeof paymentCardSummary>;
+}) {
+  const month = payrollMonth.format(new Date(`${periodKey}-01T12:00:00Z`));
+  const cash = read.data?.periodKey === periodKey ? read.data.cash : undefined;
+  const paymentsComplete = Boolean(summary && !summary.unassigned && !summary.reconciliationIssue && !read.error);
+  const payout = plan && cash
+    ? buildEmployeePaymentPlan({ ...plan, ...payrollPlanSource(summary) }, periodKey, read.data?.agreement ?? null, cash.dateTo)
+    : null;
+  const remaining = paymentsComplete && payout && payout.midMonth?.amount !== null ? monthlyPayrollRemainingMinor(payout) : null;
+  const totalPaid = paymentsComplete && summary ? payoutMoney(summary.periodPaid) : 'Проверяется';
+  const firstDate = nextPayrollDate(periodKey, 1);
+  const midDate = `${periodKey}-16`;
+  const mid = payout?.midMonth;
+  const midAmount = paymentsComplete && payout ? payrollPayoutForSlot(payout, 'midMonth') : null;
+  const firstAmount = paymentsComplete && payout ? payrollPayoutForSlot(payout, 'first') : null;
+  const dates = [
+    { day: midDate, label: `Выходы за ${month}`, paid: mid?.paid ?? 0,
+      amount: midAmount, note: mid?.amount === null ? mid.basis : undefined },
+    { day: firstDate, label: `Остаток за ${month}`, paid: payout?.firstPaid ?? 0, amount: firstAmount,
+      note: payout?.firstIsForecast ? `После выдачи ${dayLabel(midDate)}` : undefined },
+  ];
+  return <section aria-label={`Расчёт за ${month}`} className='mt-4 space-y-3'>
+    <dl className='grid grid-cols-2 gap-2 text-sm sm:grid-cols-3'>
+      <div className='col-span-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 sm:col-span-1'>
+        <dt className='text-xs font-semibold text-emerald-800'>Начислено за {month}</dt>
+        <dd className='mt-1 text-xl font-bold tabular-nums'>{plan ? payoutMoney(plan.grossPay) : 'Нет расчёта'}</dd>
+        {plan && typeof workedDays === 'number' && <dd className='mt-1 text-xs text-slate-600'>
+          {workedDays} вых. × {payoutMoney(muhamedDayRate(periodKey))}
+          {through && !plan.approvedAccrual && ` · по ${dayLabel(through)}`}
+        </dd>}
+      </div>
+      <div className='rounded-xl border border-slate-200 bg-slate-50 px-3 py-2'>
+        <dt className='text-xs font-semibold text-slate-600'>Выдано по 1С</dt>
+        <dd className='mt-1 font-bold tabular-nums'>{totalPaid}</dd>
+      </div>
+      <div className='rounded-xl border border-[#eadbcf] bg-[#faf3ed] px-3 py-2'>
+        <dt className='text-xs font-semibold text-[#70472e]'>К выдаче за {month}</dt>
+        <dd className='mt-1 font-bold tabular-nums'>{remaining === null ? 'Проверяется' : payoutMoney(remaining / 100)}</dd>
+      </div>
+    </dl>
+    {payout && <ul className='divide-y divide-slate-100 rounded-xl border border-slate-200 px-3 text-sm' aria-label='Даты выплат'>
+      {dates.map(item => <li key={item.day} className='flex flex-wrap justify-between gap-2 py-2'>
+        <div><span className='font-semibold'>{dayLabel(item.day)}</span> <span className='text-slate-600'>· {item.label}</span>
+          {item.note && <p className='text-xs text-slate-500'>{item.note}</p>}
+        </div>
+        <div className='text-right tabular-nums'>
+          {(item.amount !== 0 || !item.paid) && <strong>{item.amount === null ? 'Сумма уточняется' : payoutMoney(item.amount / 100)}</strong>}
+          {item.paid > 0 && <p className='text-xs text-slate-600'>Выдано {payoutMoney(item.paid / 100)}</p>}
+        </div>
+      </li>)}
+    </ul>}
+  </section>;
+}
+
 export default function PayrollPaymentEvidence({ periodKey, employee, names, read, plan }: { periodKey: string; employee: string; names: string[]; read: Pick<PayrollPaymentRead, 'data' | 'error' | 'retry'>; plan?: Omit<PayrollPlanInput, 'documents'> }) {
   const { data, error } = read;
   if (error) return <section role='status' className='rounded-xl border border-amber-200 p-4'><p>{error}</p><button data-payroll-read-action type='button' className='mt-3 underline' onClick={read.retry}>Повторить проверку</button></section>;
@@ -75,6 +143,7 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
   const summary = paymentCardSummary(data, employee, names, plan);
   if (!summary) return <p className='rounded-xl border border-amber-200 p-4'>Не удалось однозначно сопоставить сотрудника с получателем в 1С. Остаток пока не подтверждён.</p>;
   const { balance, documents, monthly } = summary;
+  const muhamed = employee === MUHAMED_PAYROLL_NAME && periodKey >= MUHAMED_SPLIT_FROM;
   const current = monthly ? monthly.currentDocuments.flatMap(part => documents.filter(d => d.key === part.key).map(d => ({...d,amount:part.amount}))) : documents.filter(d => summary.assignments.get(d.key)?.period === periodKey);
   const unresolved = monthly ? [] : documents.filter(d => summary.allocationIssues.has(d.key));
   const resolvedEarlier = documents.filter(d => {
@@ -97,7 +166,9 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
         {parts?.basis === 'reconciled' && parts.period !== periodKey && <p className='text-xs text-slate-600'>
           Учтено за {new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(parts.period + '-01'))}
         </p>}
-        {parts && (parts.days > 0 || parts.advance > 0) && <p className='mt-1 text-sm'>{parts.days > 0 ? `Выходы ${money(parts.days)} · аванс ${money(parts.advance)}` : `Аванс ${money(parts.advance)}`}</p>}
+        {muhamed && parts?.period === periodKey && muhamedCurrentMonthIssue(d) === periodKey
+          ? <p className='mt-1 text-sm'>Оплата выходов текущего месяца</p>
+          : parts && (parts.days > 0 || parts.advance > 0) && <p className='mt-1 text-sm'>{parts.days > 0 ? `Выходы ${money(parts.days)} · аванс ${money(parts.advance)}` : `Аванс ${money(parts.advance)}`}</p>}
       </div><strong className='whitespace-nowrap'>{money(d.amount)}</strong></li>;
     })}</ul>;
   return <section className='space-y-4'>
@@ -110,10 +181,15 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
       <p className='mt-1'>К выдаче 0 ₽. Расходник на {money(balance.creditMinor / 100)} учтён. Начисление за этот месяц в 1С пока не подтверждено.</p>
     </div> : balance.creditMinor > 0 && <p className='rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>Выдано больше, чем начислено в 1С: {money(balance.creditMinor / 100)}. Проверьте, внесены ли все начисления.</p>}
     <div><h3 className='font-bold'>Выдано сотруднику</h3><p className='mt-1 text-sm text-slate-500'>За выбранный месяц, включая выдачи в следующем месяце</p></div>
-    {current.length ? documentList(current) : <p className='text-sm text-slate-600'>{monthly ? 'За этот месяц ещё не получено.' : 'Выплаты за этот месяц пока не подтверждены документами.'}</p>}
+    {current.length ? documentList(current) : <p className='text-sm text-slate-600'>{muhamed && !summary.unassigned && !summary.reconciliationIssue
+      ? 'За этот месяц выдач в 1С пока нет.' : monthly ? 'За этот месяц ещё не получено.' : 'Выплаты за этот месяц пока не подтверждены документами.'}</p>}
     {unresolved.length > 0 && <section className='rounded-lg border border-amber-200 bg-amber-50 p-3'><h4 className='text-sm font-semibold text-amber-900' >Расходники для сверки</h4>{documentList(unresolved)}</section>}
     {resolvedEarlier.length > 0 && <details className='text-sm text-slate-600'><summary className='cursor-pointer font-semibold'>Выдачи, отнесённые к прошлым месяцам</summary>{documentList(resolvedEarlier)}</details>}
     {monthly && <details className='border-t border-slate-200 pt-3 text-sm'><summary className='cursor-pointer py-2 font-semibold'>Остаток за все месяцы</summary><div className='mt-2 space-y-2 text-slate-600'><p>За выбранный месяц: {money(monthly.remaining)}</p><p>За предыдущие месяцы: {money(monthly.olderDebt)}</p><p className='font-semibold text-slate-900'>Всего осталось: {money(balance.remainingMinor / 100)}</p><p>Выдачи без указанного месяца сначала погашают старый долг. Явно указанный месяц аванса имеет приоритет.</p></div></details>}
-    {!monthly && <details className='border-t border-slate-200 pt-3 text-sm text-slate-500'><summary className='cursor-pointer py-2'>Как учтены выплаты</summary><p className='mt-2'>Авансы входят в выплаченную сумму и повторно не вычитаются. Обычные выплаты 1-го и 16-го относятся к предыдущему месяцу; месяц, указанный в расходнике, имеет приоритет. Выдачи без определённого месяца не включены в итог за месяц, но уже учтены в общем остатке 1С.</p></details>}
+    {!monthly && <details className='border-t border-slate-200 pt-3 text-sm text-slate-500'><summary className='cursor-pointer py-2'>Как учтены выплаты</summary><p className='mt-2'>{muhamed
+      ? 'Выдача 16-го за выходы входит в выплаченную сумму текущего месяца. На 1-е остаётся начисленное за прошлый месяц за вычетом фактических выдач.'
+      : 'Авансы входят в выплаченную сумму и повторно не вычитаются. Обычные выплаты 1-го и 16-го относятся к предыдущему месяцу; месяц, указанный в расходнике, имеет приоритет. Выдачи без определённого месяца не включены в итог за месяц, но уже учтены в общем остатке 1С.'}</p>
+      {muhamed && <p className='mt-2'>Общий остаток по 1С на {date(balance.asOf)} · {money(balance.remainingMinor / 100)}</p>}
+    </details>}
   </section>;
 }
