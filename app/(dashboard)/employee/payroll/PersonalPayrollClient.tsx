@@ -21,6 +21,8 @@ import { PersonalPaidPayroll } from './PersonalPaidPayroll';
 
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
 const monthTitle = (period: string) => new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${period}-01T12:00:00Z`));
+const payrollMonthName = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
+const payrollMonthWithDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 
 function RetailPromoEarning({ amount, details, className = 'mt-3' }: {
   amount: number; details?: RetailPromoBreakdown; className?: string;
@@ -85,6 +87,7 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const automaticallySelectPaidMonth = paidHistory && selectedMonth === null;
   const month = selectedMonth && months.includes(selectedMonth) ? selectedMonth : defaultMonth;
+  const payrollDate = new Date(`${month}-01T12:00:00Z`);
   useEmployeePeriodView('payroll_view', month);
   const store = useEmployeePayrollSnapshots();
   const remember = store?.remember, clear = store?.clear;
@@ -101,7 +104,10 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
     ? { amount: promoEarning.amount, details: salary.retailPromoBreakdown, through: salary.verifiedThrough }
     : undefined, livePromo?.postings ?? []);
   const hasAdvance = salary?.state === 'current_estimate' && (salary.savedAdvance ?? 0) > 0;
-  const balance = hasAdvance ? (salary.estimatedAccrued ?? 0) - (salary.savedAdvance ?? 0) : 0;
+  const earlierAdvance = salary?.state === 'current_estimate' ? salary.creditedFromEarlier : undefined;
+  const balance = salary?.state === 'current_estimate'
+    ? (salary.estimatedAccrued ?? 0) - (salary.savedAdvance ?? 0) - (earlierAdvance ?? 0) : 0;
+  const employeeEstimate = earlierAdvance ? Math.max(0, balance) : salary?.estimatedAccrued;
   const through = salary?.verifiedThrough && new Intl.DateTimeFormat('ru-RU', {
     day: 'numeric', month: 'long', timeZone: 'UTC',
   }).format(new Date(salary.verifiedThrough + 'T12:00:00Z'));
@@ -112,7 +118,7 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
   const [refresh, setRefresh] = useState(0);
   const needsRetry = !updating && (!!error || salary?.state === 'unavailable'
     || salary?.sourceFallback
-    || (salary?.state === 'confirmed' && (salary.paid == null || salary.remaining == null)));
+    || (salary?.state === 'confirmed' && !salary.confirmedAdvanceDebt && (salary.paid == null || salary.remaining == null)));
   useEffect(() => {
     const controller = new AbortController();
     const finishAudit = beginEmployeeOperation('payroll_load', {disabled:!!preview,period:month});
@@ -172,9 +178,9 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
         : paidHistory && salary.state === 'confirmed' && salary.receipts ? <PersonalPaidPayroll salary={salary} />
         : salary.state === 'current_estimate' ? <div className='space-y-3'>
           <section aria-label='Начисленная зарплата' className='relative overflow-hidden rounded-[24px] border border-[#e4ddd3] bg-gradient-to-br from-[#ffffff] via-[#faf7f2] to-[#f2e9df] px-5 pb-5 pt-5 text-[#252c30] shadow-[0_8px_24px_rgba(74,55,40,0.08)]'>
-            <p className='text-sm font-semibold text-[#67645f]'>Начислено за месяц</p>
+            <p className='text-sm font-semibold text-[#67645f]'>{earlierAdvance ? `За ${payrollMonthName.format(payrollDate)} после аванса` : 'Начислено за месяц'}</p>
             {!salary.daysUnmarked && !promoTotal && salary.earnings?.length === 1 && <p className='mt-1 text-xs text-[#756f68]'>{salary.earnings[0].label}</p>}
-            <p className='mb-4 mt-2 whitespace-nowrap text-[40px] font-bold leading-none tracking-tight tabular-nums'>≈ {money(salary.estimatedAccrued!)} <span className='text-[25px] text-[#67645f]'>₽</span></p>
+            <p className='mb-4 mt-2 whitespace-nowrap text-[40px] font-bold leading-none tracking-tight tabular-nums'>≈ {money(employeeEstimate!)} <span className='text-[25px] text-[#67645f]'>₽</span></p>
             <div className='flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-[#ded5ca] pt-3 text-xs'>
               <span className='rounded-full bg-[#eee1d4] px-2.5 py-1 font-semibold text-[#8a5739]'>Предварительный расчёт{updating && <span> · Обновляется…</span>}</span>
               {through && <span className='text-[#756f68]'>Продажи по {through}</span>}
@@ -193,10 +199,10 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
           {hasAdvance && <section aria-label='Выплаты' className='rounded-[22px] border border-[#e5ded4] bg-white px-4 py-4 shadow-sm'>
             <h2 className='mb-3 text-base font-bold text-[#24282d]'>Выплаты</h2>
             <div className='flex items-baseline justify-between gap-3 text-sm'><span>Получено авансом</span><strong className='whitespace-nowrap text-base tabular-nums'>{money(salary.savedAdvance!)} ₽</strong></div>
-            <div className='mt-3 flex items-center justify-between gap-3 rounded-xl bg-[#f8f1eb] px-3 py-3'>
+            {!earlierAdvance && <div className='mt-3 flex items-center justify-between gap-3 rounded-xl bg-[#f8f1eb] px-3 py-3'>
               <div><span className='block text-sm font-semibold'>{balance < 0 ? 'Аванс больше начислений на' : balance === 0 ? 'Аванс равен начислениям' : 'Начислено за вычетом аванса'}</span></div>
               {balance !== 0 && <strong className={'whitespace-nowrap text-[19px] font-bold tabular-nums ' + (balance < 0 ? 'text-[#9b4039]' : '')}>≈ {money(Math.abs(balance))} ₽</strong>}
-            </div>
+            </div>}
           </section>}
         </div> : <>
           <section className='salary-hero pwa-review-task' aria-label='Начисленная зарплата'>
@@ -212,9 +218,17 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
           </section>}
           {<section className='salary-breakdown' aria-label='Выплата зарплаты'>
             <h2>Выплаты</h2>
-            <div><span>Уже получено</span><strong>{salary.paid == null ? 'Проверяется' : `${money(salary.paid)} ₽`}</strong></div>
-            {!!salary.creditedFromEarlier && <div><span>Учтено из ранее выданного</span><strong>{money(salary.creditedFromEarlier)} ₽</strong></div>}
-            <div><span>Осталось получить</span><strong>{salary.remaining == null ? 'Проверяется' : `${money(salary.remaining)} ₽`}</strong></div>
+            {salary.confirmedAdvanceDebt ? <div><span>Долг по авансу за {payrollMonthName.format(payrollDate)}</span><strong>{money(salary.confirmedAdvanceDebt)} ₽</strong></div> : <>
+              <div><span>{salary.creditedToNextMonth ? 'Получено авансом' : 'Уже получено'}</span><strong>{salary.paid == null ? 'Проверяется' : `${money(salary.paid)} ₽`}</strong></div>
+              {!!salary.creditedFromEarlier && <div><span>Учтено из ранее выданного</span><strong>{money(salary.creditedFromEarlier)} ₽</strong></div>}
+              {salary.creditedToNextMonth
+                ? <>
+                  <div><span>К доплате за {payrollMonthName.format(payrollDate)}</span><strong>0 ₽</strong></div>
+                  <div><span>Долг на конец {payrollMonthWithDay.formatToParts(payrollDate).find(part => part.type === 'month')?.value}
+                    <small>Будет учтён в {month.endsWith('-11') ? 'декабре' : 'следующем месяце'}</small></span><strong>{money(salary.creditedToNextMonth)} ₽</strong></div>
+                </>
+                : <div><span>Осталось получить</span><strong>{salary.remaining == null ? 'Проверяется' : `${money(salary.remaining)} ₽`}</strong></div>}
+            </>}
           </section>}
         </>}
     </div>

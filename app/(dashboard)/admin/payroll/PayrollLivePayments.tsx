@@ -109,7 +109,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     const remaining = archived
       ? { amount: archived.remainingMinor === null ? null : archived.remainingMinor / 100, kind: 'plan', reason: '' }
       : balanceFor(row.name, row.value);
-    return { ...row, remaining, archivedPaid: archived?.paidMinor };
+    return { ...row, remaining, archivedPaid: archived?.paidMinor, priorCreditMinor: archived ? archived.priorCreditMinor : row.value?.priorCreditMinor };
   });
   const knownBalances = statementRows.flatMap(({ remaining }) =>
     remaining.amount === null ? [] : [Math.round(remaining.amount * 100)]);
@@ -217,7 +217,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
         <div className={`overflow-x-auto ${compactReconciliation ? 'payroll-fact-table-wrap' : ''}`}><table className='payroll-settlement-table payroll-live-payments-table text-sm'><thead><tr className='border-b bg-slate-50 text-left'>
           {['Сотрудник', ...paidColumns.map(([, label]) => label), 'Выдано за месяц', balanceLabel].map(label =>
             <th key={label} scope='col' className='p-3 font-semibold'>{label}</th>)}
-        </tr></thead><tbody>{statementRows.map(({name,value,totals,advanceDates,otherPaymentDate,remaining: balance,archivedPaid})=>{
+        </tr></thead><tbody>{statementRows.map(({name,value,totals,advanceDates,otherPaymentDate,remaining: balance,archivedPaid,priorCreditMinor})=>{
           const { amount: remaining, kind, reason } = balance;
           const actionLabel = compactReconciliation && (kind === 'month' || kind === 'source') ? 'Проверить расходники'
             : compactReconciliation && kind === 'identity' ? 'Проверить получателя' : reason;
@@ -248,6 +248,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
                     : 'font-medium underline-offset-2 hover:underline'}`}>
                   {actionLabel}{compactReconciliation && <span aria-hidden='true'>›</span>}
                 </button>}
+              {remaining !== null && priorCreditMinor ? <p className='text-xs font-normal text-slate-600'>Аванс из прошлого месяца {money(priorCreditMinor / 100)}</p> : null}
             </td>
           </tr>;
         })}</tbody><tfoot className='border-t-2 border-slate-200 bg-slate-50 font-semibold tabular-nums'><tr>

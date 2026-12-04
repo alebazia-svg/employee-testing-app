@@ -10,7 +10,7 @@ type PlanEvidence = {
   asOf: string;
   cashCheckedAt: string;
   agreement: ZalinaAgreementRead | null;
-  documentsFor: (name: string) => Pick<PayrollPlanInput, 'documents' | 'allocatedAmounts' | 'assignments' | 'allocationIssues' | 'reconciliationIssue' | 'postedFirstPayout' | 'postedInstallments'>;
+  documentsFor: (name: string) => Pick<PayrollPlanInput, 'documents' | 'allocatedAmounts' | 'assignments' | 'allocationIssues' | 'reconciliationIssue' | 'postedFirstPayout' | 'postedInstallments' | 'priorCreditMinor'>;
 };
 
 const paidOnDate = { first: 'firstPaid', second: 'secondPaid', other: 'otherDatePaid' } as const;

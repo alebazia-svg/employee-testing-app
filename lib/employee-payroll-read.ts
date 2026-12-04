@@ -8,9 +8,12 @@ export type PayrollViewer = { id: number; role: string; isActive: boolean; porta
 export type PersonalPayrollRow = {
   userId: number | null;
   employeeName?: string;
+  salaryType?: string;
   grossPay: number;
   advance: number;
   dayPay?: number;
+  fixedDeduction?: number;
+  agentCreditCommission?: number;
   retailPromoBreakdown?: RetailPromoBreakdown;
   calculationDetails?: { component: string; amount: number }[];
 };
@@ -24,7 +27,7 @@ export type EmployeePayrollDependencies = {
   findFinal: (period: string, userId: number) => Promise<PersonalPayrollRun | null>;
   findAccess?: (userId:number) => Promise<PayrollRequiredAction|null>;
   findCurrent?: (period: string, userId: number) => Promise<PersonalCurrentPayroll | null>;
-  findSettlement?: (period: string, userId: number, accrued: number) => Promise<PersonalSettlement | null>;
+  findSettlement?: (period: string, userId: number, accrued: number, row: PersonalPayrollRow) => Promise<PersonalSettlement | null>;
 };
 
 export async function readEmployeePayroll(
@@ -85,11 +88,18 @@ export async function readEmployeePayroll(
       && Number.isSafeInteger(promoDetails[0].amount) && promoDetails[0].amount % 100 === 0
       ? promoDetails[0].amount : undefined;
     const retailPromoBreakdown = readRetailPromoBreakdown(row.retailPromoBreakdown, retailPromoBonus);
-    const settlement = await dependencies.findSettlement?.(period, viewer.id, accrued).catch(() => null);
+    const settlement = await dependencies.findSettlement?.(period, viewer.id, accrued, row).catch(() => null);
+    const confirmedAdvanceDebt = settlement?.accrued === accrued && settlement.paid === null && settlement.remaining === null
+      && !settlement.creditedFromEarlier && !settlement.creditedToNextMonth
+      && Number.isFinite(settlement.confirmedAdvanceDebt) && (settlement.confirmedAdvanceDebt ?? 0) > 0
+      ? settlement.confirmedAdvanceDebt : undefined;
     const verifiedPayments = settlement?.accrued === accrued && settlement.paid !== null && settlement.remaining !== null
       && [settlement.paid, settlement.remaining].every(value => Number.isFinite(value) && value >= 0)
       && Number.isFinite(settlement.creditedFromEarlier ?? 0) && (settlement.creditedFromEarlier ?? 0) >= 0
-      && Math.round((settlement.paid + settlement.remaining + (settlement.creditedFromEarlier ?? 0)) * 100) === Math.round(settlement.accrued * 100);
+      && Number.isFinite(settlement.creditedToNextMonth ?? 0) && (settlement.creditedToNextMonth ?? 0) >= 0
+      && (!settlement.creditedToNextMonth || settlement.remaining === 0 && !settlement.creditedFromEarlier)
+      && Math.round((settlement.paid + settlement.remaining + (settlement.creditedFromEarlier ?? 0)
+        - (settlement.creditedToNextMonth ?? 0)) * 100) === Math.round(settlement.accrued * 100);
     return { status: 200, body: {
       month: period,
       state: 'confirmed' as const,
@@ -99,6 +109,8 @@ export async function readEmployeePayroll(
       paid: verifiedPayments ? settlement!.paid : null,
       remaining: verifiedPayments ? settlement!.remaining : null,
       ...(verifiedPayments && settlement!.creditedFromEarlier ? { creditedFromEarlier: settlement!.creditedFromEarlier } : {}),
+      ...(verifiedPayments && settlement!.creditedToNextMonth ? { creditedToNextMonth: settlement!.creditedToNextMonth } : {}),
+      ...(confirmedAdvanceDebt ? { confirmedAdvanceDebt } : {}),
       ...(settlement?.sourceFallback ? { sourceFallback: true, checkedAt: settlement.checkedAt } : {}),
     } };
   } catch {

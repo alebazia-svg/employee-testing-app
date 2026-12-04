@@ -27,6 +27,23 @@ test('earlier credit must be finite and reconcile all displayed amounts exactly'
     assert.equal(validEmployeePayrollView({ ...confirmed, creditedFromEarlier }, periods[1]), false);
   }
 });
+
+test('the next-month credit reconciles the full November receipt without an outstanding balance', () => {
+  const confirmed = { month: '2026-11', state: 'confirmed', accrued: 56_100, paid: 58_000, remaining: 0, creditedToNextMonth: 1_900 };
+  assert.equal(validEmployeePayrollView(confirmed, confirmed.month), true);
+  for (const patch of [{ creditedToNextMonth: 1916 }, { paid: null }, { remaining: 16 }, { creditedFromEarlier: 10 }]) {
+    assert.equal(validEmployeePayrollView({ ...confirmed, ...patch }, confirmed.month), false);
+  }
+});
+
+test('the informational debt is accepted only as a confirmed positive historical amount', () => {
+  const debt = { month: '2026-11', state: 'confirmed', accrued: 50_000, paid: null, remaining: null, confirmedAdvanceDebt: 5_000 };
+  assert.equal(validEmployeePayrollView(debt, debt.month), true);
+  for (const patch of [{ confirmedAdvanceDebt: 0 }, { confirmedAdvanceDebt: Infinity }, { state: 'current_estimate' },
+    { paid: 55_000 }, { remaining: 0 }, { creditedToNextMonth: 5000 }]) {
+    assert.equal(validEmployeePayrollView({ ...debt, ...patch }, debt.month), false);
+  }
+});
 test('valid negative return components retain the existing calculation semantics', () => {
   assert.equal(validEmployeePayrollView({ ...value(), estimatedAccrued: -100, earnings: [{ label: 'Аксессуары', amount: -100 }] }, periods[0]), true);
 });

@@ -21,9 +21,19 @@ export const FILM_PERSONAL_NAME = 'Назранов Тимур';
 const FILM_LEGACY_RECIPIENT_REF = 'f393105e-c21e-11f0-a343-002590803daf';
 export const FILM_PERSONAL_FROM = '2026-11';
 export const FILM_LEGACY_SALES_THROUGH = '2026-11';
+export const FILM_NOVEMBER_CREDIT_PERIOD = '2026-12';
 const normalizeFilmName = (value: string) => value.trim().toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ');
 export function isFilmPersonalName(value: string) {
   return normalizeFilmName(value) === normalizeFilmName(FILM_PERSONAL_NAME);
+}
+
+export function isConfirmedFilmLegacyRecipient(row: { employeeName: string; employeeRef: string }) {
+  return normalizeFilmName(row.employeeName) === 'стажеррозница' && row.employeeRef.toLowerCase() === FILM_LEGACY_RECIPIENT_REF;
+}
+
+export function roundFilmNovemberAdvanceMinor(name: string, period: string, amountMinor: number) {
+  // The confirmed November excess transfers in whole hundreds of rubles.
+  return name === FILM_TRAINEE_NAME && period === '2026-11' ? Math.floor(amountMinor / 10_000) * 10_000 : amountMinor;
 }
 
 // Payments are not sales: old-recipient debt and later payments must remain

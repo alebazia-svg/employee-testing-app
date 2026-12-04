@@ -1,5 +1,5 @@
 import { payrollPaymentDateColumn, payrollPaymentMonth, type PaymentMonth } from './payroll-settlement-month';
-import { FILM_TRAINEE_NAME } from './payroll-trainee';
+import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME } from './payroll-trainee';
 import { MUHAMED_SPLIT_FROM, muhamedDayRate, muhamedMidMonthAttendance } from './payroll-muhamed-schedule';
 import { MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 import { ZALINA_AGREEMENT_NAME, ZALINA_ADVANCE_MINOR, ZALINA_ISSUE_LIMIT, zalinaAgreementPart, type ZalinaAgreementRead } from './payroll-zalina-agreement';
@@ -17,10 +17,12 @@ export type PayrollPlanInput = {
   grossPay: number;
   approvedAccrual?: boolean;
   earnedToDate?: boolean;
+  checkAdvanceDebt?: boolean;
   dayPay: number;
   fixedDeduction: number;
   partnerPaidAmount?: number;
   advance: number;
+  priorCreditMinor?: number;
   documents: Document[] | null;
   midMonthAttendance?: Parameters<typeof muhamedMidMonthAttendance>[2];
   allocatedAmounts?: ReadonlyMap<string, number>;
@@ -68,10 +70,25 @@ export const cashPayrollAccrualMinor = (input: PlanAccrual) => Math.max(0,
   minor(input.grossPay) - minor(input.fixedDeduction) - minor(input.partnerPaidAmount ?? 0),
 );
 
+function creditByPayoutDate(rule: ReturnType<typeof paymentRule>, credit: number) {
+  const first = Math.min(credit, rule.first);
+  const second = Math.min(credit - first, rule.second);
+  const other = Math.min(credit - first - second, rule.other);
+  return { first, second, other };
+}
+
+function restoreCreditToPosting(postedMinor: number, plannedMinor: number, credit: number, exact: boolean) {
+  // The accountant can post the net cash amount. An exact match to the net
+  // installment must not cause the same credit to lower the payout again.
+  const netAmount = plannedMinor - credit;
+  return credit && (postedMinor === netAmount || postedMinor === displayedPayrollPayout(netAmount, exact))
+    ? postedMinor + credit : postedMinor;
+}
+
 // A blank posting is usable when its exact date and amount identify a single
 // scheduled installment. Keep unrecognized postings visible for review.
 export function inferPayrollPlanInstallments(input: PlanAccrual, period: string, ledger: PayrollLedgerRead | undefined,
-  refs: readonly string[], postedFirst: NonNullable<PayrollPlanInput['postedFirstPayout']>) {
+  refs: readonly string[], postedFirst: NonNullable<PayrollPlanInput['postedFirstPayout']>, priorCreditMinor = 0) {
   const matched = new Map<string, string>();
   const amounts: Partial<Record<'first' | 'second', number>> = {};
   const issues: string[] = [];
@@ -88,10 +105,14 @@ export function inferPayrollPlanInstallments(input: PlanAccrual, period: string,
   const total = cashPayrollAccrualMinor(input);
   const rule = paymentRule(input.name, input.salaryType, period, total, Math.round(input.dayPay * 100), input.earnedToDate);
   const monthlyFirst = isMonthlyFirstPosting(input.name, period, rule, postedFirst.amount, total);
+  const credit = creditByPayoutDate(rule, input.name === FILM_TRAINEE_NAME && period === FILM_NOVEMBER_CREDIT_PERIOD ? priorCreditMinor : 0);
   for (const [slot, day] of [['first', 1], ['second', 16]] as const) {
     const date = nextPayrollDate(period, day);
     const expected = slot === 'second' && postedFirst.amount !== null
-      ? monthlyFirst ? 0 : Math.max(0, total - Math.round(postedFirst.amount * 100)) : rule[slot];
+      ? monthlyFirst ? 0 : Math.max(0, total - restoreCreditToPosting(minor(postedFirst.amount), rule.first, credit.first, false))
+      : rule[slot];
+    const matchesSchedule = (amount: number) => amount === expected || amount === displayedPayrollPayout(expected, false)
+      || Boolean(credit[slot] && restoreCreditToPosting(amount, rule[slot], credit[slot], false) !== amount);
     const rows = eligible.filter(row => row.date === date);
     const candidates = rows.filter(row => row.sign === -1 && (!row.comment.trim()
       || (slot === 'second' && /^выплата\s+на\s+16(?:\s*[-‑–]?\s*е)?\s+число\s*[.]?$/iu.test(row.comment.trim()))));
@@ -103,7 +124,7 @@ export function inferPayrollPlanInstallments(input: PlanAccrual, period: string,
     const hasScheduledPart = rule[`${slot}Basis`] || (slot === 'second' && input.name === 'Кештова Бэла'
       && postedFirst.amount !== null && !monthlyFirst);
     if (rows.length !== 1 || duplicateMonth || !hasScheduledPart || row.amountMinor <= 0
-      || (!explicitlyDated && (openingDebt || !expected || (row.amountMinor !== expected && row.amountMinor !== displayedPayrollPayout(expected, false))))) {
+      || (!explicitlyDated && (openingDebt || !expected || !matchesSchedule(row.amountMinor)))) {
       issues.push(`Начисление от ${date.slice(8)}.${date.slice(5, 7)} в 1С не сопоставилось с графиком`);
       continue;
     }
@@ -126,15 +147,19 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   const novemberMuhamed = input.name === MUHAMED_PAYROLL_NAME && period === '2026-11';
   const splitMuhamed = usesExactPayrollPayout(input.name, period);
   const draftRule = paymentRule(input.name, input.salaryType, period, draftTotal, days, input.earnedToDate);
+  const priorCreditMinor = input.name === FILM_TRAINEE_NAME && period === FILM_NOVEMBER_CREDIT_PERIOD ? input.priorCreditMinor ?? 0 : 0;
+  const credit = creditByPayoutDate(draftRule, priorCreditMinor);
   const rawPostedPayout = input.postedFirstPayout?.amount == null ? null : minor(input.postedFirstPayout.amount);
   const installmentSecond = input.postedInstallments?.amounts.second;
   const cashPostingLimit = Math.max(draftTotal, displayedPayrollPayout(draftTotal, false) ?? 0);
   const postingAboveCashAccrual = Boolean(input.partnerPaidAmount)
     && Math.max(rawPostedPayout ?? 0, minor(installmentSecond ?? 0)) > cashPostingLimit;
-  const postedPayout = postingAboveCashAccrual ? null : rawPostedPayout;
   // Single-date schedules keep their agreed date. Astemir's entry represents
   // his monthly amount; his scheduled first part still has its agreed cap.
   const postedIsMonthly = isMonthlyFirstPosting(input.name, period, draftRule, input.postedFirstPayout?.amount ?? null, draftTotal);
+  const postedPayout = postingAboveCashAccrual || rawPostedPayout === null ? null : postedIsMonthly
+    ? restoreCreditToPosting(rawPostedPayout, draftTotal, credit.first + credit.second + credit.other, splitMuhamed)
+    : restoreCreditToPosting(rawPostedPayout, draftRule.first, credit.first, splitMuhamed);
   const usePostedMonthly = postedIsMonthly && postedPayout !== null;
   const usePostedFirst = !postedIsMonthly && postedPayout !== null;
   const rule = usePostedMonthly ? paymentRule(input.name, input.salaryType, period, postedPayout, days) : draftRule;
@@ -148,11 +173,19 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   }
   const installmentFirst = input.postedInstallments?.amounts.first;
   if (installmentFirst !== undefined && postedPayout === null) {
-    planned.first = minor(installmentFirst);
+    planned.first = restoreCreditToPosting(minor(installmentFirst), draftRule.first, credit.first, splitMuhamed);
     if (draftRule.secondBasis) planned.second = Math.max(0, draftTotal - planned.first);
   }
-  if (installmentSecond !== undefined && !postingAboveCashAccrual) planned.second = minor(installmentSecond);
+  if (installmentSecond !== undefined && !postingAboveCashAccrual) {
+    planned.second = restoreCreditToPosting(minor(installmentSecond), draftRule.second, credit.second, splitMuhamed);
+  }
   const scheduledTotal = planned.first + planned.second + planned.other;
+  const checkAdvanceDebt = input.checkAdvanceDebt || input.name === FILM_TRAINEE_NAME && period === FILM_PERSONAL_FROM;
+  const roundedScheduledTotal = !checkAdvanceDebt ? scheduledTotal : (['first', 'second', 'other'] as const).reduce((sum, slot) => {
+    const posted = usePostedMonthly || (slot === 'first' && (usePostedFirst || installmentFirst !== undefined))
+      || (slot === 'second' && installmentSecond !== undefined && !postingAboveCashAccrual);
+    return sum + (displayedPayrollPayout(planned[slot], splitMuhamed || posted) ?? 0);
+  }, 0);
   const display = {
     first: Boolean(rule.firstBasis),
     second: (Boolean(rule.secondBasis) || belaPartialPosting) && !novemberMuhamed,
@@ -303,18 +336,41 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   const totalForComparison = usePostedFirst && (novemberMuhamed || splitMuhamed) ? postedPayout + advances
     : novemberMuhamed ? 5_400_000 : scheduledTotal;
   const overpaid = input.earnedToDate ? 0 : Math.max(0, paid - totalForComparison);
+  // A cash-friendly round-up or a partial 1C posting is not a new advance.
+  const transferableOverpayment = checkAdvanceDebt ? Math.max(0, overpaid - Math.max(0,
+    Math.max(draftTotal, roundedScheduledTotal) - totalForComparison)) : 0;
   const fromOneC = { first: usePostedFirst || usePostedMonthly || installmentFirst !== undefined,
     second: usePostedMonthly || installmentSecond !== undefined && !carriedFirst, other: usePostedMonthly };
   const secondBasis = carriedFirst || !rule.secondBasis && display.second ? 'Остаток зарплаты за месяц' : rule.secondBasis;
   return { display, remaining, reasons, firstBasis, firstPaid, secondPaid, secondBasis, otherBasis, otherPaid, otherDatePaid, overpaid,
+    transferableOverpayment, priorCreditMinor,
     midMonth, fromOneC, exactPayout: splitMuhamed, firstIsForecast: projectedMidIssue > 0 && !usePostedFirst,
     firstByAgreement: Boolean(input.earnedToDate && input.name === 'Тохов Астемир' && !fromOneC.first && remaining.first > 0) };
 }
 
 export function payrollPayoutForSlot(plan: ReturnType<typeof buildEmployeePaymentPlan>, slot: 'first' | 'second' | 'other' | 'midMonth') {
   if (plan.reasons.length) return null;
-  if (slot === 'midMonth') return plan.midMonth?.amount ?? null;
-  return displayedPayrollPayout(plan.remaining[slot], plan.exactPayout || plan.fromOneC[slot]);
+  if (!plan.priorCreditMinor) {
+    return slot === 'midMonth' ? plan.midMonth?.amount ?? null
+      : displayedPayrollPayout(plan.remaining[slot], plan.exactPayout || plan.fromOneC[slot]);
+  }
+  const amounts = {
+    midMonth: plan.midMonth?.amount ?? null,
+    first: plan.display.first ? plan.remaining.first : 0,
+    second: plan.display.second ? plan.remaining.second : 0,
+    other: plan.display.other ? plan.remaining.other : 0,
+  };
+  let credit = plan.priorCreditMinor;
+  for (const date of ['midMonth', 'first', 'second', 'other'] as const) {
+    const amount = amounts[date];
+    if (date === slot) {
+      if (amount === null) return null;
+      const exact = date === 'midMonth' || plan.exactPayout || plan.fromOneC[date];
+      return displayedPayrollPayout(Math.max(0, amount - credit), exact);
+    }
+    credit = Math.max(0, credit - (amount ?? 0));
+  }
+  return null;
 }
 
 export function monthlyPayrollRemainingMinor(plan: ReturnType<typeof buildEmployeePaymentPlan>) {

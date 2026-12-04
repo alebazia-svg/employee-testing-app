@@ -9,6 +9,7 @@ import { matchPayrollAdvanceEmployee } from './payroll-one-c-advances';
 import { readPayrollSettlementSource } from './payroll-settlement-source';
 import { readZalinaAgreement } from './payroll-zalina-agreement';
 import type { PayrollPlanInput } from './payroll-upcoming-plan';
+import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_TRAINEE_NAME } from './payroll-trainee';
 
 const ARCHIVE_KIND = 'PAYOUT_RECONCILIATION';
 const AUDIT_KIND = 'PAYOUT_RECONCILIATION_AUDIT';
@@ -73,13 +74,18 @@ function archiveAccruals(run: Final, period: string): Omit<PayrollPlanInput, 'do
 }
 
 async function loadFresh(period: string, today: string, refresh: boolean, useArchivedHistory: boolean): Promise<PayrollSettlementEvidence> {
-  const previous = useArchivedHistory ? await readArchive(payrollCalendarMonth(period).previous) : null;
+  const previousPeriod = payrollCalendarMonth(period).previous;
+  const [previous, priorFinal] = await Promise.all([
+    useArchivedHistory ? readArchive(previousPeriod) : null,
+    period === FILM_NOVEMBER_CREDIT_PERIOD ? currentFinal(previousPeriod) : null,
+  ]);
   const previousCalendar = previous && !previous.data.changedAt ? calendarPayrollEvidence(previous.data.evidence) : undefined;
   const settlement = await readPayrollSettlementSource(period, today, refresh, true, true,
     previousCalendar && previous ? { value: previousCalendar, revision: previous.row.revision } : undefined);
   if (!settlement.balance) throw Error('PAYROLL_BALANCE_MISSING');
   const agreement = period === '2026-11' ? readZalinaAgreement(settlement.cash) : null;
-  return { ...settlement, balance: settlement.balance, agreement };
+  return { ...settlement, balance: settlement.balance, agreement,
+    timurNovemberAccrual: priorFinal ? archiveAccruals(priorFinal, previousPeriod).find(row => row.name === FILM_TRAINEE_NAME) : undefined };
 }
 
 async function flagChange(archive: StoredArchive, changed: boolean, auditFailed = false) {
