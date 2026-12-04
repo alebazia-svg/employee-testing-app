@@ -12,7 +12,7 @@ export type PayrollSettlementArchiveStatus = {
   reviewedAt: string;
   auditFailedAt?: string;
 };
-export type ArchivedPayrollRow = { name: string; paidMinor: number; advanceMinor: number; remainingMinor: number | null };
+export type ArchivedPayrollRow = { name: string; paidMinor: number; advanceMinor: number; remainingMinor: number | null; priorCreditMinor?: number };
 type PayrollArchiveRow = ArchivedPayrollRow & { receipts: Array<{ key: string; amountMinor: number; advanceMinor: number }> };
 
 export function payrollCalendarMonth(period: string) {
@@ -53,7 +53,8 @@ export function inspectPayrollSettlement(evidence: PayrollSettlementEvidence, ac
     const plan = period >= FIRST_PLANNED_PERIOD
       ? buildEmployeePaymentPlan({ ...accrual, ...payrollPlanSource(summary) }, period, agreement ?? null, cash.dateTo) : null;
     const planned = plan ? monthlyPayrollRemainingMinor(plan) : verifiedHistoricalPayrollRemainingMinor(summary, accrual, period);
-    const remainingMinor = planned === null ? null : Math.max(planned, approvedCashRemainingMinor(accrual, summary.periodPaid, period));
+    const remainingMinor = planned === null ? null : Math.max(planned,
+      approvedCashRemainingMinor(accrual, summary.periodPaid, period, summary.priorCreditMinor));
     const allocated = summary.monthly ? summary.monthly.currentDocuments
       : summary.documents.filter(doc => summary.assignments.get(doc.key)?.period === period);
     let duplicate = false;
@@ -65,7 +66,8 @@ export function inspectPayrollSettlement(evidence: PayrollSettlementEvidence, ac
         advanceMinor: Math.min(short, Math.round((summary.assignments.get(doc.key)?.advance ?? 0) * 100)) };
     }).sort(keyOrder);
     rows.push({ name, paidMinor: Math.round(summary.periodPaid * 100),
-      advanceMinor: Math.round(summary.advances * 100), remainingMinor, receipts });
+      advanceMinor: Math.round(summary.advances * 100), remainingMinor, receipts,
+      ...(summary.priorCreditMinor ? { priorCreditMinor: summary.priorCreditMinor } : {}) });
     if (remainingMinor !== 0 || duplicate
       || receipts.reduce((sum, receipt) => sum + receipt.amountMinor, 0) !== Math.round(summary.periodPaid * 100)) blocked.push(name);
   }

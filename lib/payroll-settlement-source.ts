@@ -48,8 +48,7 @@ export async function readPayrollSettlementSource(periodKey: string, today: stri
       const previousMonthRead = includePreviousMonth && periodKey >= '2026-11'
         ? archivedPrevious?.value ?? readPreviousSettlementMonth(periodKey) : undefined;
       const [cash, ledger, previousMonth] = await Promise.all([
-        (includePreviousMonth ? readPayrollCashWindow(window.dateFrom, window.dateTo, getPayrollOneCCashPayments)
-          : getPayrollOneCCashPayments(window.dateFrom, window.dateTo))
+        readPayrollCashWindow(window.dateFrom, window.dateTo, getPayrollOneCCashPayments)
           .catch(() => { throw new PayrollSettlementReadError('cash'); }),
         getPayrollOneCLedger(window.dateFrom, window.dateTo)
           .catch(() => { throw new PayrollSettlementReadError('accruals'); }),

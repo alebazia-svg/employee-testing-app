@@ -1,11 +1,12 @@
 import { payrollFirstPayoutPeriod, payrollLedgerAccrualPeriod, type PayrollLedgerRead } from './payroll-one-c-ledger';
 import type { PayrollCashRead } from './payroll-one-c-payments';
 import { payrollPaymentDateColumn, payrollPaymentMonth, type PaymentMonth } from './payroll-settlement-month';
+import { FILM_TRAINEE_NAME } from './payroll-trainee';
 
 type Payment = PayrollCashRead['documents'][number];
 type Movement = NonNullable<PayrollLedgerRead['allocationEvidence']>['movements'][number];
 type PeriodAmount = { period: string; amountMinor: number };
-type ReconciliationContext = { approvedAccrual?: PeriodAmount; carriedAdvance?: PeriodAmount; forwardTo?: string };
+type ReconciliationContext = { approvedAccrual?: PeriodAmount; carriedAdvance?: PeriodAmount; forwardTo?: string; approvedRecipientPair?: boolean };
 type Reconciliation = { parts: ReadonlyMap<string, PaymentMonth | null>; issues: ReadonlyMap<string, string>; complete: boolean; sourceIssue?: string };
 
 export const FIRST_INFERRED_PAYROLL_PERIOD = '2026-11';
@@ -19,7 +20,7 @@ function offsetMonth(period: string, offset: -1 | 1) {
 }
 
 export function reconcilePayrollPayments(name: string, refs: readonly string[], cash: PayrollCashRead, ledger?: PayrollLedgerRead, matchedInstallments?: ReadonlyMap<string, string>, context?: ReconciliationContext): Reconciliation {
-  const { approvedAccrual, carriedAdvance, forwardTo } = context ?? {};
+  const { approvedAccrual, carriedAdvance, forwardTo, approvedRecipientPair } = context ?? {};
   const documents = cash.documents.filter(document => document.identityConfirmed && refs.includes(document.employeeRef.toLowerCase()));
   const parts = new Map(documents.map(document => [document.key, payrollPaymentMonth(name, document, Boolean(forwardTo))]));
   const issues = new Map<string, string>();
@@ -34,11 +35,11 @@ export function reconcilePayrollPayments(name: string, refs: readonly string[], 
 
   const opening = evidence.opening.filter(row => refs.includes(row.employeeRef));
   const movements = evidence.movements.filter(row => refs.includes(row.employeeRef));
-  // Keep the existing special recipient-pair rules. Inference requires one
-  // known employee account and one organization.
+  // Only Timur can use his explicitly reviewed legacy/personal pair.
   const organizationCount = new Set([...opening, ...movements].map(row => row.organizationRef)).size;
-  if (refs.length !== 1 || organizationCount > 1) {
-    const reason = refs.length !== 1 ? 'Для сотрудника найдено несколько получателей в 1С'
+  const ambiguousRecipient = refs.length !== 1 && !(name === FILM_TRAINEE_NAME && refs.length === 2 && approvedRecipientPair);
+  if (ambiguousRecipient || organizationCount > 1) {
+    const reason = ambiguousRecipient ? 'Для сотрудника найдено несколько получателей в 1С'
       : 'Начисления и выдачи относятся к разным организациям';
     for (const key of issues.keys()) issues.set(key, reason);
     return { parts, issues, complete: false };

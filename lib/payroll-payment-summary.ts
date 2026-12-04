@@ -1,10 +1,49 @@
-import { cashPayrollAccrualMinor, displayedPayrollPayout, inferPayrollPlanInstallments, usesExactPayrollPayout, type PayrollPlanInput } from './payroll-upcoming-plan';
+import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, displayedPayrollPayout, inferPayrollPlanInstallments, nextPayrollDate, usesExactPayrollPayout, type PayrollPlanInput } from './payroll-upcoming-plan';
 import { employeeSalaryBalance, type PayrollBalanceRead } from './payroll-one-c-balances';
 import { resolvePayrollSettlementIdentities, type PayrollCashRead } from './payroll-one-c-payments';
 import { payrollPostedAccrual, payrollPostedFirstPayout, type PayrollLedgerRead } from './payroll-one-c-ledger';
 import { oldestPayrollDebt } from './payroll-oldest-debt';
 import { FIRST_INFERRED_PAYROLL_PERIOD, reconcilePayrollPayments } from './payroll-payment-allocation';
-export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead; previousMonth?: { cash: PayrollCashRead; ledger: PayrollLedgerRead } };
+import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, roundFilmNovemberAdvanceMinor } from './payroll-trainee';
+
+type Accrual = Omit<PayrollPlanInput, 'documents'>;
+export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead;
+  previousMonth?: { cash: PayrollCashRead; ledger: PayrollLedgerRead };
+  timurNovemberAccrual?: Accrual;
+};
+
+function previousPayrollCredit(data: Evidence, employee: string, refs: readonly string[]) {
+  if (employee !== FILM_TRAINEE_NAME || data.periodKey !== FILM_NOVEMBER_CREDIT_PERIOD) return 0;
+  const previous = data.previousMonth;
+  const prior = data.timurNovemberAccrual;
+  if (!previous || previous.cash.dateFrom !== `${FILM_PERSONAL_FROM}-01` || prior?.name !== employee
+    || !prior.approvedAccrual || !previous.ledger.allocationEvidence || !data.ledger?.allocationEvidence) return 0;
+  const period = FILM_PERSONAL_FROM;
+  // The next settlement cycle must not change the previous month's credit.
+  const nextCycle = nextPayrollDate(data.periodKey, 1);
+  const cash = { ...data.cash, dateFrom: previous.cash.dateFrom,
+    documents: [...previous.cash.documents, ...data.cash.documents.filter(doc => doc.documentDate < nextCycle)] };
+  const movements = [...previous.ledger.allocationEvidence.movements,
+    ...data.ledger.allocationEvidence.movements.filter(row => row.date < nextCycle)];
+  const ledger = { ...data.ledger, dateFrom: previous.ledger.dateFrom, movementCount: movements.length,
+    allocationEvidence: { opening: previous.ledger.allocationEvidence.opening, movements } };
+  const postedFirstPayout = payrollPostedFirstPayout(ledger, refs, period);
+  const postedInstallments = inferPayrollPlanInstallments(prior, period, ledger, refs, postedFirstPayout);
+  const accruedInOneC = payrollPostedAccrual(ledger, [...refs], period);
+  const approvedMinor = cashPayrollAccrualMinor(prior);
+  const accruedMinor = Math.max(approvedMinor, Math.round((accruedInOneC ?? 0) * 100));
+  // Resolve has already verified the single permitted pair of 1C recipients.
+  const reconciled = reconcilePayrollPayments(employee, refs, cash, ledger, postedInstallments.matched,
+    { approvedAccrual: { period, amountMinor: accruedMinor }, approvedRecipientPair: refs.length === 2 });
+  if (!reconciled.complete) return 0;
+  const documents = cash.documents.filter(doc => reconciled.parts.get(doc.key)?.period === period);
+  const plan = buildEmployeePaymentPlan({ ...prior, documents, assignments: reconciled.parts, postedFirstPayout, postedInstallments },
+    period, null, cash.dateTo);
+  const paidMinor = documents.reduce((sum, document) => sum + Math.round(document.amount * 100), 0);
+  const overpayment = plan.reasons.length ? 0 : Math.max(0, Math.min(plan.transferableOverpayment, paidMinor - accruedMinor));
+  const advancesMinor = documents.reduce((sum, document) => sum + Math.round((reconciled.parts.get(document.key)?.advance ?? 0) * 100), 0);
+  return advancesMinor >= overpayment ? roundFilmNovemberAdvanceMinor(employee, period, overpayment) : 0;
+}
 export function paymentCardSummary(data: Evidence | null, employee: string, names: string[], plan?: Omit<PayrollPlanInput, 'documents'>) {
   if (!data) return null;
   const prior = data.previousMonth;
@@ -17,7 +56,8 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   const currentDocuments = data.cash.documents.filter(d => d.identityConfirmed && refs.includes(d.employeeRef.toLowerCase()));
   const oldestDebt = refs.length === 1 ? oldestPayrollDebt(employee, refs[0], data.periodKey, data.ledger, data.cash, balance.remainingMinor) : null;
   const postedFirstPayout = payrollPostedFirstPayout(data.ledger, refs, data.periodKey);
-  const postedInstallments = plan ? inferPayrollPlanInstallments(plan, data.periodKey, data.ledger, refs, postedFirstPayout) : undefined;
+  const priorCreditMinor = previousPayrollCredit(data, employee, refs);
+  const postedInstallments = plan ? inferPayrollPlanInstallments(plan, data.periodKey, data.ledger, refs, postedFirstPayout, priorCreditMinor) : undefined;
   const approvedAccrual = plan?.approvedAccrual ? { period: data.periodKey, amountMinor: cashPayrollAccrualMinor(plan) } : undefined;
   const previous = data.previousMonth;
   const previousParts = previous && reconcilePayrollPayments(employee, refs, previous.cash, previous.ledger,
@@ -46,10 +86,10 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
     && (employee === 'Даудова Татьяна' || employee === 'Тохов Астемир');
   const accruedInOneC = payrollPostedAccrual(data.ledger, identity, data.periodKey, firstPayoutIsMonthly);
   const verifiedRemaining = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD && reconciliation.complete && accruedInOneC !== null
-    ? Math.max(0, Math.round((accruedInOneC - periodPaid) * 100) / 100) : null;
+    ? Math.max(0, Math.round((accruedInOneC - periodPaid) * 100) - priorCreditMinor) / 100 : null;
   const reconciliationIssue = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD ? reconciliation.sourceIssue : undefined;
   return { balance, documents, monthly, assignments, allocationIssues: reconciliation.issues, reconciliationIssue, verifiedRemaining,
-    accruedInOneC, postedFirstPayout, postedInstallments, reconciliationComplete: reconciliation.complete,
+    accruedInOneC, postedFirstPayout, postedInstallments, reconciliationComplete: reconciliation.complete, priorCreditMinor,
     advances: monthly?.advances ?? advances, periodPaid: monthly?.paid ?? periodPaid, unassigned: monthly ? 0 : reconciliation.issues.size,
     paid: documents.reduce((s, d) => s + Math.round(d.amount * 100), 0) / 100 };
 }
@@ -63,15 +103,18 @@ export function payrollPlanSource(summary: ReturnType<typeof paymentCardSummary>
     reconciliationIssue: summary?.reconciliationIssue,
     postedFirstPayout: summary?.postedFirstPayout,
     postedInstallments: summary?.postedInstallments,
+    priorCreditMinor: summary?.priorCreditMinor,
     allocatedAmounts: summary?.monthly ? new Map(summary.monthly.currentDocuments.map(item => [item.key, item.amount])) : undefined,
   };
 }
 
 
-export function approvedCashRemainingMinor(accrual: Omit<PayrollPlanInput, 'documents'>, paid: number, period: string) {
+export function approvedCashRemainingMinor(accrual: Accrual, paid: number, period: string, priorCreditMinor = 0) {
   const approved = cashPayrollAccrualMinor(accrual);
-  const rounded = displayedPayrollPayout(approved, usesExactPayrollPayout(accrual.name, period)) ?? approved;
-  return Math.max(0, Math.min(approved, rounded) - Math.round(paid * 100));
+  const exact = usesExactPayrollPayout(accrual.name, period);
+  const rounded = displayedPayrollPayout(approved, exact) ?? approved;
+  const remaining = Math.max(0, Math.min(approved, rounded) - Math.round(paid * 100) - priorCreditMinor);
+  return priorCreditMinor ? displayedPayrollPayout(remaining, exact) ?? remaining : remaining;
 }
 
 export function verifiedHistoricalPayrollRemainingMinor(summary: ReturnType<typeof paymentCardSummary>,

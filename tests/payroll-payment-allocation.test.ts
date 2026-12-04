@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import type { PayrollCashRead } from '../lib/payroll-one-c-payments';
 import { payrollPostedFirstPayout, type PayrollLedgerRead } from '../lib/payroll-one-c-ledger';
 import { reconcilePayrollPayments } from '../lib/payroll-payment-allocation';
-import { buildEmployeePaymentPlan } from '../lib/payroll-upcoming-plan';
+import { buildEmployeePaymentPlan, monthlyPayrollRemainingMinor, payrollPayoutForSlot } from '../lib/payroll-upcoming-plan';
+import { paymentCardSummary, payrollPlanSource, type Evidence } from '../lib/payroll-payment-summary';
+import { FILM_TRAINEE_NAME } from '../lib/payroll-trainee';
+import { inspectPayrollSettlement } from '../lib/payroll-settlement-archive';
 
 type Payment = PayrollCashRead['documents'][number];
 type Movement = NonNullable<PayrollLedgerRead['allocationEvidence']>['movements'][number];
@@ -172,4 +175,77 @@ test('a known fully closed month sends the next off-schedule receipt to the foll
     withdrawal(paid), withdrawal(advance)]);
   assert.equal(result.parts.get(advance.key)?.period, '2026-12');
   assert.equal(result.parts.get(advance.key)?.advance, 10_000);
+});
+
+test('credits confirmed November excess once, without moving the receipt or changing the paid total', () => {
+  const employee = FILM_TRAINEE_NAME;
+  const employeeRef = 'f393105e-c21e-11f0-a343-002590803daf';
+  const identity = { employeeRef, employeeName: 'СтажерРозница' };
+  const october = { ...payment('october', '2026-11-01', 64_800), ...identity };
+  const november = { ...payment('november', '2026-11-11', 58_000, 'Аванс 11.2026', '2026-11'), ...identity };
+  const cash = (dateFrom: string, dateTo: string, documents: Payment[]): PayrollCashRead =>
+    ({ dateFrom, dateTo, checkedAt, documents });
+  const ledger = (dateFrom: string, dateTo: string, movements: Movement[]): PayrollLedgerRead => ({
+    dateFrom, dateTo, checkedAt, employees: [identity], movementCount: movements.length,
+    allocationEvidence: { opening: [], movements: movements.map(row => ({ ...row, employeeRef })) },
+  });
+  const prior = { name: employee, grossPay: 56_084, dayPay: 0, fixedDeduction: 0, advance: 58_000, approvedAccrual: true };
+  const next = { ...prior, grossPay: 3_000, advance: 0, approvedAccrual: false, earnedToDate: true };
+  const evidence: Evidence = { periodKey: '2026-12', cash: cash('2026-12-01', '2026-12-04', []),
+    ledger: ledger('2026-12-01', '2026-12-04', []),
+    balance: { version: 1, checkedAt, asOf: '2026-12-04', rows: [{ ...identity, organizationRef: 'organization', signedMinor: 6_500_000 }] },
+    timurNovemberAccrual: prior, previousMonth: { cash: cash('2026-11-01', '2026-11-30', [october, november]),
+      ledger: ledger('2026-11-01', '2026-11-30', [accrual('old:1', '2026-11-01', 64_800, 'Проценты за октябрь'),
+        withdrawal(october), withdrawal(november)]) } };
+  const summarize = (source: Evidence) => paymentCardSummary(source, employee, [employee], next);
+  const summary = summarize(evidence);
+  assert.equal(summary?.priorCreditMinor, 190_000);
+  assert.equal(summary?.periodPaid, 0);
+  assert.deepEqual(summary?.documents, []);
+  const other = { ...next, name: 'Чеченова Милана', dayPay: 1_000 };
+  for (const { employee, period } of [{ employee: other, period: '2026-12' }, { employee: next, period: '2027-01' }]) {
+    const input = { ...employee, documents: [] };
+    const ordinary = buildEmployeePaymentPlan(input, period, null, evidence.cash.dateTo);
+    assert.deepEqual(buildEmployeePaymentPlan({ ...input, priorCreditMinor: 190_000 }, period, null, evidence.cash.dateTo), ordinary);
+  }
+  const plan = buildEmployeePaymentPlan({ ...next, ...payrollPlanSource(summary) }, evidence.periodKey, null, evidence.cash.dateTo);
+  assert.equal(payrollPayoutForSlot(plan, 'first'), 0);
+  assert.equal(payrollPayoutForSlot(plan, 'second'), 100_000);
+  assert.equal(monthlyPayrollRemainingMinor(plan), 100_000);
+  assert.equal(summarize({ ...evidence, timurNovemberAccrual: { ...prior, approvedAccrual: false } })?.priorCreditMinor, 0);
+  assert.equal(summarize({ ...evidence, timurNovemberAccrual: { ...prior, grossPay: 57_900 } })?.priorCreditMinor, 0,
+    'rounding two halves up is not an overpayment');
+  assert.equal(summarize({ ...evidence, previousMonth: { ...evidence.previousMonth!,
+    ledger: ledger('2026-11-01', '2026-11-30', [withdrawal(october)]) } })?.priorCreditMinor, 0,
+    'an unmatched expense cannot create an advance');
+
+  const netPosting = accrual('net-january:1', '2027-01-16', 1_000, '');
+  const scheduled = { ...evidence, cash: cash('2026-12-01', '2027-01-16', []),
+    ledger: ledger('2026-12-01', '2027-01-16', [netPosting]) };
+  const scheduledSummary = summarize(scheduled);
+  assert.equal(scheduledSummary?.priorCreditMinor, 190_000);
+  assert.equal(scheduledSummary?.postedInstallments?.amounts.second, 1_000);
+  const scheduledPlan = buildEmployeePaymentPlan({ ...next, ...payrollPlanSource(scheduledSummary) }, evidence.periodKey, null, scheduled.cash.dateTo);
+  assert.equal(monthlyPayrollRemainingMinor(scheduledPlan), 100_000, 'the posting already includes the credit');
+
+  const paid = { ...payment('january', '2027-01-16', 1_000), ...identity };
+  const settled = { ...scheduled, cash: cash('2026-12-01', '2027-01-16', [paid]),
+    ledger: ledger('2026-12-01', '2027-01-16', [netPosting, withdrawal(paid)]) };
+  const settledSummary = summarize(settled);
+  const settledPlan = buildEmployeePaymentPlan({ ...next, ...payrollPlanSource(settledSummary) }, evidence.periodKey, null, settled.cash.dateTo);
+  assert.equal(settledSummary?.periodPaid, 1_000);
+  assert.equal(monthlyPayrollRemainingMinor(settledPlan), 0);
+  const withoutPosting = { ...settled, ledger: ledger('2026-12-01', '2027-01-16', [withdrawal(paid)]) };
+  const cashOnlyPlan = buildEmployeePaymentPlan({ ...next, ...payrollPlanSource(summarize(withoutPosting)) },
+    evidence.periodKey, null, withoutPosting.cash.dateTo);
+  assert.equal(monthlyPayrollRemainingMinor(cashOnlyPlan), 0, 'a rounded issue closes the cash plan');
+  const gross = { ...next, grossPay: 3_570, ...payrollPlanSource(summary) };
+  const beforeRounding = buildEmployeePaymentPlan(gross, evidence.periodKey, null, evidence.cash.dateTo);
+  assert.equal(payrollPayoutForSlot(beforeRounding, 'first'), 0);
+  assert.equal(payrollPayoutForSlot(beforeRounding, 'second'), 150_000, 'round after deducting the confirmed credit from raw earnings');
+  const archive = inspectPayrollSettlement(settled, [{ ...next, approvedAccrual: true, earnedToDate: false }]);
+  assert.equal(archive.complete, true);
+  assert.equal(archive.rows[0].remainingMinor, 0);
+  assert.equal(archive.rows[0].priorCreditMinor, 190_000);
+  assert.equal(archive.rows[0].paidMinor, 100_000);
 });

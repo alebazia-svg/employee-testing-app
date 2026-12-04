@@ -4,6 +4,7 @@ import { bindPersonalPayrollHistory, projectPersonalSettlement } from '../lib/em
 import type { PayrollDirectoryUser } from '../lib/payroll-calculation-engine';
 import type { PayrollCashRead } from '../lib/payroll-one-c-payments';
 import type { PayrollLedgerRead } from '../lib/payroll-one-c-ledger';
+import { FILM_PERSONAL_NAME, FILM_TRAINEE_NAME } from '../lib/payroll-trainee';
 const name = 'Абшаева Зухра';
 const user: PayrollDirectoryUser = { id: 4, name, payrollName: name, role: 'EMPLOYEE', isActive: true, department: 'retail',
   payrollSalaryType: 'retail_sales_bonus', payrollReportGroup: null, payrollFixedSalary: null, payrollRuleFrom: null, payrollRuleThrough: null };
@@ -18,6 +19,81 @@ test('legacy history uses explicit unique binding without mutating the saved run
   }
   assert.equal(bindPersonalPayrollHistory({ ...run, employeeResults: [{ ...run.employeeResults[0], userId: 5 }] }, [user], 4), null);
   assert.equal(bindPersonalPayrollHistory({ ...run, employeeResults: [...run.employeeResults, ...run.employeeResults] }, [user], 4), null);
+});
+
+test('only Timur’s confirmed binding opens the legacy payroll from November', () => {
+  const timur = { ...user, name: FILM_PERSONAL_NAME, payrollName: FILM_TRAINEE_NAME };
+  const november = { ...run, period: { periodKey: '2026-11' }, employeeResults: [{ ...run.employeeResults[0], employeeName: FILM_TRAINEE_NAME }] };
+  assert.equal(bindPersonalPayrollHistory(november, [timur], timur.id)?.run.employeeResults[0].userId, timur.id);
+  assert.equal(november.employeeResults[0].userId, null);
+  assert.equal(bindPersonalPayrollHistory(november, [{ ...timur, name }], timur.id), null);
+  assert.equal(bindPersonalPayrollHistory(november, [timur, { ...timur, id: 5, isActive: false }], timur.id), null);
+  assert.equal(bindPersonalPayrollHistory({ ...november, period: { periodKey: '2026-10' } }, [timur], timur.id), null);
+  assert.equal(bindPersonalPayrollHistory({ ...november, employeeResults: [{ ...november.employeeResults[0], userId: 5 }] }, [timur], timur.id), null);
+});
+
+test('Timur’s confirmed 1C receipt stays 58,000 and exactly 1,900 is shown as transferred', () => {
+  const dates = { dateFrom: '2026-11-01', dateTo: '2026-12-04', checkedAt: '2026-12-04' };
+  const employeeRef = 'f393105e-c21e-11f0-a343-002590803daf';
+  const employee = { employeeRef, employeeName: 'СтажерРозница' };
+  const payment = { ...employee, key: 'advance:1', documentNumber: '1', documentDate: '2026-11-11', amount: 58_000,
+    comment: 'аванс 11.2026', advancePeriod: '2026-11', identityConfirmed: true };
+  const cash = { ...dates, documents: [payment] };
+  const ledger = { ...dates, employees: [employee], movementCount: 1, allocationEvidence: { opening: [], movements: [
+    { key: 'advance:2', employeeRef, organizationRef: 'org', date: payment.documentDate, sign: 1,
+      amountMinor: 5_800_000, kind: 'cash_expense', comment: '' },
+  ] } };
+  assert.deepEqual(projectPersonalSettlement('2026-11', FILM_TRAINEE_NAME, cash, ledger, 56_100, { grossPay: 56_084 }),
+    { accrued: 56_100, paid: 58_000, remaining: 0, creditedToNextMonth: 1_900 });
+  for (const changed of [{ identityConfirmed: false }, { employeeRef: 'other' }, { amount: 58_001 },
+    { comment: 'зарплата за 2026-11', advancePeriod: null }]) {
+    assert.deepEqual(projectPersonalSettlement('2026-11', FILM_TRAINEE_NAME,
+      { ...cash, documents: [{ ...payment, ...changed }] }, ledger, 56_100, { grossPay: 56_084 }),
+    { accrued: 56_100, paid: null, remaining: null });
+  }
+});
+
+test('December history keeps November credit separate from January cash', () => {
+  const dates = { dateFrom: '2026-12-01', dateTo: '2027-01-16', checkedAt: '2027-01-16' };
+  const employeeRef = 'f393105e-c21e-11f0-a343-002590803daf';
+  const employee = { employeeRef, employeeName: 'СтажерРозница' };
+  const cash: PayrollCashRead = { ...dates, documents: [{ ...employee, key: 'salary:1', documentNumber: '1',
+    documentDate: '2027-01-16', amount: 1_700, comment: '', advancePeriod: null, identityConfirmed: true }] };
+  const ledger: PayrollLedgerRead = { ...dates, employees: [employee], movementCount: 1, allocationEvidence: { opening: [], movements: [
+    { key: 'salary:2', employeeRef, organizationRef: 'org', date: '2027-01-16', sign: 1,
+      amountMinor: 170_000, kind: 'cash_expense', comment: '' },
+  ] } };
+  assert.deepEqual(projectPersonalSettlement('2026-12', FILM_TRAINEE_NAME, cash, ledger, 3_600, { grossPay: 3_600, novemberCredit: 1_900 }),
+    { accrued: 3_600, paid: 1_700, remaining: 0, creditedFromEarlier: 1_900 });
+});
+
+test('another employee gets debt information only after a real advance exceeds the approved cash plan', () => {
+  const period = '2026-11';
+  const dates = { dateFrom: '2026-11-01', dateTo: '2026-12-04', checkedAt: '2026-12-04' };
+  const employee = { employeeRef: 'person', employeeName: name };
+  const project = (issued: number, grossPay: number, options?: { noEvidence?: boolean; differentMonth?: boolean; regularSalary?: boolean }) => {
+    const receipt = { ...employee, key: 'expense:1', documentNumber: '1', documentDate: '2026-11-18', amount: issued,
+      identityConfirmed: true, comment: options?.regularSalary ? 'зарплата за 2026-11' : 'аванс',
+      advancePeriod: options?.regularSalary ? null : options?.differentMonth ? '2026-12' : period };
+    const cash = { ...dates, documents: [receipt] };
+    const movements = options?.noEvidence ? [] : [
+      { key: 'expense:2', employeeRef: employee.employeeRef, organizationRef: 'org', date: receipt.documentDate,
+        sign: 1, amountMinor: Math.round(issued * 100), kind: 'cash_expense', comment: '' },
+    ];
+    const ledger = { ...dates, employees: [employee], movementCount: movements.length, allocationEvidence: { opening: [], movements } };
+    const approvedDebtPlan = { name, salaryType: 'retail_sales_bonus', grossPay, dayPay: 0, advance: 0, fixedDeduction: 0 };
+    const accrued = Math.round(grossPay / 100) * 100;
+    return {
+      withCard: projectPersonalSettlement(period, name, cash, ledger, accrued, { grossPay, approvedDebtPlan }),
+      before: projectPersonalSettlement(period, name, cash, ledger, accrued),
+    };
+  };
+  const confirmed = project(55_000, 50_000);
+  assert.deepEqual(confirmed.withCard, { ...confirmed.before, confirmedAdvanceDebt: 5000 });
+  assert.deepEqual(confirmed.before, { accrued: 50_000, paid: null, remaining: null });
+  for (const result of [project(90_000, 89_803.62), project(50_000, 50_000),
+    project(55_000, 50_000, { noEvidence: true }), project(55_000, 50_000, { differentMonth: true }),
+    project(55_000, 50_000, { regularSalary: true })]) assert.deepEqual(result.withCard, result.before);
 });
 
 // Reproduces the complete live September/October evidence read on 23 October:
