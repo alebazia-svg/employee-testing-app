@@ -15,7 +15,6 @@ type RetailPromoState = {
   readState: ReadState;
   newSales: readonly EmployeeRetailPromoSale[];
   markViewed: (sales: readonly EmployeeRetailPromoSale[]) => void;
-  retry: () => void;
 };
 const Context = createContext<RetailPromoState | null>(null);
 
@@ -42,8 +41,6 @@ export function EmployeeRetailPromoProvider({ participant, employeeId, today, pa
   const [readState, setReadState] = useState<ReadState>('loading');
   const [freshSales, setFreshSales] = useState<readonly EmployeeRetailPromoSale[]>(emptySales);
   const [seen, setSeen] = useState<ReadonlySet<string>>();
-  const [retryCount, setRetryCount] = useState(0);
-  const retry = useCallback(() => setRetryCount(n => n + 1), []);
 
   useEffect(() => {
     if (!active) return;
@@ -102,12 +99,12 @@ export function EmployeeRetailPromoProvider({ participant, employeeId, today, pa
       }
     }, 30_000);
     return () => { stopped = true; stop(); flight?.abort(); };
-  }, [canRead, request, remember, retryCount]);
+  }, [canRead, request, remember]);
 
   const live = canRead ? store?.promo : undefined;
   const newSales = useMemo(() => active && live && seen ? unseenEmployeeRetailPromoSales(freshSales, seen) : emptySales,
     [active, live, freshSales, seen]);
-  const value = useMemo(() => ({ live, readState, newSales, markViewed, retry }), [live, readState, newSales, markViewed, retry]);
+  const value = useMemo(() => ({ live, readState, newSales, markViewed }), [live, readState, newSales, markViewed]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

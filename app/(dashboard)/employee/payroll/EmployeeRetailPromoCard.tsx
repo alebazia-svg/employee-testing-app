@@ -6,18 +6,19 @@ import { useEmployeeRetailPromo } from '@/components/EmployeeRetailPromoProvider
 import { PayrollRetailPromoBreakdown } from '@/components/PayrollRetailPromoBreakdown';
 import { moscowDateKey } from '@/lib/one-c-date';
 import { retailPromoProductLabels, retailPromoUnitBonus } from '@/lib/payroll-retail-promo-breakdown';
-import { employeeRetailPromoTotal, type BookedRetailPromo } from '@/lib/payroll-retail-promo-live-view';
+import type { BookedRetailPromo, employeeRetailPromoTotal } from '@/lib/payroll-retail-promo-live-view';
 import { getRetailPromoStatus, retailPromoPeriodDates } from '@/lib/payroll-retail-promo-period';
 
 const period = retailPromoPeriodDates.from.slice(0, 7);
 const money = new Intl.NumberFormat('ru-RU');
-const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long' });
+const time = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' });
 
-export function EmployeeRetailPromoCard({ participant, month, booked, final = false, canAcknowledge }: {
+export function EmployeeRetailPromoCard({ participant, month, booked, total, final = false, canAcknowledge }: {
   participant: boolean;
   month: string;
   booked?: BookedRetailPromo;
+  total: ReturnType<typeof employeeRetailPromoTotal>;
   final?: boolean;
   canAcknowledge: boolean;
 }) {
@@ -49,7 +50,6 @@ export function EmployeeRetailPromoCard({ participant, month, booked, final = fa
   const canRead = participant && month === period && !final && status !== 'Запланирована';
   const live = canRead ? promo?.live : undefined;
   const readState = promo?.readState ?? 'loading';
-  const total = employeeRetailPromoTotal(booked, live?.postings ?? []);
   const hasTotal = total !== undefined;
   const cardRef = useRef<HTMLElement>(null);
   const sequence = useRef(0);
@@ -92,6 +92,9 @@ export function EmployeeRetailPromoCard({ participant, month, booked, final = fa
   if (!(participant && active) && !hasTotal) return null;
 
   const stale = canRead && readState === 'failed';
+  const checkedAt = stale && live ? new Date(live.checkedAt) : undefined;
+  const snapshotDate = checkedAt ? `${day.format(checkedAt)}, ${time.format(checkedAt)} МСК`
+    : stale && hasTotal && booked?.through ? day.format(new Date(`${booked.through}T12:00:00Z`)) : undefined;
   const badge = <span className={'shrink-0 rounded-md px-1 py-0.5 text-[11px] leading-4 font-semibold ' + (active ? 'bg-[#754725] text-white' : 'bg-[#eeeae5] text-[#5e5953]')}>{status}</span>;
   const dates = <p className='shrink-0 whitespace-nowrap text-xs text-[#67645f]'>3–10 декабря<span className='sr-only'> включительно</span></p>;
   return <section ref={cardRef} aria-label='Бонус за продажи по акции' aria-live='polite' className={'relative mb-3 rounded-xl border px-3 py-2.5 ' + (active ? 'border-[#dfc9b3] bg-[#fffaf4]' : 'border-[#e5ded4] bg-[#faf8f5]')}>
@@ -126,11 +129,7 @@ export function EmployeeRetailPromoCard({ participant, month, booked, final = fa
       {!hasTotal && readState === 'ready' && <p>Пока нет продаж по акции</p>}
       {!hasTotal && readState !== 'ready' && (live || readState === 'loading')
         && <p>{live ? 'По последней проверке продаж по акции нет' : 'Проверяем продажи…'}</p>}
-      {stale && <div className='flex flex-wrap items-center justify-between gap-x-2'>
-        <p>Данные не обновились.{live ? ` Последняя проверка ${date.format(new Date(live.checkedAt))} МСК.`
-          : booked?.through ? ` Последние данные по ${day.format(new Date(booked.through + 'T12:00:00Z'))}.` : ''}</p>
-        <button type='button' className='min-h-11 font-semibold text-[#754725] underline underline-offset-2' onClick={promo?.retry}>Обновить бонус</button>
-      </div>}
+      {stale && <p className='text-xs text-[#67645f]'>{snapshotDate ? `По данным на ${snapshotDate}` : 'Продажи пока не загрузились'}</p>}
     </div>
   </section>;
 }

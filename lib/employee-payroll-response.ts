@@ -65,10 +65,11 @@ async function readMuhamedPayoutHistory(viewer: PayrollViewer, query: URLSearchP
   }
 }
 
-export async function employeePayrollResponse(viewer: PayrollViewer | null, query: URLSearchParams, storedOnly = false) {
+export async function employeePayrollResponse(viewer: PayrollViewer | null, query: URLSearchParams, { preview = false }: { preview?: boolean } = {}) {
   const headers = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
   // Same private projection/auth checks, without waiting for external advances.
   // Invalid/duplicate modes remain in the query and fail normal validation.
+  let storedOnly = false;
   if (query.getAll('snapshot').length === 1 && query.get('snapshot') === 'stored') {
     storedOnly = true;
     query = new URLSearchParams(query);
@@ -90,12 +91,12 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
     if (query.get('month') !== retailPromoPeriod) return Response.json({ postings: [] }, { headers });
     const name = await readEmployeeRetailPromoParticipant(viewer);
     if (!name) return Response.json({ error: 'Акция недоступна.' }, { status: 403, headers });
-    const source = await readEmployeeLiveRetailPromo();
+    const source = await readEmployeeLiveRetailPromo({ persist: !preview });
     if (!source) return Response.json({ error: 'Данные акции не обновились.' }, { status: 503, headers });
     const postings = source.employees[name].map(({ product, quantity, postedDay, originalPostedDay }) =>
       ({ product, quantity, postedDay, originalPostedDay }));
     // Expose only opaque markers scoped to the viewer. Receipt and register identifiers stay server-side.
-    const sales = new Map(source.salesByEmployee[name].map(({ key, postedDay }) => [
+    const sales = new Map((source.salesByEmployee?.[name] ?? []).map(({ key, postedDay }) => [
       createHash('sha256').update(`retail-promo-sale-v1:${viewer.id}:${key}`).digest('base64url'), postedDay,
     ]));
     return Response.json({ postings, sales: Array.from(sales, ([key, postedDay]) => ({ key, postedDay })),

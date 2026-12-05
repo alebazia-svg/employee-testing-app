@@ -1,6 +1,6 @@
 {
   "name": "employee-testing-app",
-  "version": "1.25.58",
+  "version": "1.25.59",
   "private": true,
   "scripts": {
     "dev": "next dev",

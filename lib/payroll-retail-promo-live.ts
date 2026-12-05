@@ -3,14 +3,18 @@ import { moscowDateKey, parseOneCDateTime } from './one-c-date';
 import { getPayrollSalesFacts } from './one-c';
 import { retailPromo } from './payroll-retail-promo';
 import { readRetailPromoPostingResult } from './payroll-retail-promo-automation';
+import { readRetailPromoLiveCheckpoint, saveRetailPromoLiveCheckpoint } from './payroll-retail-promo-live-store';
 import type { RetailPromoLiveSalesPosting } from './payroll-retail-promo-live-view';
 
 const names = Object.values(retailPromo.employees);
 type LiveRows = Record<string, RetailPromoLiveSalesPosting[]>;
 type LiveEvidence = { employees: LiveRows; salesByEmployee: Record<string, { key: string; postedDay: string }[]> };
-type CheckedLiveRows = LiveEvidence & { checkedAt: string };
+type CheckedLiveRows = LiveEvidence & { checkedAt: string; sourceCheckedAt: Date };
 let recent: { day: string; at: number; result: Promise<CheckedLiveRows | null> } | undefined;
-let lastChecked: { startedAt: number; value: CheckedLiveRows } | undefined;
+let lastChecked: CheckedLiveRows | undefined;
+let checkpoint: { source: CheckedLiveRows; saved: Promise<void> } | undefined;
+// Leave time to return the checkpoint within the employee client's 18-second request budget.
+const liveRefreshWaitMs = 12_000;
 
 async function readPostedRetailPromo(day: string): Promise<LiveEvidence | null> {
   const start = retailPromo.from.slice(0, 7) + '-01';
@@ -45,8 +49,8 @@ export function readCheckedLiveRetailPromo(now = new Date()) {
   if (recent?.day === day && now.getTime() - recent.at < 25_000) return recent.result;
   const result = readPostedRetailPromo(day).then(evidence => {
     if (!evidence) return null;
-    const value = { ...evidence, checkedAt: new Date().toISOString() };
-    if (!lastChecked || lastChecked.startedAt < now.getTime()) lastChecked = { startedAt: now.getTime(), value };
+    const value = { ...evidence, checkedAt: new Date().toISOString(), sourceCheckedAt: now };
+    if (!lastChecked || lastChecked.sourceCheckedAt < now) lastChecked = value;
     return value;
   }).catch(() => null);
   recent = { day, at: now.getTime(), result };
@@ -57,10 +61,31 @@ export async function readLiveRetailPromo(now = new Date()) {
   return (await readCheckedLiveRetailPromo(now))?.employees ?? null;
 }
 
-export async function readEmployeeLiveRetailPromo(now = new Date()) {
-  const current = await readCheckedLiveRetailPromo(now);
-  if (current) return { ...current, sourceFallback: false };
+export async function readEmployeeLiveRetailPromo({ now = new Date(), persist = true }: { now?: Date; persist?: boolean } = {}) {
   const day = moscowDateKey(now);
-  if (day < retailPromo.from || !day.startsWith(retailPromo.from.slice(0, 7) + '-') || !lastChecked) return null;
-  return { ...lastChecked.value, sourceFallback: true };
+  if (day < retailPromo.from || !day.startsWith(retailPromo.from.slice(0, 7) + '-')) return null;
+  const refresh = readCheckedLiveRetailPromo(now).then(async current => {
+    if (!current) return null;
+    if (persist) {
+      if (checkpoint?.source !== current) {
+        const saved = saveRetailPromoLiveCheckpoint(current, current.sourceCheckedAt).catch(() => {
+          console.error('Failed to store verified employee campaign bonus');
+        });
+        checkpoint = { source: current, saved };
+      }
+      await checkpoint.saved;
+    }
+    return { ...current, sourceFallback: false };
+  });
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const wait = new Promise<null>(resolve => { deadline = setTimeout(() => resolve(null), liveRefreshWaitMs); });
+  try {
+    const current = await Promise.race([refresh, wait]);
+    if (current) return current;
+    const stored = await readRetailPromoLiveCheckpoint(new Date()).catch(() => null);
+    const fallback = stored && (!lastChecked || stored.sourceCheckedAt > lastChecked.sourceCheckedAt) ? stored : lastChecked;
+    return fallback ? { employees: fallback.employees, checkedAt: fallback.checkedAt, salesByEmployee: undefined, sourceFallback: true } : await refresh;
+  } finally {
+    clearTimeout(deadline);
+  }
 }
