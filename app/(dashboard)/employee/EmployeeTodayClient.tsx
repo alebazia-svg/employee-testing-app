@@ -26,6 +26,7 @@ import { completedWithoutEncashment } from '@/lib/workday-close-view';
 
 import { useProcurementMobileNavigation } from '@/components/ProcurementMobileNavigation';
 import { EmployeeNavigation } from '@/components/EmployeeNavigation';
+import { EmployeeRetailPromoProvider } from '@/components/EmployeeRetailPromoProvider';
 import { initialEmployeeSection } from '@/lib/employee-navigation';
 import { PersonalPayrollClient } from './payroll/PersonalPayrollClient';
 import './payroll/payroll.css';
@@ -435,6 +436,7 @@ type Props = {
   cashMetadataFirstEnabled?: boolean;
   payrollEnabled?: boolean;
   payrollPaidHistory?: boolean;
+  retailPromoParticipant?: boolean;
   user: UserSummary;
   today: string;
   initialScheduleMonth?: string;
@@ -1286,6 +1288,7 @@ export function EmployeeTodayClient({
   cashMetadataFirstEnabled = true,
   payrollEnabled = false,
   payrollPaidHistory = false,
+  retailPromoParticipant = false,
   user,
   today: initialToday,
   initialScheduleMonth,
@@ -4752,6 +4755,7 @@ export function EmployeeTodayClient({
 
   const WorkdayRoot = mobileNavigation ? 'div' : 'main';
   return (
+    <EmployeeRetailPromoProvider key={user.id} participant={payrollEnabled && retailPromoParticipant} employeeId={user.id} today={today} payrollOpen={activeTab === 'payroll'}>
     <WorkdayRoot className={cn(mobileNavigation ? 'portal-neutral-design employee-material-ui procurement-embedded-workday' : 'portal-neutral-design employee-material-ui min-h-[100dvh] overflow-x-clip bg-[#151a1d] text-slate-950 md:px-6 md:py-6', paletteClass, activeTab === 'payroll' && 'payroll-phone')}>
       <EmployeeCloseBlockedSheet
         open={closeBlockedSheetOpen}
@@ -5443,7 +5447,7 @@ export function EmployeeTodayClient({
 
           {!mobileNavigation && activeTab !== 'payroll' && <EmployeeActionReminder view={activeTab === 'day' && showShiftControl ? 'actual-day' : activeTab} onOpen={() => setActiveTab('day')} />}
 
-          {activeTab === 'payroll' && <PersonalPayrollClient currentMonth={today.slice(0, 7)} paidHistory={payrollPaidHistory} embedded onOpenReminder={() => setActiveTab('day')} />}
+          {activeTab === 'payroll' && <PersonalPayrollClient currentMonth={today.slice(0, 7)} paidHistory={payrollPaidHistory} retailPromoParticipant={retailPromoParticipant} embedded onOpenReminder={() => setActiveTab('day')} />}
 
           {activeTab === 'day' && (
             <div className={cn('pwa-review-day space-y-3', showCloseResolution && 'pwa-review-day-closing', !workDay && !unfinished && 'pwa-day-before-start')}>
@@ -6208,5 +6212,6 @@ export function EmployeeTodayClient({
           return true;
         }} />}
     </WorkdayRoot>
+    </EmployeeRetailPromoProvider>
   );
 }

@@ -5,7 +5,7 @@ import { buildDailyPayrollBase } from '../lib/payroll-daily-calculation';
 import { moscowDateKey } from '../lib/one-c-date';
 import { buildRetailPromoBreakdown, readRetailPromoBreakdown, readSavedRetailPromoBreakdown } from '../lib/payroll-retail-promo-breakdown';
 import { getRetailPromoStatus } from '../lib/payroll-retail-promo-period';
-import { employeeRetailPromoTotal, pendingRetailPromo, retailPromoSalesSummary } from '../lib/payroll-retail-promo-live-view';
+import { employeeRetailPromoTotal, pendingRetailPromo, retailPromoSalesSummary, unseenEmployeeRetailPromoSales } from '../lib/payroll-retail-promo-live-view';
 import { roundEmployeeEarnings } from '../lib/employee-payroll-estimate';
 import { applyVerifiedRetailPromoPayroll, calculateRetailPromo, linkRetailPromoRealizationReturns, retailPromo } from '../lib/payroll-retail-promo';
 
@@ -198,22 +198,6 @@ test('live bonus follows the register posting day, disappears as salary coverage
   assert.deepEqual(pendingRetailPromo(rows, '2026-12-04'), { lines: [], earlierReturnAmount: 0, amount: 0 });
 });
 
-test('employee gets one itemized bonus before and after the same sale enters salary', () => {
-  const glass = [{ product: 'supglass', sold: 2, returned: 0, unitBonus: 100 }] as const;
-  const samsung = [{ product: 'samsung60', sold: 1, returned: 0, unitBonus: 500 }] as const;
-  const postings = [
-    { product: 'supglass', quantity: 2, postedDay: '2026-12-03' },
-    { product: 'samsung60', quantity: 1, postedDay: '2026-12-04' },
-  ] as const;
-  const before = employeeRetailPromoTotal({ amount: 200, details: [...glass], through: '2026-12-03' }, postings);
-  const after = employeeRetailPromoTotal({ amount: 700, details: [...glass, ...samsung], through: '2026-12-04' }, postings);
-  assert.deepEqual(before, { amount: 700, details: [...glass, ...samsung] });
-  assert.deepEqual(after, before);
-  assert.deepEqual(employeeRetailPromoTotal({ amount: 200, details: [...glass], through: '2026-12-03' }, [
-    ...postings, { product: 'supglass', quantity: -1, postedDay: '2026-12-04', originalPostedDay: '2026-12-03' },
-  ]), { amount: 600, details: [{ ...glass[0], returned: 1 }, ...samsung] });
-});
-
 test('ADMIN shows current sales amounts and counts without duplicating the covered 1C documents', () => {
   const glass = { product: 'supglass', quantity: 2, revenue: 1600, postedDay: '2026-12-03', document: 'Продажи стекла' } as const;
   const charger = { product: 'samsung60', quantity: 1, revenue: 2600, postedDay: '2026-12-04', document: 'Продажа зарядки' } as const;
@@ -225,4 +209,33 @@ test('ADMIN shows current sales amounts and counts without duplicating the cover
   const refund = { ...charger, quantity: -1, revenue: -2600, originalPostedDay: '2026-12-04' };
   assert.deepEqual(retailPromoSalesSummary([glass], [...live, refund], '2026-12-03'), totals);
   assert.equal(pendingRetailPromo([...live, refund], '2026-12-03').amount, 0);
+});
+
+
+test('seen sales stay seen across posting dates and only new sale identities light the indicator', () => {
+  const first = { key: 'first-sale', postedDay: '2026-12-03' };
+  const second = { key: 'second-sale', postedDay: '2026-12-04' };
+  const seen = new Set([first.key]);
+  assert.deepEqual(unseenEmployeeRetailPromoSales([first], seen), []);
+  assert.deepEqual(unseenEmployeeRetailPromoSales([{ ...first, postedDay: '2026-12-05' }, second], seen), [second]);
+  assert.deepEqual(unseenEmployeeRetailPromoSales([], seen), []);
+  assert.deepEqual(unseenEmployeeRetailPromoSales([second], new Set([first.key, second.key])), []);
+});
+
+
+test('employee total combines verified and new sales once, including a return on an earlier sale', () => {
+  const glass = { product: 'supglass', sold: 2, returned: 0, unitBonus: 100 } as const;
+  const postings = [
+    { product: 'supglass', quantity: 2, postedDay: '2026-12-03' },
+    { product: 'supglass', quantity: 1, postedDay: '2026-12-05' },
+  ] as const;
+  const booked = { amount: 200, through: '2026-12-03', details: [glass] };
+  const expected = { amount: 300, details: [{ ...glass, sold: 3 }] };
+  assert.deepEqual(employeeRetailPromoTotal(booked, postings), expected);
+  assert.deepEqual(employeeRetailPromoTotal({ ...expected, through: '2026-12-05' }, postings), expected);
+  assert.deepEqual(employeeRetailPromoTotal(booked, [
+    ...postings, { product: 'supglass', quantity: -1, postedDay: '2026-12-05', originalPostedDay: '2026-12-03' },
+  ]), { amount: 200, details: [{ ...glass, sold: 3, returned: 1 }] });
+  assert.equal(employeeRetailPromoTotal({ amount: 0, through: '2026-12-03' }, []), undefined);
+  assert.deepEqual(employeeRetailPromoTotal({ amount: 200 }, []), { amount: 200 });
 });

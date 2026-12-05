@@ -8,6 +8,18 @@ export type RetailPromoLivePosting = {
   originalPostedDay?: string;
 };
 
+export type EmployeeRetailPromoSale = { key: string; postedDay: string };
+export type EmployeeRetailPromoLive = {
+  postings: RetailPromoLivePosting[];
+  sales: EmployeeRetailPromoSale[];
+  checkedAt: string;
+  sourceFallback?: boolean;
+};
+
+export function unseenEmployeeRetailPromoSales(sales: readonly EmployeeRetailPromoSale[], seen: ReadonlySet<string>) {
+  return sales.filter(({ key }) => !seen.has(key));
+}
+
 type RetailPromoSalesLine = Pick<RetailPromoLivePosting, 'product' | 'quantity'> & { revenue: number };
 export type RetailPromoLiveSalesPosting = RetailPromoLivePosting & { revenue: number; document: string };
 
@@ -43,22 +55,22 @@ export function hasPendingRetailPromo(pending?: PendingRetailPromo): pending is 
 }
 
 
-/** The employee's campaign card combines the covered and new portions for
- * display only. The monthly salary still uses its own confirmed snapshot. */
-export function employeeRetailPromoTotal(
-  booked: { amount: number; details?: RetailPromoBreakdown; through: string } | undefined,
-  postings: readonly RetailPromoLivePosting[],
-) {
-  const pending = pendingRetailPromo(postings, booked?.through);
-  if (!booked && !hasPendingRetailPromo(pending)) return undefined;
-  const amount = (booked?.amount ?? 0) + pending.amount;
-  if (!booked?.details) return { amount, details: pending.lines };
+export type BookedRetailPromo = { amount: number; details?: RetailPromoBreakdown; through?: string };
 
-  const covered = booked.details.flatMap(line => [
+/** Combine the covered and new sales for the campaign card only. Salary still uses its verified snapshot. */
+export function employeeRetailPromoTotal(booked: BookedRetailPromo | undefined, postings: readonly RetailPromoLivePosting[]) {
+  const pending = pendingRetailPromo(postings, booked?.through);
+  const bookedSales = booked && (booked.amount !== 0 || !!booked.details?.length || !booked.through);
+  if (!bookedSales && !hasPendingRetailPromo(pending)) return undefined;
+
+  const amount = (booked?.amount ?? 0) + pending.amount;
+  if (booked?.amount && !booked.details) return { amount };
+  const covered = (booked?.details ?? []).flatMap(line => [
     { employee: '', product: line.product, quantity: line.sold },
     { employee: '', product: line.product, quantity: -line.returned },
   ]);
-  const newMovements = postings.filter(row => row.postedDay > booked.through).map(row => ({ ...row, employee: '' }));
+  const newMovements = postings.filter(row => row.postedDay > (booked?.through ?? '')).map(row => ({ ...row, employee: '' }));
   const details = buildRetailPromoBreakdown([...covered, ...newMovements], '');
-  return { amount, details: retailPromoBreakdownAmount(details) === amount ? details : pending.lines };
+  return retailPromoBreakdownAmount(details) === amount && details.every(line => line.returned <= line.sold)
+    ? { amount, details } : { amount };
 }

@@ -88,7 +88,7 @@ export function calculateLastVerifiedPersonalPayroll(periodKey: string, userId: 
 
 // No name fallback: the explicit ADMIN payroll binding must be unique even
 // against inactive accounts, so reusing a trainee alias cannot disclose pay.
-export function getPrivatePayrollBinding(users: PayrollDirectoryUser[], userId: number) {
+export function getPrivatePayrollBinding(users: readonly Pick<PayrollDirectoryUser, 'id' | 'name' | 'role' | 'isActive' | 'payrollName'>[], userId: number) {
   const matches = users.filter(user => user.id === userId);
   if (matches.length !== 1) return null;
   const user = matches[0];

@@ -1,22 +1,16 @@
 'use client';
-import { Tag } from 'lucide-react';
 import Link from 'next/link';
-import { useRetailPromoLive } from '@/components/useRetailPromoLive';
-import { employeeRetailPromoTotal, type RetailPromoLivePosting } from '@/lib/payroll-retail-promo-live-view';
-import { PayrollRetailPromoBreakdown } from '@/components/PayrollRetailPromoBreakdown';
-import type { RetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
 import { EmployeeNavigation } from '@/components/EmployeeNavigation';
 import { useEmployeePreview } from '@/components/EmployeePreviewProvider';
 import { useEffect, useRef, useState } from 'react';
 import { employeePaidPayrollMonths, employeePayrollErrorNotice, employeePayrollMonths, type EmployeePayrollView as Salary } from '@/lib/employee-payroll-view';
 import { employeeRetailPromoLabel } from '@/lib/employee-payroll-estimate';
-import { moscowDateKey } from '@/lib/one-c-date';
-import { getRetailPromoStatus, retailPromoPeriodDates } from '@/lib/payroll-retail-promo-period';
 import { EmployeePayrollAccessError, loadEmployeePayroll } from '@/lib/employee-payroll-load';
 import { useEmployeePayrollMonth } from '@/components/useEmployeePayrollMonth';
 import { useEmployeePayrollSnapshots } from '@/components/EmployeePayrollSnapshots';
 import { EmployeeActionReminder } from '@/components/workday/EmployeeActionReminder';
 import { beginEmployeeOperation, useEmployeePeriodView } from '@/components/EmployeeOperationAudit';
+import { EmployeeRetailPromoCard } from './EmployeeRetailPromoCard';
 import { PersonalPaidPayroll } from './PersonalPaidPayroll';
 
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
@@ -28,53 +22,7 @@ const payoutAmountClass = 'mb-4 mt-2 whitespace-nowrap text-[40px] font-bold lea
 const payoutFooterClass = 'flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-[#ded5ca] pt-3 text-xs';
 const payoutStatusClass = 'rounded-full bg-[#eee1d4] px-2.5 py-1 font-semibold text-[#8a5739]';
 
-function RetailPromoEarning({ amount, details, className = 'mt-3' }: {
-  amount: number; details?: RetailPromoBreakdown; className?: string;
-}) {
-  const [status, setStatus] = useState(() => getRetailPromoStatus(moscowDateKey(new Date())));
-  useEffect(() => {
-    let timer: number | undefined;
-    const update = () => {
-      window.clearTimeout(timer);
-      const now = new Date();
-      const today = moscowDateKey(now);
-      setStatus(getRetailPromoStatus(today));
-      if (today <= retailPromoPeriodDates.through) {
-        const midnight = Date.parse(today + 'T00:00:00+03:00') + 86_400_000;
-        timer = window.setTimeout(update, midnight - now.getTime());
-      }
-    };
-    update();
-    window.addEventListener('pageshow', update);
-    window.addEventListener('focus', update);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pageshow', update);
-      window.removeEventListener('focus', update);
-    };
-  }, []);
-  const active = status === 'Действует';
-  return <section aria-label='Бонус за продажи по акции' className={className + ' rounded-xl border px-3 py-3 ' + (active ? 'border-[#dfc9b3] bg-[#fffaf4]' : 'border-[#e5ded4] bg-[#faf8f5]')}>
-    <div className='flex items-center justify-between gap-2.5'>
-      <div className='flex min-w-0 items-center gap-2.5'>
-        <span className='grid size-8 shrink-0 place-items-center rounded-lg bg-[#f4e9df] text-[#754725]'>
-          <Tag aria-hidden='true' className='size-4' />
-        </span>
-        <div className='min-w-0'>
-          <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
-            <span className='text-sm font-semibold text-[#252c30]'>Бонус за продажи</span>
-            <span className={'rounded-md px-1.5 py-0.5 text-xs font-semibold leading-none ' + (active ? 'bg-[#754725] text-white' : 'bg-[#eeeae5] text-[#5e5953]')}>{status}</span>
-          </div>
-          <p className='mt-1 text-xs text-[#67645f]'>3–10 декабря включительно</p>
-        </div>
-      </div>
-      <strong className={'shrink-0 whitespace-nowrap text-base font-bold tabular-nums ' + (active ? 'text-[#754725]' : 'text-[#252c30]')}>{money(amount)} ₽</strong>
-    </div>
-    {details && <PayrollRetailPromoBreakdown lines={details} className='mt-2.5 space-y-2 border-t border-[#e8d9ca] pt-2.5 text-[13px] text-[#514941]' />}
-  </section>;
-}
-
-export function PersonalPayrollClient({ currentMonth, initialSalary = null, embedded = false, onOpenReminder, paidHistory = false }: { currentMonth: string; initialSalary?: Salary | null; embedded?: boolean; onOpenReminder?: () => void; paidHistory?: boolean }) {
+export function PersonalPayrollClient({ currentMonth, initialSalary = null, embedded = false, onOpenReminder, paidHistory = false, retailPromoParticipant = false }: { currentMonth: string; initialSalary?: Salary | null; embedded?: boolean; onOpenReminder?: () => void; paidHistory?: boolean; retailPromoParticipant?: boolean }) {
   const preview = useEmployeePreview();
   const request = preview?.request ?? fetch;
   const actionHref = (href:string) => {
@@ -100,13 +48,9 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
   const promoEarning = salary?.state === 'current_estimate'
     ? salary.earnings?.find(row => row.label === employeeRetailPromoLabel)
     : undefined;
-  const livePromo = useRetailPromoLive<{ postings: RetailPromoLivePosting[]; includedThrough?: string }>(
-    activeMonth === retailPromoPeriodDates.from.slice(0, 7) && month === activeMonth && salary?.state !== 'confirmed'
-      ? `/api/employee/payroll?month=${month}&promoLive=1` : null, request,
-  );
-  const promoTotal = employeeRetailPromoTotal(promoEarning && salary?.verifiedThrough
-    ? { amount: promoEarning.amount, details: salary.retailPromoBreakdown, through: salary.verifiedThrough }
-    : undefined, livePromo?.postings ?? []);
+  const bookedPromo = promoEarning ? { amount: promoEarning.amount, details: salary?.retailPromoBreakdown, through: salary?.verifiedThrough }
+    : salary?.state === 'confirmed' && salary.retailPromoBonus !== undefined
+      ? { amount: salary.retailPromoBonus, details: salary.retailPromoBreakdown } : undefined;
   const hasAdvance = salary?.state === 'current_estimate' && (salary.savedAdvance ?? 0) > 0;
   const earlierAdvance = salary?.state === 'current_estimate' && !salary.accrualOnly ? salary.creditedFromEarlier : undefined;
   const confirmedDebt = salary?.state === 'unavailable' ? salary.remainingAdvanceDebt
@@ -190,9 +134,8 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
         {months.map(period => <option key={period} value={period}>{monthTitle(period)}</option>)}
       </select>
     </label></div>
+    <EmployeeRetailPromoCard participant={retailPromoParticipant} month={month} booked={bookedPromo} final={salary?.state === 'confirmed'} canAcknowledge={!!salary || !updating} />
     <div aria-live='polite' aria-busy={updating}>
-      {promoTotal && salary?.state !== 'current_estimate' && salary?.state !== 'confirmed'
-        && <RetailPromoEarning {...promoTotal} className='mb-3' />}
       {errorNotice && <p role='alert' className='mb-3 text-sm text-amber-900'>{errorNotice}</p>}
       {!salary ? !error && <p className='py-8 text-base'>Обновляем расчёт…</p>
         : salary.state === 'requires_action' ? <section className='salary-breakdown rounded-[22px] border border-[#e5e2da] bg-white p-5'><h2 className='text-xl font-bold'>{salary.action!.title}</h2><p className='my-4 text-base leading-relaxed text-[#60636a]'>{salary.action!.message}</p><Link href={actionHref(salary.action!.href)} onClick={() => { if (salary.action?.kind === 'start' || salary.action?.kind === 'finish') onOpenReminder?.(); }} className='flex min-h-[50px] items-center justify-center rounded-[14px] bg-[#272b30] px-4 font-semibold text-white'>{salary.action!.label}</Link></section>
@@ -221,7 +164,7 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
         : salary.state === 'current_estimate' ? <div className='space-y-3'>
           <section aria-label={earlierAdvance ? 'К выплате сейчас' : 'Начисленная зарплата'} className={payoutCardClass}>
             <p className='text-sm font-semibold text-[#67645f]'>{earlierAdvance ? 'К выплате сейчас' : 'Начислено за месяц'}</p>
-            {!earlierAdvance && !salary.daysUnmarked && !promoTotal && salary.earnings?.length === 1 && <p className='mt-1 text-xs text-[#756f68]'>{salary.earnings[0].label}</p>}
+            {!earlierAdvance && !salary.daysUnmarked && !promoEarning && salary.earnings?.length === 1 && <p className='mt-1 text-xs text-[#756f68]'>{salary.earnings[0].label}</p>}
             <p className={payoutAmountClass}>{earlierAdvance && employeeEstimate === 0 ? '' : '≈ '}{money(employeeEstimate!)} <span className='text-[25px] text-[#67645f]'>₽</span></p>
             {!!earlierAdvance && <dl className='space-y-2 text-sm tabular-nums'>
               <div className='flex items-baseline justify-between gap-3'>
@@ -239,9 +182,8 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
             </div>
           </section>
           {confirmedDebtCard}
-          {promoTotal && <RetailPromoEarning {...promoTotal} />}
-          {(salary.daysUnmarked || (salary.earnings?.length ?? 0) > 1 || Boolean(promoTotal && salary.earnings?.some(row => row !== promoEarning))) && <section className='rounded-[20px] border border-[#e5ded4] bg-white px-4 py-3.5 shadow-sm'>
-            <h2 className='text-sm font-bold'>{promoTotal ? 'Другие начисления' : 'Из чего складывается'}</h2>
+          {(salary.daysUnmarked || (salary.earnings?.length ?? 0) > 1 || Boolean(promoEarning && salary.earnings?.some(row => row !== promoEarning))) && <section className='rounded-[20px] border border-[#e5ded4] bg-white px-4 py-3.5 shadow-sm'>
+            <h2 className='text-sm font-bold'>{promoEarning ? 'Другие начисления' : 'Из чего складывается'}</h2>
             {salary.daysUnmarked && <div className='mt-3 flex justify-between gap-3 border-t border-[#eee8e1] pt-3 text-sm'><span>Выходы</span><strong>Не отмечены</strong></div>}
             {salary.earnings?.filter(row => row !== promoEarning).map(row => <div className='mt-3 flex justify-between gap-3 border-t border-[#eee8e1] pt-3 text-sm' key={row.label}>
               <span>{row.label}</span>
@@ -265,10 +207,6 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
               {salary.sourceFallback && salary.checkedAt && <p className='salary-through'>Выплаты проверены {new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }).format(new Date(salary.checkedAt))}</p>}
             </div>
           </section>
-          {salary.retailPromoBonus !== undefined && <section className='rounded-[20px] border border-[#e5ded4] bg-white px-4 py-3.5 shadow-sm'>
-            <h2 className='text-sm font-bold'>В составе начислений</h2>
-            <RetailPromoEarning amount={salary.retailPromoBonus} details={salary.retailPromoBreakdown} />
-          </section>}
           {<section className='salary-breakdown' aria-label='Выплата зарплаты'>
             <h2>Выплаты</h2>
             {salary.confirmedAdvanceDebt ? <div><span>Долг по авансу за {payrollMonthName.format(payrollDate)}</span><strong>{money(salary.confirmedAdvanceDebt)} ₽</strong></div> : <>

@@ -1,3 +1,5 @@
+import { readEmployeeRetailPromoParticipant } from './employee-retail-promo-access';
+import { retailPromoPeriodDates } from './payroll-retail-promo-period';
 import { FILM_TRAINEE_NAME } from './payroll-trainee';
 import { payrollFeatureState } from './payroll-features';
 import { hasMuhamedPaidPayroll } from './muhamed-paid-payroll';
@@ -66,10 +68,13 @@ export async function loadEmployeeHome(user: { id: number; name: string; departm
 
   const payrollEnabled = payrollFeatureState().employeeEnabled;
   const payrollPaidHistory = payrollEnabled && hasMuhamedPaidPayroll(user);
+  const retailPromoParticipant = payrollEnabled && today.startsWith(retailPromoPeriodDates.from.slice(0, 7))
+    && !!await readEmployeeRetailPromoParticipant(user).catch(() => null);
   return {
     cashMetadataFirstEnabled: process.env.CASH_OPERATION_METADATA_FIRST_ENABLED !== '0',
     payrollEnabled: payrollPaidHistory || (user.department !== 'procurement' && (!usesRetailCashHandover(user) || user.payrollName === FILM_TRAINEE_NAME) && payrollEnabled),
     ...(payrollPaidHistory ? { payrollPaidHistory: true } : {}),
+    retailPromoParticipant,
     user: { id: user.id, name: user.name, department: user.department, qrScanMode: user.qrScanMode, portalArea: user.portalArea, workdayControlMode: user.workdayControlMode },
     today: today,
     initialScheduleMonth,
