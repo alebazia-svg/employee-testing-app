@@ -48,6 +48,7 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
   const promoEarning = salary?.state === 'current_estimate'
     ? salary.earnings?.find(row => row.label === employeeRetailPromoLabel)
     : undefined;
+  const showPromoEarning = promoEarning && promoEarning.amount !== 0;
   const bookedPromo = promoEarning ? { amount: promoEarning.amount, details: salary?.retailPromoBreakdown, through: salary?.verifiedThrough }
     : salary?.state === 'confirmed' && salary.retailPromoBonus !== undefined
       ? { amount: salary.retailPromoBonus, details: salary.retailPromoBreakdown } : undefined;
@@ -182,8 +183,12 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
             </div>
           </section>
           {confirmedDebtCard}
-          {(salary.daysUnmarked || (salary.earnings?.length ?? 0) > 1 || Boolean(promoEarning && salary.earnings?.some(row => row !== promoEarning))) && <section className='rounded-[20px] border border-[#e5ded4] bg-white px-4 py-3.5 shadow-sm'>
-            <h2 className='text-sm font-bold'>{promoEarning ? 'Другие начисления' : 'Из чего складывается'}</h2>
+          {(salary.daysUnmarked || (salary.earnings?.length ?? 0) > 1 || showPromoEarning) && <section className='rounded-[20px] border border-[#e5ded4] bg-white px-4 py-3.5 shadow-sm'>
+            <h2 className='text-sm font-bold'>{promoEarning ? 'Состав зарплаты' : 'Из чего складывается'}</h2>
+            {showPromoEarning && <div className='mt-3 flex justify-between gap-3 border-t border-[#eee8e1] pt-3 text-sm font-semibold text-[#754725]'>
+              <span>Бонус по акции</span>
+              <strong className='whitespace-nowrap'>{money(promoEarning.amount)} ₽</strong>
+            </div>}
             {salary.daysUnmarked && <div className='mt-3 flex justify-between gap-3 border-t border-[#eee8e1] pt-3 text-sm'><span>Выходы</span><strong>Не отмечены</strong></div>}
             {salary.earnings?.filter(row => row !== promoEarning).map(row => <div className='mt-3 flex justify-between gap-3 border-t border-[#eee8e1] pt-3 text-sm' key={row.label}>
               <span>{row.label}</span>
