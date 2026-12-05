@@ -64,7 +64,12 @@ export async function readLiveRetailPromo(now = new Date()) {
 export async function readEmployeeLiveRetailPromo({ now = new Date(), persist = true }: { now?: Date; persist?: boolean } = {}) {
   const day = moscowDateKey(now);
   if (day < retailPromo.from || !day.startsWith(retailPromo.from.slice(0, 7) + '-')) return null;
-  const refresh = readCheckedLiveRetailPromo(now).then(async current => {
+  // A slow check can finish after the employee already received the checkpoint.
+  // Give the next poll a chance to see that successful result and its unread sales.
+  const recentlyChecked = lastChecked && moscowDateKey(lastChecked.sourceCheckedAt) === day
+    && now.getTime() - Date.parse(lastChecked.checkedAt) < 25_000;
+  const source = recentlyChecked ? Promise.resolve(lastChecked!) : readCheckedLiveRetailPromo(now);
+  const refresh = source.then(async current => {
     if (!current) return null;
     if (persist) {
       if (checkpoint?.source !== current) {
