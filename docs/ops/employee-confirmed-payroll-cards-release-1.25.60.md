@@ -1,0 +1,13 @@
+# Confirmed employee payroll cards release 1.25.60
+
+Released to the production portal on 5 December 2026. Runtime `36463a5a1498871e6ade918a5eaae554145f56f1`, canonical integration `1afb1be697f9c53eb70b90fa5f5f0bfbe602636f`, previous production revision `48da315fdcce21f0c0664da3bd2c287f75ebcfb2`. Public build timestamp `2026-12-05T14:39:44.937Z` and authenticated footer version `1.25.60` matched the candidate.
+
+The main confirmed payroll screen for November 2026 onward uses the existing monthly accrual and payment card styles. Its approved amount, payment rows, status text and payment source remain the same. The runtime patch contains `PersonalPayrollClient.tsx` and two package version files. The employee demo component matches the released component byte for byte.
+
+## Verification
+
+- TypeScript, 83 payroll tests, six release metadata tests and the linux/amd64 production image build passed. The compiled capability check covered 193 routes and 275 assets. The isolated browser demo matched old and new November payment texts and December earnings for the same records, including the read-only ADMIN preview. Five rendered confirmed cases covered partial payment, pending verification, advance debt and carryovers. A rendered January scenario used the shared style and October kept its established presentation.
+- Production health, source revision, version and anonymous payroll rejection (`401`) were verified. All 33 November payout table rows matched before and after the install. In a read-only retail employee preview, the November confirmed accrual and both pending payment labels matched the baseline. The December accrual, earnings breakdown and campaign bonus also matched. The scheduled payroll source sync was active. A saved procurement receipt rendered in ADMIN and the read-only employee preview. Physical employee phones were outside verification.
+- The existing November «Проверяется» state was reproduced using the observed pattern of a 1C accrual with the comment «ноябрь». With the amount held constant, adding the accrual type to the comment in the isolated reproduction allowed the pay projection to reconcile. The scope of this release is presentation.
+
+Guarded session `39392c206b614af2bbd0679b0d613e6a` reached `COMPLETE`. Registered image `sha256:b01e8a238c08c76dbb73d595fbca7d63f5c9941dd036174f9d4d7dfdecbd0a42`. Verified pinned reserves are 1.25.59 `sha256:1adfe18c551724947fc1a4935a89248ba2aa6c4fb366fc7f3d3c9780b81d190d` and 1.25.58 `sha256:b36d393315f75d1699be9afeae57ffed9be809508f3f4658e51804993a5f07c5`. The exact installed archive was retained in the approved archive store.
