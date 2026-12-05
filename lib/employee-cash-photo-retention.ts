@@ -55,6 +55,7 @@ export async function listRetainedEmployeeCashOutboxItems() {
   try { stored = await listEmployeeCashOutboxItems(); }
   catch (error) { if (retained.size === 0) throw error; }
   for (const item of stored) {
+    if (item.photoRetryStopped) { retained.delete(item.id); continue; }
     if (!retained.has(item.id) && !acknowledged.has(item.id)) {
       let durable = item.photo instanceof Blob && item.photo.size > 0;
       if (durable && item.photoSha256) {
@@ -74,4 +75,21 @@ export async function removeRetainedEmployeeCashOutboxItem(id: string) {
   catch (error) { if (!entry || entry.durable) throw error; }
   acknowledged.add(id);
   retained.delete(id);
+}
+
+/** Preserve the original blob in IndexedDB while removing it from the active queue. */
+export async function stopReviewedCashPhotoRetry(item: EmployeeCashOutboxItem) {
+  if (item.workDayDate !== '2026-11-24' || item.protocol !== 2) return false;
+  const query = new URLSearchParams({ idempotencyKey: item.id, queueReview: '148' });
+  const response = await fetch(`/api/employee/cash-operations?${query}`, {
+    cache: 'no-store', signal: AbortSignal.timeout(5000),
+  }).catch(() => null);
+  if (!response?.ok || (await response.json().catch(() => null))?.stopRetry !== true) return false;
+
+  if (!(item.photo instanceof Blob) || !item.photo.size) return false;
+  // A single IndexedDB commit changes only the queue marker and keeps the blob.
+  await saveEmployeeCashOutboxItem({ ...item, photoRetryStopped: true });
+  acknowledged.add(item.id);
+  retained.delete(item.id);
+  return true;
 }

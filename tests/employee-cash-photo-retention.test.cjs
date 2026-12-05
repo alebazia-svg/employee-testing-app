@@ -17,8 +17,8 @@ function setup() {
   removeEmployeeCashOutboxItem:async id=>{if(faults.write)throw Error('unavailable');stored.delete(id);},
   probeEmployeeCashStorage:async()=>{if(faults.write)throw Error('quota');},
  };
- const instantiate=()=>{
-  const context={exports:{},Blob,crypto:webcrypto,require:()=>storage,navigator:{storage:{persist:async()=>false}}};
+ const instantiate=(fetch)=>{
+  const context={exports:{},Blob,fetch,AbortSignal,URLSearchParams,crypto:webcrypto,require:()=>storage,navigator:{storage:{persist:async()=>false}}};
   vm.runInNewContext(source,context);return context.exports;
  };
  const api=instantiate();
@@ -129,4 +129,24 @@ test('stalled IndexedDB commit aborts; provisional write success cannot freeze o
  write.onsuccess?.();let settled=false;void pending.then(()=>{settled=true;},()=>{settled=true;});await Promise.resolve();assert.equal(settled,false);
  const [timeout]=timers.values();assert.equal(timeout.delay,8000);timeout.fn();
  await assert.rejects(pending);assert.equal(aborted,1);assert.ok(closed>0);
+});
+
+test('reviewed retry stops only after durable storage and preserves photo across restart', async () => {
+ const s = setup();
+ const target = {...s.item, protocol: 2, workDayDate: '2026-11-24'};
+ const other = {...target, id: 'another-operation'};
+ const api = s.instantiate(async url => ({
+   ok: true,
+   json: async () => ({ stopRetry: new URL(url, 'https://portal.test').searchParams.get('idempotencyKey') === target.id }),
+ }));
+ await api.retainEmployeeCashOutboxItem(target);
+ await api.retainEmployeeCashOutboxItem(other);
+ assert.equal(await api.stopReviewedCashPhotoRetry(other), false);
+ s.faults.write = true;
+ await assert.rejects(api.stopReviewedCashPhotoRetry(target));
+ assert.equal((await api.listRetainedEmployeeCashOutboxItems()).length, 2);
+ s.faults.write = false;
+ assert.equal(await api.stopReviewedCashPhotoRetry(target), true);
+ assert.deepEqual(Array.from(await s.instantiate().listRetainedEmployeeCashOutboxItems(), row => row.id), [other.id]);
+ assert.equal(await s.stored.get(target.id).photo.text(), 'first-original-photo');
 });

@@ -22,6 +22,7 @@ export type EmployeeCashOutboxItem = {
   baselineId?: number | null;
   photoSha256?: string;
   metadataSaved?: boolean;
+  photoRetryStopped?: boolean;
 };
 
 const databaseName = 'offonika-workday-safety';
