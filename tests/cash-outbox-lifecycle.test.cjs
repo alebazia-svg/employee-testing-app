@@ -111,6 +111,7 @@ function setup({ storageFails = false, removalFails = false, refreshFails = fals
   vm.runInNewContext(compile(fs.readFileSync(path.join(root,'lib/employee-cash-photo-retention.ts'),'utf8')),safety);
   Object.assign(context,{
     saveEmployeeCashOutboxItem:safety.exports.retainEmployeeCashOutboxItem,
+    stopReviewedCashPhotoRetry:safety.exports.stopReviewedCashPhotoRetry,
     listEmployeeCashOutboxItems:safety.exports.listRetainedEmployeeCashOutboxItems,
     removeEmployeeCashOutboxItem:safety.exports.removeRetainedEmployeeCashOutboxItem,
     isEmployeeCashPhotoVolatile:safety.exports.isEmployeeCashPhotoVolatile,

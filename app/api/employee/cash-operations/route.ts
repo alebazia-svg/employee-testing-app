@@ -98,6 +98,14 @@ export async function GET(req: Request) {
   if (!/^[a-f0-9-]{36}$/i.test(idempotencyKey)) return Response.json({ error: 'Некорректная операция' }, { status: 400 });
   const operation = await prisma.cashOperation.findFirst({ where: { idempotencyKey, userId: user.id } });
   const v2 = new URL(req.url).searchParams.get('protocol') === '2';
+  if (new URL(req.url).searchParams.get('queueReview') === '148') {
+    const stopRetry = operation?.id === 148 && operation.date === '2026-11-24'
+      && operation.oneCDocumentNumber === '00OF-В00956'
+      && operation.status === 'posted_1c_pair'
+      && Boolean(operation.oneCDocumentRef && operation.oneCReceiptDocumentRef)
+      && operation.photoExpectedBytes === 13 && !operation.photoPath && !operation.photoReceivedAt;
+    return Response.json({ stopRetry }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   if (operation?.photoExpectedSha256 && !operation.photoPath && !v2) return Response.json({ error: 'Фото ещё загружается. Обновите приложение.' }, { status: 409 });
   return operation
     ? Response.json({ operation, ...(v2 ? { photo: await cashPhotoProgress(operation) } : {}) }, { headers: { 'Cache-Control': 'private, no-store' } })

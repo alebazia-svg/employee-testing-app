@@ -104,6 +104,7 @@ import {
   retainEmployeeCashOutboxItem as saveEmployeeCashOutboxItem,
   isEmployeeCashPhotoVolatile,
   hasVolatileEmployeeCashPhoto,
+  stopReviewedCashPhotoRetry,
   prepareEmployeeCashStorage,
 } from '@/lib/employee-cash-photo-retention';
 import { EmployeePortalHeader, employeeHeaderDateLabel } from './EmployeePortalHeader';
@@ -1900,6 +1901,7 @@ export function EmployeeTodayClient({
       if (!navigator.onLine || !force && Date.now() < cashRetryAfterRef.current) return;
       setCashOutboxError('');
       for (const item of items) {
+        if (await stopReviewedCashPhotoRetry(item).catch(() => false)) continue;
         if (item.duplicateOf) { setCashDuplicateItem(item); failure = 'Проверьте, не отправлена ли инкассация повторно.'; break; }
         try {
           if (!item.metadataSaved) {
