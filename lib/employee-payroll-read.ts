@@ -1,7 +1,7 @@
 import { readRetailPromoBreakdown, type RetailPromoBreakdown } from './payroll-retail-promo-breakdown';
 import type { PayrollRequiredAction } from './employee-payroll-access';
 /** Private response boundary. Never serialize a payroll database row directly. */
-import type { PersonalCurrentPayroll } from './payroll-current-read';
+import type { PersonalCurrentResult } from './payroll-current-store';
 import type { PersonalSettlement } from './employee-payroll-history';
 import { employeeRetailPromoLabel, roundEmployeeAccrued, roundEmployeeEarnings } from './employee-payroll-estimate';
 import { validConfirmedPayrollPayments } from './employee-payroll-view';
@@ -27,7 +27,7 @@ export type EmployeePayrollDependencies = {
   currentPeriod: () => string;
   findFinal: (period: string, userId: number) => Promise<PersonalPayrollRun | null>;
   findAccess?: (userId:number) => Promise<PayrollRequiredAction|null>;
-  findCurrent?: (period: string, userId: number) => Promise<PersonalCurrentPayroll | null>;
+  findCurrent?: (period: string, userId: number) => Promise<PersonalCurrentResult>;
   findSettlement?: (period: string, userId: number, accrued: number, row: PersonalPayrollRow) => Promise<PersonalSettlement | null>;
 };
 
@@ -57,6 +57,7 @@ export async function readEmployeePayroll(
       const action = await dependencies.findAccess?.(viewer.id);
       if(action)return {status:200,body:{month:period,state:'requires_action' as const,action}};
       const daily = await dependencies.findCurrent(period, viewer.id);
+      if (daily && 'awaitingFirstEstimate' in daily) return { status: 200, body: { ...unavailable.body, awaitingFirstEstimate: true as const } };
       if (!daily || daily.userId !== viewer.id || daily.periodKey !== period || !Number.isFinite(daily.grossPay)
         || !/^\d{4}-\d{2}-\d{2}$/.test(daily.verifiedThrough) || !daily.verifiedThrough.startsWith(period + '-')) return unavailable;
       const estimate = roundEmployeeEarnings(daily.earnings);
@@ -69,8 +70,10 @@ export async function readEmployeePayroll(
         ...(daily.daysUnmarked ? { daysUnmarked: true } : {}),
         verifiedThrough: daily.verifiedThrough,
         ...(daily.sourceFallback ? { sourceFallback: true } : {}),
+        ...(daily.accrualOnly ? { accrualOnly: true as const } : {}),
         // No zero or browser-local advance can masquerade as a verified payment.
-        savedAdvance: daily.advance !== undefined && daily.advance !== null && Number.isFinite(daily.advance) && daily.advance >= 0 ? daily.advance : null,
+        savedAdvance: !daily.accrualOnly && daily.advance !== undefined && daily.advance !== null
+          && Number.isFinite(daily.advance) && daily.advance >= 0 ? daily.advance : null,
       } };
     }
     if (run.status !== 'FINAL' || run.period.periodKey !== period) return unavailable;

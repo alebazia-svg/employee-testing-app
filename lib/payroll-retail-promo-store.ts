@@ -53,6 +53,32 @@ export async function readStoredRetailPromo(
   return { state: 'ready', snapshot } as const;
 }
 
+/** A prior campaign proof is usable only with the same closed inputs it verified. */
+export async function readEarlierRetailPromo(
+  db: Pick<PrismaClient, 'payrollOneCControlSnapshot'>,
+  periodKey: string,
+  slices: Parameters<typeof getPayrollOneCSourceFingerprint>[0],
+  rules: readonly PayrollSalesClassificationRule[],
+) {
+  const latest = slices.at(-1)?.dateTo;
+  if (periodKey !== retailPromoPeriod || !latest || latest < retailPromo.from) return null;
+  const rows = await db.payrollOneCControlSnapshot.findMany({
+    where: { periodKey, kind: retailPromoSnapshotKind, dateFrom: retailPromo.from, dateTo: { lt: latest } },
+    orderBy: { dateTo: 'desc' },
+    select: { dateTo: true, payload: true },
+  });
+  const rulesFingerprint = getRetailPromoRulesFingerprint(rules);
+  for (const row of rows) {
+    const prefix = slices.filter(slice => slice.dateTo <= row.dateTo);
+    if (prefix.at(-1)?.dateTo !== row.dateTo) continue;
+    const snapshot = readRetailPromoSnapshot(row.payload, {
+      periodKey, verifiedThrough: row.dateTo, salesFingerprint: getPayrollOneCSourceFingerprint(prefix), rulesFingerprint,
+    });
+    if (snapshot) return snapshot;
+  }
+  return null;
+}
+
 export async function getIncludedRetailPromoThrough(db: Pick<PrismaClient, 'payrollOneCControlSnapshot' | 'payrollClassificationRule'>) {
   const [rows, rules] = await Promise.all([
     db.payrollOneCControlSnapshot.findMany({ where: { periodKey: retailPromoPeriod, kind: 'DAILY' },

@@ -27,6 +27,7 @@ import {
 import { buildPayrollPurchaseSupplierPreview } from '@/lib/payroll-purchase-suppliers';
 import { prisma } from '@/lib/prisma';
 import { buildPayrollSalesCompactSnapshot, getPayrollSalesManagerNameForPeriod, type PayrollSalesClassificationRule } from '@/lib/payroll-sales-classification';
+import { checkpointVerifiedPersonalAccruals } from '@/lib/payroll-current-store';
 
 
 function pad(value: number) {
@@ -566,11 +567,14 @@ export async function refreshPayrollOneCControl(request: Request) {
       where: { periodKey_kind_dateFrom_dateTo: aggregateKey },
       select: { contentHash: true, revision: true },
     });
+    if (period.currentPeriod) await checkpointVerifiedPersonalAccruals(period.periodKey);
     await prisma.$transaction([
       ...snapshotWrites,
       buildAggregateWrite(period, rows, supplierRulesBefore, response, existingAggregate),
     ]);
-    return Response.json(await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], true));
+    const presented = await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], true);
+    if (period.currentPeriod && !('retailPromoNeedsReview' in presented)) await checkpointVerifiedPersonalAccruals(period.periodKey);
+    return Response.json(presented);
   } catch (error) {
     return Response.json({
       ok: false,

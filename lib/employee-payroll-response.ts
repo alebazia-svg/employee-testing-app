@@ -8,7 +8,7 @@ import { retailPromoPeriod } from '@/lib/payroll-retail-promo-snapshot';
 import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
 import { employeeRetailPromoLabel, roundEmployeeAccrued } from '@/lib/employee-payroll-estimate';
 import { readEmployeePayroll } from '@/lib/employee-payroll-read';
-import { readStoredPersonalCurrentPayroll } from '@/lib/payroll-current-store';
+import { readPersonalCurrentResult } from '@/lib/payroll-current-store';
 import { bindPersonalPayrollHistory, projectPersonalPayrollStatement, projectPersonalSettlement } from '@/lib/employee-payroll-history';
 import { readPayrollSettlementSource, readPersonalPayrollSettlementSource } from '@/lib/payroll-settlement-source';
 import { readPersonalPayrollStatement } from '@/lib/payroll-settlement-archive-store';
@@ -115,7 +115,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
   const dependencies: EmployeePayrollDependencies = {
     currentPeriod: () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit' }).format(new Date()),
     findAccess: readPayrollAccess,
-    findCurrent: storedOnly ? (period, userId) => readStoredPersonalCurrentPayroll(period, userId, prisma, async () => null) : readStoredPersonalCurrentPayroll,
+    findCurrent: storedOnly ? (period, userId) => readPersonalCurrentResult(period, userId, prisma, async () => null) : readPersonalCurrentResult,
     findSettlement: async (period, userId, accrued, row) => {
       // Payments remain 1C evidence; the approved FINAL supplies monthly accrual.
       const users = await prisma.user.findMany({ select: directorySelect });
@@ -186,7 +186,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
       ? { creditedFromEarlier: credit.amount } : { remainingAdvanceDebt: credit.amount }) }, { status: result.status, headers });
     // On a cold opening, wait for the live calculation before showing a sum
     // whose confirmed prior advance may still need to be deducted.
-    if (result.body.state === 'current_estimate' && storedOnly && credit === null) {
+    if (result.body.state === 'current_estimate' && !result.body.accrualOnly && storedOnly && credit === null) {
       return Response.json({ month: result.body.month, state: 'unavailable' }, { headers });
     }
   }
