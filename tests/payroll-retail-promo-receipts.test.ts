@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isRetailReceiptReturnAlreadyNetted, linkRetailReceiptReturnAcrossReports, readRetailCheckReport, verifyRetailReportSaleDay } from '../lib/payroll-retail-promo-receipts';
+import { isRetailReceiptReturnAlreadyNetted, linkRetailReceiptReturnAcrossReports, readRetailCheckReport, verifyRetailReportSaleDay, verifyRetailReportSaleProof } from '../lib/payroll-retail-promo-receipts';
 
 const expected = { documentRef: '10000000-0000-0000-0000-000000000001', documentType: 'sale_check' as const,
   shiftRef: '10000000-0000-0000-0000-000000000002', day: '2026-11-30' };
@@ -61,6 +61,7 @@ test('a retail report gets a campaign sale date only after a complete same-day r
   const cancellation = { ...first, report: refund };
   const complete = { reportLine, scopeComplete: true, receipts: [first, second, cancellation] };
   assert.equal(verifyRetailReportSaleDay(complete), sale.day);
+  assert.deepEqual(verifyRetailReportSaleProof(complete), { day: sale.day, saleLineKeys: [sale.documentRef + ':1', 'second:1'] });
   assert.equal(verifyRetailReportSaleDay({ ...complete, scopeComplete: false }), null);
   assert.equal(verifyRetailReportSaleDay({ ...complete, receipts: [first, first, cancellation] }), null);
   assert.equal(verifyRetailReportSaleDay({ ...complete, receipts: [first, { ...second, cashierRef: 'not-seller' }, cancellation] }), null);

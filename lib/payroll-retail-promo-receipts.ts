@@ -125,7 +125,7 @@ export function linkRetailReceiptReturnAcrossReports(input: {
   return { returnKey: `${returned.recorderRef}:${returned.lineNumber}`, originalSaleKey: `${original.recorderRef}:${original.lineNumber}` };
 }
 
-export function verifyRetailReportSaleDay(input: {
+export function verifyRetailReportSaleProof(input: {
   reportLine: ReportFact;
   scopeComplete: boolean;
   receipts: readonly { report: RetailCheckReport; cashierRef: string; productRef: string; itemNumber: number; quantity: number }[];
@@ -135,6 +135,7 @@ export function verifyRetailReportSaleDay(input: {
     || !reportLine.recorderRef || !reportLine.managerRef || !reportLine.productRef) return null;
 
   const saleDays = new Set<string>();
+  const saleLineKeys: string[] = [];
   const shifts = new Set<string>();
   const keys = new Set<string>();
   let postedUnits = 0;
@@ -150,6 +151,7 @@ export function verifyRetailReportSaleDay(input: {
     keys.add(key);
     shifts.add(row.report.shiftRef);
     if (row.report.documentType === 'sale_check') {
+      saleLineKeys.push(key);
       postedUnits += row.quantity;
       saleDays.add(row.report.day);
     } else {
@@ -158,5 +160,9 @@ export function verifyRetailReportSaleDay(input: {
   }
 
   return shifts.size === 1 && saleDays.size === 1 && postedUnits === reportLine.quantity
-    ? [...saleDays][0] : null;
+    ? { day: [...saleDays][0], saleLineKeys } : null;
+}
+
+export function verifyRetailReportSaleDay(input: Parameters<typeof verifyRetailReportSaleProof>[0]) {
+  return verifyRetailReportSaleProof(input)?.day ?? null;
 }

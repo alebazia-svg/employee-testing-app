@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { readPayrollAccess } from './employee-payroll-access-store';
 import 'server-only';
 import type { EmployeePayrollDependencies, PayrollViewer } from './employee-payroll-read';
 import { prisma } from '@/lib/prisma';
-import { readLiveRetailPromo, isRetailPromoParticipant } from '@/lib/payroll-retail-promo-live';
-import { getIncludedRetailPromoThrough, retailPromoAutomaticEnabled } from '@/lib/payroll-retail-promo-store';
+import { readEmployeeLiveRetailPromo } from '@/lib/payroll-retail-promo-live';
+import { readEmployeeRetailPromoParticipant } from './employee-retail-promo-access';
 import { retailPromoPeriod } from '@/lib/payroll-retail-promo-snapshot';
 import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
 import { employeeRetailPromoLabel, roundEmployeeAccrued } from '@/lib/employee-payroll-estimate';
@@ -86,14 +87,19 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
       || [...query.keys()].some(key => key !== 'promoLive' && key !== 'month')) {
       return Response.json({ error: 'Некорректный запрос.' }, { status: 400, headers });
     }
-    if (!retailPromoAutomaticEnabled() || query.get('month') !== retailPromoPeriod) return Response.json({ postings: [] }, { headers });
-    const users = await prisma.user.findMany({ select: directorySelect });
-    const name = getPrivatePayrollBinding(users, viewer.id);
-    if (!name || !isRetailPromoParticipant(name)) return Response.json({ postings: [] }, { headers });
-    const [rows, includedThrough] = await Promise.all([readLiveRetailPromo(), getIncludedRetailPromoThrough(prisma)]);
-    const postings = (rows?.[name] ?? []).map(({ product, quantity, postedDay, originalPostedDay }) =>
+    if (query.get('month') !== retailPromoPeriod) return Response.json({ postings: [] }, { headers });
+    const name = await readEmployeeRetailPromoParticipant(viewer);
+    if (!name) return Response.json({ error: 'Акция недоступна.' }, { status: 403, headers });
+    const source = await readEmployeeLiveRetailPromo();
+    if (!source) return Response.json({ error: 'Данные акции не обновились.' }, { status: 503, headers });
+    const postings = source.employees[name].map(({ product, quantity, postedDay, originalPostedDay }) =>
       ({ product, quantity, postedDay, originalPostedDay }));
-    return Response.json({ postings, includedThrough }, { headers });
+    // Expose only opaque markers scoped to the viewer. Receipt and register identifiers stay server-side.
+    const sales = new Map(source.salesByEmployee[name].map(({ key, postedDay }) => [
+      createHash('sha256').update(`retail-promo-sale-v1:${viewer.id}:${key}`).digest('base64url'), postedDay,
+    ]));
+    return Response.json({ postings, sales: Array.from(sales, ([key, postedDay]) => ({ key, postedDay })),
+      checkedAt: source.checkedAt, sourceFallback: source.sourceFallback }, { headers });
   }
   if (viewer && hasMuhamedPaidPayroll(viewer)) return readMuhamedPayoutHistory(viewer, query, storedOnly, headers);
   let historicalFinal: { id: number; name: string; names: string[] } | null = null;

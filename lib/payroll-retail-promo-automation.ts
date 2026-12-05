@@ -3,7 +3,7 @@ import { getPayrollSalesFacts, getSalesRealizationLinks, type OneCPayrollSalesFa
 import { moscowDateKey, parseOneCDateTime } from './one-c-date';
 import { getRetailCheckReport } from './payroll-retail-promo-receipt-source';
 import { readCompletePromoReceipts } from './payroll-retail-promo-kkm-source';
-import { isRetailReceiptReturnAlreadyNetted, linkRetailReceiptReturnAcrossReports, verifyRetailReportSaleDay, type RetailCheckReport } from './payroll-retail-promo-receipts';
+import { isRetailReceiptReturnAlreadyNetted, linkRetailReceiptReturnAcrossReports, verifyRetailReportSaleProof, type RetailCheckReport } from './payroll-retail-promo-receipts';
 import { calculateRetailPromo, linkRetailPromoRealizationReturns, retailPromo, retailPromoProduct } from './payroll-retail-promo';
 import { prepareRetailPromoSnapshot } from './payroll-retail-promo-prepare';
 import { buildPayrollOneCPreview, type PayrollOneCPreviewRow } from './payroll-one-c';
@@ -62,8 +62,8 @@ export async function refreshRetailPromoProof(
   const reconstructed = aggregatePayrollOneCPreviewRows(slices);
   if (!sameSalesRows(reconstructed, monthlyRows)) return null;
 
-  const result = await readRetailPromoPostingResult(source.rows, start, scope.verifiedThrough);
-  return result ? prepareRetailPromoSnapshot(scope, result, source.rows, monthlyRows, rules) : null;
+  const proven = await readRetailPromoPostingResult(source.rows, start, scope.verifiedThrough);
+  return proven ? prepareRetailPromoSnapshot(scope, proven.result, source.rows, monthlyRows, rules) : null;
 }
 
 /** Resolve posted sales and explicitly linked returns. A live read may see
@@ -114,11 +114,14 @@ export async function readRetailPromoPostingResult(
     })) : [];
   });
   const dateByReportLine = new Map<string, string>();
+  const saleLinesByReportLine = new Map<string, string[]>();
   for (const fact of reportFacts) {
     if (!(fact.quantity > 0) || !retailPromo.employees[fact.managerRef] || dayOf(fact.period) < retailPromo.from) continue;
-    const day = verifyRetailReportSaleDay({ reportLine: fact, scopeComplete: true, receipts: items });
-    if (!day) return null;
-    dateByReportLine.set(keyOf(fact), day);
+    const proof = verifyRetailReportSaleProof({ reportLine: fact, scopeComplete: true, receipts: items });
+    if (!proof) return null;
+    const key = keyOf(fact);
+    dateByReportLine.set(key, proof.day);
+    if (live) saleLinesByReportLine.set(key, proof.saleLineKeys);
   }
 
   const receiptsByRef = new Map(receipts.map(receipt => [receipt.ref, receipt]));
@@ -166,5 +169,5 @@ export async function readRetailPromoPostingResult(
   }
 
   const result = calculateRetailPromo(facts, through, links, dateByReportLine);
-  return result.issues.length ? null : result;
+  return result.issues.length ? null : { result, saleLinesByReportLine };
 }
