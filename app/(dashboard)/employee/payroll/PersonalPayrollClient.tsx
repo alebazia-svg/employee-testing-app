@@ -25,6 +25,10 @@ const payoutCardClass = 'relative overflow-hidden rounded-[24px] border border-[
 const payoutAmountClass = 'mb-4 mt-2 whitespace-nowrap text-[40px] font-bold leading-none tracking-tight tabular-nums';
 const payoutFooterClass = 'flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-[#ded5ca] pt-3 text-xs';
 const payoutStatusClass = 'rounded-full bg-[#eee1d4] px-2.5 py-1 font-semibold text-[#8a5739]';
+const paymentsCardClass = 'rounded-[22px] border border-[#e5ded4] bg-white px-4 py-4 shadow-sm';
+const paymentsHeadingClass = 'mb-3 text-base font-bold text-[#24282d]';
+const paymentRowClass = 'flex items-baseline justify-between gap-3 text-sm';
+const paymentAmountClass = 'whitespace-nowrap text-base tabular-nums';
 
 export function PersonalPayrollClient({ currentMonth, initialSalary = null, embedded = false, onOpenReminder, paidHistory = false, retailPromoParticipant = false }: { currentMonth: string; initialSalary?: Salary | null; embedded?: boolean; onOpenReminder?: () => void; paidHistory?: boolean; retailPromoParticipant?: boolean }) {
   const preview = useEmployeePreview();
@@ -43,6 +47,9 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   const automaticallySelectPaidMonth = paidHistory && selectedMonth === null;
   const month = selectedMonth && months.includes(selectedMonth) ? selectedMonth : defaultMonth;
+  const useCurrentCardStyle = month >= '2026-11';
+  const confirmedPaymentRowClass = useCurrentCardStyle ? paymentRowClass : undefined;
+  const confirmedPaymentAmountClass = useCurrentCardStyle ? paymentAmountClass : undefined;
   const payrollDate = new Date(`${month}-01T12:00:00Z`);
   useEmployeePeriodView('payroll_view', month);
   const store = useEmployeePayrollSnapshots();
@@ -210,32 +217,53 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
             </div>)}
             {salary.daysUnmarked && <p className='mt-3 border-t border-[#e5e2da] pt-3 text-[14px] leading-[1.45] text-[#50585c]'>Заполняйте график в календаре. Каждый выход подтверждайте QR-кодом в начале смены и отмечайте её завершение в приложении.</p>}
           </section>}
-          {hasAdvance && <section aria-label='Выплаты' className='rounded-[22px] border border-[#e5ded4] bg-white px-4 py-4 shadow-sm'>
-            <h2 className='mb-3 text-base font-bold text-[#24282d]'>Выплаты</h2>
-            <div className='flex items-baseline justify-between gap-3 text-sm'><span>Получено авансом</span><strong className='whitespace-nowrap text-base tabular-nums'>{money(salary.savedAdvance!)} ₽</strong></div>
+          {hasAdvance && <section aria-label='Выплаты' className={paymentsCardClass}>
+            <h2 className={paymentsHeadingClass}>Выплаты</h2>
+            <div className={paymentRowClass}><span>Получено авансом</span><strong className={paymentAmountClass}>{money(salary.savedAdvance!)} ₽</strong></div>
             {!earlierAdvance && <div className='mt-3 flex items-center justify-between gap-3 rounded-xl bg-[#f8f1eb] px-3 py-3'>
               <div><span className='block text-sm font-semibold'>{balance < 0 ? 'Аванс больше начислений на' : balance === 0 ? 'Аванс равен начислениям' : 'Начислено за вычетом аванса'}</span></div>
               {balance !== 0 && <strong className={'whitespace-nowrap text-[19px] font-bold tabular-nums ' + (balance < 0 ? 'text-[#9b4039]' : '')}>≈ {money(Math.abs(balance))} ₽</strong>}
             </div>}
           </section>}
-        </div> : <>
-          <section className='salary-hero pwa-review-task' aria-label='Начисленная зарплата'>
-            <p>Начислено за месяц</p><div className='salary-total'>{money(salary.accrued!)} <span>₽</span></div>
-            <div className='salary-status'><span>{salary.sourceFallback ? 'Последняя проверенная сумма' : 'Подтверждённая сумма'}{updating && <span className='text-slate-500'> · Обновляется…</span>}</span>
-              {salary.verifiedThrough && <p className='salary-through'>Продажи по {new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${salary.verifiedThrough}T12:00:00Z`))}</p>}
-              {salary.sourceFallback && salary.checkedAt && <p className='salary-through'>Выплаты проверены {new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }).format(new Date(salary.checkedAt))}</p>}
+        </div> : <div className={useCurrentCardStyle ? 'space-y-3' : undefined}>
+          <section className={useCurrentCardStyle ? payoutCardClass : 'salary-hero pwa-review-task'} aria-label='Начисленная зарплата'>
+            <p className={useCurrentCardStyle ? 'text-sm font-semibold text-[#67645f]' : undefined}>Начислено за месяц</p>
+            <div className={useCurrentCardStyle ? payoutAmountClass : 'salary-total'}>
+              {money(salary.accrued!)} <span className={useCurrentCardStyle ? 'text-[25px] text-[#67645f]' : undefined}>₽</span>
+            </div>
+            <div className={useCurrentCardStyle ? payoutFooterClass : 'salary-status'}>
+              <span className={useCurrentCardStyle ? payoutStatusClass : undefined}>
+                {salary.sourceFallback ? 'Последняя проверенная сумма' : 'Подтверждённая сумма'}{updating && <span className='text-slate-500'> · Обновляется…</span>}
+              </span>
+              {through && <p className={useCurrentCardStyle ? 'text-[#756f68]' : 'salary-through'}>Продажи по {through}</p>}
+              {salary.sourceFallback && salary.checkedAt && <p className={useCurrentCardStyle ? 'text-[#756f68]' : 'salary-through'}>Выплаты проверены {new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' }).format(new Date(salary.checkedAt))}</p>}
             </div>
           </section>
-          {<section className='salary-breakdown' aria-label='Выплата зарплаты'>
-            <h2>Выплаты</h2>
-            {salary.confirmedAdvanceDebt ? <div><span>Долг по авансу за {payrollMonthName.format(payrollDate)}</span><strong>{money(salary.confirmedAdvanceDebt)} ₽</strong></div> : <>
-              <div><span>Уже получено</span><strong>{salary.paid == null ? 'Проверяется' : `${money(salary.paid)} ₽`}</strong></div>
-              {!!salary.creditedFromEarlier && <div><span>Учтено из ранее выданного</span><strong>{money(salary.creditedFromEarlier)} ₽</strong></div>}
-              {!!salary.remainingAdvanceDebt && <div><span>Осталось зачесть</span><strong>{money(salary.remainingAdvanceDebt)} ₽</strong></div>}
-              <div><span>Осталось получить</span><strong>{salary.remaining == null ? 'Проверяется' : `${money(salary.remaining)} ₽`}</strong></div>
+          <section className={useCurrentCardStyle ? `${paymentsCardClass} space-y-3` : 'salary-breakdown'} aria-label='Выплата зарплаты'>
+            <h2 className={useCurrentCardStyle ? paymentsHeadingClass : undefined}>Выплаты</h2>
+            {salary.confirmedAdvanceDebt ? <div className={confirmedPaymentRowClass}>
+              <span>Долг по авансу за {payrollMonthName.format(payrollDate)}</span>
+              <strong className={confirmedPaymentAmountClass}>{money(salary.confirmedAdvanceDebt)} ₽</strong>
+            </div> : <>
+              <div className={confirmedPaymentRowClass}>
+                <span>Уже получено</span>
+                <strong className={confirmedPaymentAmountClass}>{salary.paid == null ? 'Проверяется' : `${money(salary.paid)} ₽`}</strong>
+              </div>
+              {!!salary.creditedFromEarlier && <div className={confirmedPaymentRowClass}>
+                <span>Учтено из ранее выданного</span>
+                <strong className={confirmedPaymentAmountClass}>{money(salary.creditedFromEarlier)} ₽</strong>
+              </div>}
+              {!!salary.remainingAdvanceDebt && <div className={confirmedPaymentRowClass}>
+                <span>Осталось зачесть</span>
+                <strong className={confirmedPaymentAmountClass}>{money(salary.remainingAdvanceDebt)} ₽</strong>
+              </div>}
+              <div className={confirmedPaymentRowClass}>
+                <span>Осталось получить</span>
+                <strong className={confirmedPaymentAmountClass}>{salary.remaining == null ? 'Проверяется' : `${money(salary.remaining)} ₽`}</strong>
+              </div>
             </>}
-          </section>}
-        </>}
+          </section>
+        </div>}
     </div>
     {needsRetry && <button type='button' onClick={() => setRefresh(value => value + 1)} className='mt-4 min-h-11 rounded-xl border border-[#e5e2da] px-5 text-base font-semibold'>Повторить</button>}
     {!embedded && <EmployeeNavigation active='payroll' payrollEnabled />}
