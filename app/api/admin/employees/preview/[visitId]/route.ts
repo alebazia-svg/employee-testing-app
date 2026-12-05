@@ -52,7 +52,7 @@ export async function GET(req: Request, context: { params: Promise<{ visitId: st
     case 'payroll': {
       const query = new URLSearchParams(url.searchParams);
       query.delete('resource');
-      return employeePayrollResponse(user, query);
+      return employeePayrollResponse(user, query, { preview: true });
     }
     case 'notification-detail': return readNotificationDetail(user, 'employee', url.searchParams.get('notification') ?? '');
     case 'receipts': {

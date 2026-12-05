@@ -57,7 +57,7 @@ export function hasPendingRetailPromo(pending?: PendingRetailPromo): pending is 
 
 export type BookedRetailPromo = { amount: number; details?: RetailPromoBreakdown; through?: string };
 
-/** Combine the covered and new sales for the campaign card only. Salary still uses its verified snapshot. */
+/** Use the verified salary cutoff to combine booked and newer campaign movements once. */
 export function employeeRetailPromoTotal(booked: BookedRetailPromo | undefined, postings: readonly RetailPromoLivePosting[]) {
   const pending = pendingRetailPromo(postings, booked?.through);
   const bookedSales = booked && (booked.amount !== 0 || !!booked.details?.length || !booked.through);
