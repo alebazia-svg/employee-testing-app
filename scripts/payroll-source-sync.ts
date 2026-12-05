@@ -5,6 +5,7 @@ import { refreshPayrollAttendance } from '../lib/payroll-attendance-refresh';
 import { withPayrollSourceLock } from '../lib/payroll-source-lock';
 import { payrollSyncPeriods, syncPayrollSources } from '../lib/payroll-source-sync';
 import { isPayrollSourceSyncEligible } from '../lib/payroll-source-sync-store';
+import { checkpointVerifiedPersonalAccruals } from '../lib/payroll-current-store';
 
 async function main() {
   // Dry-run is deliberately source-free and read-only. No environment switch
@@ -15,11 +16,15 @@ async function main() {
     return;
   }
   if (!payrollFeatureState().draftsEnabled) throw Error('PAYROLL_DRAFTS_DISABLED');
-  const results = await withPayrollSourceLock(() => syncPayrollSources(now, {
-    eligible: ({ periodKey }) => isPayrollSourceSyncEligible(periodKey),
-    sales: refreshPayrollOneCControl,
-    attendance: refreshPayrollAttendance,
-  }));
+  const results = await withPayrollSourceLock(async () => {
+    const rows = await syncPayrollSources(now, {
+      eligible: ({ periodKey }) => isPayrollSourceSyncEligible(periodKey),
+      sales: refreshPayrollOneCControl,
+      attendance: refreshPayrollAttendance,
+    });
+    if (rows[0]?.attendance) await checkpointVerifiedPersonalAccruals(rows[0].period);
+    return rows;
+  });
   console.log(JSON.stringify({ persisted: results !== null, state: results === null ? 'busy' : 'completed', results }));
   if (results?.some(row => row.state === 'incomplete')) process.exitCode = 1;
 }

@@ -32,6 +32,7 @@ export type PersonalCurrentPayroll = {
   earnings?: EmployeeEarning[];
   retailPromoBreakdown?: RetailPromoBreakdown;
   sourceFallback?: boolean;
+  accrualOnly?: true;
   daysUnmarked?: boolean;
 };
 export type PersonalPayrollSourceMemo = Map<string, {

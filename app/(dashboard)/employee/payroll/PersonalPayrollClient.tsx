@@ -108,7 +108,9 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
     ? { amount: promoEarning.amount, details: salary.retailPromoBreakdown, through: salary.verifiedThrough }
     : undefined, livePromo?.postings ?? []);
   const hasAdvance = salary?.state === 'current_estimate' && (salary.savedAdvance ?? 0) > 0;
-  const earlierAdvance = salary?.state === 'current_estimate' ? salary.creditedFromEarlier : undefined;
+  const earlierAdvance = salary?.state === 'current_estimate' && !salary.accrualOnly ? salary.creditedFromEarlier : undefined;
+  const confirmedDebt = salary?.state === 'unavailable' ? salary.remainingAdvanceDebt
+    : salary?.accrualOnly ? salary.creditedFromEarlier : undefined;
   const balance = salary?.state === 'current_estimate'
     ? (salary.estimatedAccrued ?? 0) - (salary.savedAdvance ?? 0) - (earlierAdvance ?? 0) : 0;
   const employeeEstimate = earlierAdvance ? Math.max(0, balance) : salary?.estimatedAccrued;
@@ -136,7 +138,8 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
       .then(async result => {
         if (controller.signal.aborted) return;
         setSalary(result); remember?.(result, months);
-        finishAudit(result.state === 'unavailable' ? 'failed' : 'completed', result.state === 'unavailable' ? 'unavailable' : undefined);
+        const unavailable = result.state === 'unavailable' && !result.awaitingFirstEstimate;
+        finishAudit(unavailable ? 'failed' : 'completed', unavailable ? 'unavailable' : undefined);
         if (automaticallySelectPaidMonth && month === months[0] && result.remaining !== 0) {
           const previous = await loadEmployeePayroll({ month: months[1], request, signal: controller.signal, hasSaved: false, onStored: () => {} })
             .catch(() => null);
@@ -167,6 +170,19 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
       window.removeEventListener('focus', onVisible);
     };
   }, [paidHistory]);
+  const awaitingVerifiedEstimate = month === activeMonth
+    && (salary?.state === 'current_estimate' && !!salary.sourceFallback || !!salary?.awaitingFirstEstimate);
+  useEffect(() => {
+    if (!awaitingVerifiedEstimate || updating) return;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === 'visible') setRefresh(value => value + 1);
+    }, 60_000);
+    return () => window.clearTimeout(timer);
+  }, [awaitingVerifiedEstimate, updating, month]);
+  const confirmedDebtCard = confirmedDebt && <section className='salary-breakdown' aria-label='Долг по авансу'>
+    <h2>Выплаты</h2>
+    <div><span>Долг по авансу<small>Будет учтён в декабрьских выплатах</small></span><strong>{money(confirmedDebt)} ₽</strong></div>
+  </section>;
   return <div className='salary-content personal-payroll-content'>
     <EmployeeActionReminder view='payroll' onOpen={onOpenReminder} />
     <div className='salary-heading'><h1>Моя зарплата</h1><label className='salary-month-picker'>
@@ -181,11 +197,10 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
       {!salary ? !error && <p className='py-8 text-base'>Обновляем расчёт…</p>
         : salary.state === 'requires_action' ? <section className='salary-breakdown rounded-[22px] border border-[#e5e2da] bg-white p-5'><h2 className='text-xl font-bold'>{salary.action!.title}</h2><p className='my-4 text-base leading-relaxed text-[#60636a]'>{salary.action!.message}</p><Link href={actionHref(salary.action!.href)} onClick={() => { if (salary.action?.kind === 'start' || salary.action?.kind === 'finish') onOpenReminder?.(); }} className='flex min-h-[50px] items-center justify-center rounded-[14px] bg-[#272b30] px-4 font-semibold text-white'>{salary.action!.label}</Link></section>
         : salary.state === 'unavailable' ? <>
-          {!errorNotice && <div className='salary-hero pwa-review-task'><p>Расчёт временно недоступен.</p></div>}
-          {salary.remainingAdvanceDebt && <section className='salary-breakdown' aria-label='Долг по авансу'>
-            <h2>Выплаты</h2>
-            <div><span>Долг по авансу<small>Будет учтён в декабрьских выплатах</small></span><strong>{money(salary.remainingAdvanceDebt)} ₽</strong></div>
-          </section>}
+          {!errorNotice && <div className='salary-hero pwa-review-task'><p>{salary.awaitingFirstEstimate
+            ? `Первый расчёт за ${payrollMonthName.format(payrollDate)} ещё не готов.`
+            : 'Расчёт временно недоступен.'}</p></div>}
+          {confirmedDebtCard}
         </>
         : paidHistory && salary.state === 'confirmed' && salary.receipts ? <PersonalPaidPayroll salary={salary} />
         : salary.state === 'confirmed' && salary.creditedToNextMonth ? <section aria-label='Доплата и долг' className={payoutCardClass}>
@@ -219,10 +234,11 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
               {debtRemaining > 0 && <div className='flex justify-between gap-3'><dt>{advanceDebtLabel}</dt><dd className='whitespace-nowrap font-semibold'>≈ {money(debtRemaining)} ₽</dd></div>}
             </dl>}
             <div className={`${payoutFooterClass}${earlierAdvance ? ' mt-3' : ''}`}>
-              <span className={payoutStatusClass}>Предварительный расчёт{updating && <span> · Обновляется…</span>}</span>
+              <span className={payoutStatusClass}>{salary.sourceFallback ? 'Последний проверенный расчёт' : 'Предварительный расчёт'}{updating && <span> · Обновляется…</span>}</span>
               {through && <span className='text-[#756f68]'>Продажи по {through}</span>}
             </div>
           </section>
+          {confirmedDebtCard}
           {promoTotal && <RetailPromoEarning {...promoTotal} />}
           {(salary.daysUnmarked || (salary.earnings?.length ?? 0) > 1 || Boolean(promoTotal && salary.earnings?.some(row => row !== promoEarning))) && <section className='rounded-[20px] border border-[#e5ded4] bg-white px-4 py-3.5 shadow-sm'>
             <h2 className='text-sm font-bold'>{promoTotal ? 'Другие начисления' : 'Из чего складывается'}</h2>

@@ -3,7 +3,7 @@ import { employeeRetailPromoLabel, type EmployeeEarning } from './employee-payro
 import { readRetailPromoBreakdown, type RetailPromoBreakdown } from './payroll-retail-promo-breakdown';
 
 export type EmployeePayrollReceipt = { date: string; amount: number; advance: boolean };
-export type EmployeePayrollView = { month: string; state: 'unavailable' | 'current_estimate' | 'confirmed' | 'requires_action'; action?: PayrollRequiredAction; daysUnmarked?: boolean; estimatedAccrued?: number; earnings?: EmployeeEarning[]; savedAdvance?: number | null; verifiedThrough?: string; accrued?: number; retailPromoBonus?: number; retailPromoBreakdown?: RetailPromoBreakdown; paid?: number | null; remaining?: number | null; paymentBasis?: 'statement'; creditedFromEarlier?: number; creditedToNextMonth?: number; confirmedAdvanceDebt?: number; remainingAdvanceDebt?: number; sourceFallback?: boolean; checkedAt?: string; receipts?: EmployeePayrollReceipt[] };
+export type EmployeePayrollView = { month: string; state: 'unavailable' | 'current_estimate' | 'confirmed' | 'requires_action'; action?: PayrollRequiredAction; daysUnmarked?: boolean; estimatedAccrued?: number; earnings?: EmployeeEarning[]; savedAdvance?: number | null; verifiedThrough?: string; accrued?: number; retailPromoBonus?: number; retailPromoBreakdown?: RetailPromoBreakdown; paid?: number | null; remaining?: number | null; paymentBasis?: 'statement'; creditedFromEarlier?: number; creditedToNextMonth?: number; confirmedAdvanceDebt?: number; remainingAdvanceDebt?: number; sourceFallback?: boolean; accrualOnly?: true; awaitingFirstEstimate?: true; checkedAt?: string; receipts?: EmployeePayrollReceipt[] };
 
 export function validConfirmedPayrollPayments(row: Pick<EmployeePayrollView, 'paid' | 'remaining' | 'accrued' | 'paymentBasis'
   | 'creditedFromEarlier' | 'creditedToNextMonth' | 'confirmedAdvanceDebt' | 'remainingAdvanceDebt'>) {
@@ -50,6 +50,8 @@ export function validEmployeePayrollView(value: unknown, month: string): value i
   if (row.daysUnmarked !== undefined && (row.daysUnmarked !== true || row.state !== 'current_estimate'
     || !Array.isArray(row.earnings) || row.earnings.some(item => !item || item.label === 'Выходы'))) return false;
   if (row.sourceFallback !== undefined && typeof row.sourceFallback !== 'boolean') return false;
+  if (row.accrualOnly !== undefined && (row.accrualOnly !== true || row.state !== 'current_estimate' || !row.sourceFallback || row.savedAdvance != null)) return false;
+  if (row.awaitingFirstEstimate !== undefined && (row.awaitingFirstEstimate !== true || row.state !== 'unavailable')) return false;
   if (row.receipts !== undefined && (row.state !== 'confirmed' || !amount(row.paid) || !Array.isArray(row.receipts)
     || !row.receipts.every(receipt => receipt && /^20\d{2}-\d{2}-\d{2}$/.test(receipt.date) && amount(receipt.amount) && typeof receipt.advance === 'boolean')
     || row.receipts.reduce((sum, receipt) => sum + Math.round(receipt.amount * 100), 0) !== Math.round(row.paid! * 100))) return false;
