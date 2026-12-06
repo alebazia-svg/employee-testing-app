@@ -84,9 +84,10 @@ function MonthlyPaymentTable({ dates, employees, toDate }: { dates: PaymentDate[
   </div>;
 }
 
-export function PayrollUpcomingPayments({ dates, mainDates, employees, source, message, layoutReview, reconciliation }: {
+export function PayrollUpcomingPayments({ dates, mainDates, employees, source, message, layoutReview, reconciliation, loading }: {
   dates: PaymentDate[];
   layoutReview?: boolean;
+  loading?: boolean;
   mainDates?: PaymentDate[];
   employees?: EmployeeLink[];
   source: {
@@ -106,7 +107,7 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
   useEffect(() => {
     if (['#payroll-receipt-review', '#payroll-reconciliation-details'].includes(window.location.hash)) setReconciliationOpen(true);
   }, []);
-  return <section aria-labelledby="upcoming-payments" className="mb-5">
+  return <section aria-busy={loading} aria-labelledby="upcoming-payments" className="mb-5">
     <div className="mb-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h2 id="upcoming-payments" tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-slate-950">Предстоящие выплаты</h2>
@@ -121,7 +122,7 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
           К фактическим выплатам <span aria-hidden="true">↓</span>
         </a>}
       </div>
-      {layoutReview ? <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600" aria-label="Данные плана выплат">
+      {layoutReview ? <div className="mt-1 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600" aria-label="Данные плана выплат">
         <span className={source.accrualsOutdated ? 'font-semibold text-amber-900' : 'font-medium text-slate-700'}>
           {source.toDate && !source.accrualsOutdated && source.accrualThrough
             ? `Начислено по ${source.accrualThrough} включительно`
@@ -134,7 +135,7 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
           <ChevronDown aria-hidden='true' className={`size-3.5 ${reconciliationOpen ? 'rotate-180' : ''}`} />
         </button> : <span className={source.sourceUnavailable ? 'text-amber-900' : undefined}>
           {source.sourceUnavailable ? 'Расходники 1С: сверка недоступна'
-            : source.cashReadLabel ? `Расходники 1С · ${source.cashReadLabel}` : 'Проверяем расходники 1С'}
+            : source.cashReadLabel ? `Расходники 1С · ${source.cashReadLabel}` : loading ? null : 'Проверяем расходники 1С'}
         </span>}
       </div> : <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -167,6 +168,7 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
         ? "mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
         : "mt-2 text-sm text-slate-700"}>{message}</p>}
     </div>
+    {loading && <div aria-hidden='true' className='h-14 rounded-xl border border-slate-100 bg-slate-50' />}
     {employees && employees.length > 0 && mainDates && <>
       <div className={next ? 'hidden md:block' : undefined}>
         <MonthlyPaymentTable dates={mainDates} employees={employees} toDate={source.toDate} />

@@ -3,30 +3,65 @@
 import { useEffect, useState } from 'react';
 import { startVisibleSync } from '@/lib/visible-sync';
 
-export function useRetailPromoLive<T>(url: string | null, request: (input: string, init?: RequestInit) => Promise<Response> = fetch): T | undefined {
-  const [result, setResult] = useState<{ url: string; value: T }>();
+type LiveRead<T> = {
+  value?: T;
+  status: 'idle' | 'loading' | 'ready' | 'unavailable';
+};
+
+type ReadOptions<T> = {
+  isComplete?: (value: T) => boolean;
+  keepLastOnFailure?: boolean;
+};
+
+export function useRetailPromoLive<T>(url: string | null, options?: ReadOptions<T>): LiveRead<T> {
+  const { isComplete, keepLastOnFailure = false } = options ?? {};
+  const [result, setResult] = useState<(LiveRead<T> & { url: string })>();
   useEffect(() => {
     if (!url) return;
     let flight: AbortController | undefined;
+    let stopped = false;
     const stop = startVisibleSync(async () => {
       const controller = new AbortController();
       flight = controller;
+      setResult(previous => ({
+        url,
+        value: previous?.url === url ? previous.value : undefined,
+        status: 'loading',
+      }));
       const timer = window.setTimeout(() => controller.abort(), 18000);
+      const markUnavailable = (allowLast: boolean) => {
+        if (stopped) return;
+        setResult(previous => ({
+          url,
+          value: allowLast && keepLastOnFailure && previous?.url === url ? previous.value : undefined,
+          status: 'unavailable',
+        }));
+      };
       try {
-        const response = await request(url, { cache: 'no-store', signal: controller.signal });
+        const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
         if (!response.ok) {
-          if (!controller.signal.aborted) setResult(undefined);
+          markUnavailable(response.status !== 401 && response.status !== 403);
           return;
         }
         const value: T = await response.json();
-        if (!controller.signal.aborted) setResult({ url, value });
+        if (stopped) return;
+        if (isComplete && !isComplete(value)) {
+          markUnavailable(true);
+          return;
+        }
+        setResult({ url, value, status: 'ready' });
       } catch {
-        if (!controller.signal.aborted) setResult(undefined);
+        markUnavailable(true);
       } finally {
         window.clearTimeout(timer);
       }
     }, 30000);
-    return () => { stop(); flight?.abort(); };
-  }, [url, request]);
-  return result?.url === url ? result?.value : undefined;
+    return () => {
+      stopped = true;
+      stop();
+      flight?.abort();
+    };
+  }, [url, isComplete, keepLastOnFailure]);
+  if (!url) return { status: 'idle' };
+  return result?.url === url ? result : { status: 'loading' };
 }

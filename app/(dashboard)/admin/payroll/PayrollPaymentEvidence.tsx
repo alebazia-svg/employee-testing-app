@@ -28,7 +28,7 @@ const settlementErrors = {
 };
 export function usePayrollPaymentEvidence(periodKey: string | null) {
   const [data, setData] = useState<Evidence | null>(null);
-  const [error, setError] = useState('');
+  const [result, setResult] = useState<{ period: string; revision: number; error: string } | null>(null);
   const [archiveAction, setArchiveAction] = useState<{ period: string; busy: boolean; message?: string } | null>(null);
   const [retry, setRetry] = useState({ revision: 0, forcePeriod: '' });
   useEffect(() => {
@@ -40,19 +40,27 @@ export function usePayrollPaymentEvidence(periodKey: string | null) {
   }, [periodKey]);
   useEffect(() => {
     const controller = new AbortController();
-    setData(current => current?.periodKey === periodKey && (current.archive || current.settlementDetails) ? current : null);
-    setError('');
     if (!periodKey) return () => controller.abort();
     fetch(`/api/admin/payroll/settlement?period=${encodeURIComponent(periodKey)}${retry.forcePeriod === periodKey ? '&refresh=1' : ''}`, { signal: controller.signal, cache: 'no-store' })
       .then(async response => { if (response.status === 401 || response.status === 403) throw new Error('SESSION_EXPIRED'); const value = await response.json(); if (!response.ok) throw new Error(value.source); return value as Evidence; })
-      .then(value => { if (!controller.signal.aborted && value.periodKey === periodKey) setData(value); })
+      .then(value => {
+        if (controller.signal.aborted) return;
+        if (value.periodKey !== periodKey) throw new Error('WRONG_PERIOD');
+        setData(value);
+        setResult({ period: periodKey, revision: retry.revision, error: '' });
+      })
       .catch(error => {
         if (controller.signal.aborted) return;
         const code = error instanceof Error ? error.message : '';
         const reason = Object.hasOwn(settlementErrors, code) ? settlementErrors[code as keyof typeof settlementErrors]
           : 'Выплаты из 1С сейчас недоступны.';
-        setError(code === 'SESSION_EXPIRED' ? 'Вход в портал истёк или нет доступа. Обновите страницу и войдите снова.'
-          : `${reason} Нажмите «Обновить выплаты», чтобы повторить проверку.`);
+        if (code === 'SESSION_EXPIRED') setData(null);
+        setResult({ period: periodKey, revision: retry.revision, error: code === 'SESSION_EXPIRED'
+          ? 'Вход в портал истёк или нет доступа. Обновите страницу и войдите снова.'
+          : `${reason} Нажмите «Обновить выплаты», чтобы повторить проверку.` });
+        if (code !== 'SESSION_EXPIRED') {
+          setData(previous => previous?.periodKey === periodKey && (previous.archive || previous.settlementDetails) ? previous : null);
+        }
       });
     return () => controller.abort();
   }, [periodKey, retry]);
@@ -73,7 +81,9 @@ export function usePayrollPaymentEvidence(periodKey: string | null) {
     }
   }
 
-  return { data: data?.periodKey === periodKey ? data : null, error,
+  const error = result?.period === periodKey && result?.revision === retry.revision ? result.error : '';
+  const loading = Boolean(periodKey && (result?.period !== periodKey || result.revision !== retry.revision));
+  return { data: data?.periodKey === periodKey ? data : null, error, loading,
     retry: () => setRetry(x => ({ revision: x.revision + 1, forcePeriod: periodKey ?? '' })),
     archivePayments, archiveAction: archiveAction?.period === periodKey ? archiveAction : null };
 }
