@@ -12,7 +12,7 @@ const money = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractio
 const dayLabel = (day: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })
   .format(new Date(day + 'T12:00:00Z'));
 const documents = ({ result }: RetailPromoSnapshot) => [...result.sales, ...result.returns];
-const products = { supglass: 'Стекло Supglass', samsung60: 'Samsung 60 Вт' } as const;
+const products = { supglass: 'Стекло Supglass', supglassLens: 'Линзы Supglass', samsung60: 'Samsung 60 Вт' } as const;
 
 function PendingDocuments({ postings = [] }: { postings?: readonly RetailPromoLiveSalesPosting[] }) {
   const names = [...new Set(postings.map(row => row.document))];
@@ -56,7 +56,7 @@ export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough,
         </span>
       </span>
       <span className='mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-sm [&>span]:row-span-2 [&>span]:grid [&>span]:[grid-template-rows:subgrid] [@container_(min-width:36rem)]:grid-cols-[minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,1.16fr)_minmax(0,1fr)]'>
-        <span><small className='block text-slate-600'>{liveSales ? 'Продано с начала акции' : 'Продано по закрытым дням'}</small><strong>Стёкла: {totals.supglass} · Зарядки: {totals.samsung60}</strong></span>
+        <span><small className='block text-slate-600'>{liveSales ? 'Продано с начала акции' : 'Продано по закрытым дням'}</small><strong>Стёкла: {totals.supglass} · Линзы: {totals.supglassLens} · Зарядки: {totals.samsung60}</strong></span>
         <span><small className='block text-slate-600'>Сумма продаж</small><strong>{money(totals.revenue)}</strong></span>
         {snapshot && <span><small className='block text-slate-600'>Бонус учтён в зарплате</small><strong>{money(bonus)}</strong></span>}
         {activePending.length > 0 && <span className='text-[#754725]'><small className='block'>Бонус ожидает учёта</small><strong>{money(activePending.reduce((sum, row) => sum + row.amount, 0))}</strong></span>}
@@ -74,6 +74,7 @@ export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough,
         );
         const soldProducts = [
           sold.supglass > 0 && `Стёкла Sub Glass × ${sold.supglass}`,
+          sold.supglassLens > 0 && `Линзы Supglass × ${sold.supglassLens}`,
           sold.samsung60 > 0 && `Оригинальная зарядка Samsung 60 Вт × ${sold.samsung60}`,
         ].filter(Boolean).join(' · ');
         const employeePending = pending.get(name);

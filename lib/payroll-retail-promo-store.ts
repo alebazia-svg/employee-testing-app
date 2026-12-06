@@ -7,9 +7,11 @@ import { buildSalesPayrollSummaries } from './payroll-calculation-engine';
 import { getPayrollOneCSourceFingerprint, type PayrollOneCAggregateSourceKind } from './payroll-one-c-control-aggregate';
 import { buildRetailPromoBreakdown, retailPromoBreakdownAmount } from './payroll-retail-promo-breakdown';
 import { applyVerifiedRetailPromoPayroll, retailPromo } from './payroll-retail-promo';
-import { promoPayrollFromSnapshot, readRetailPromoSnapshot, retailPromoPeriod, retailPromoSnapshotKind, type RetailPromoSnapshot } from './payroll-retail-promo-snapshot';
+import { legacyRetailPromoSnapshotKind, promoPayrollFromSnapshot, readRetailPromoSnapshot, retailPromoPeriod, retailPromoSnapshotKind, type RetailPromoSnapshot } from './payroll-retail-promo-snapshot';
 
-const proofKind = (sourceKind: PayrollOneCAggregateSourceKind) => sourceKind === 'FINAL' ? 'RETAIL_PROMO_FINAL' : retailPromoSnapshotKind;
+// Recheck the expanded product scope without overwriting the proofs used by
+// the previous release or losing the last verified employee calculation.
+const proofKind = (sourceKind: PayrollOneCAggregateSourceKind) => sourceKind === 'FINAL' ? 'RETAIL_PROMO_FINAL_V2' : retailPromoSnapshotKind;
 const ruleOrder = [{ priority: 'asc' }, { id: 'asc' }] as const;
 export const RETAIL_PROMO_CHANGED = 'RETAIL_PROMO_CHANGED';
 // The December campaign ships enabled with the portal release. Keep an
@@ -63,8 +65,11 @@ export async function readEarlierRetailPromo(
   const latest = slices.at(-1)?.dateTo;
   if (periodKey !== retailPromoPeriod || !latest || latest < retailPromo.from) return null;
   const rows = await db.payrollOneCControlSnapshot.findMany({
-    where: { periodKey, kind: retailPromoSnapshotKind, dateFrom: retailPromo.from, dateTo: { lt: latest } },
-    orderBy: { dateTo: 'desc' },
+    where: { periodKey, dateFrom: retailPromo.from, OR: [
+      { kind: retailPromoSnapshotKind, dateTo: { lt: latest } },
+      { kind: legacyRetailPromoSnapshotKind, dateTo: { lte: latest } },
+    ] },
+    orderBy: [{ dateTo: 'desc' }, { kind: 'desc' }],
     select: { dateTo: true, payload: true },
   });
   const rulesFingerprint = getRetailPromoRulesFingerprint(rules);

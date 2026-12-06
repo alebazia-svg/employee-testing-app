@@ -27,6 +27,21 @@ const original: Fact = {
 };
 const next = { ...original, period: '2026-12-03T18:05:46+03:00', recorderRef: '041668c0-ef2b-11f1-95c2-002590803daf', recorderName: '00OF-014388' };
 const saleKey = `${original.recorderRef}:2`;
+const lens: Fact = { ...original, recorderRef: 'lens-sale', productRef: 'supglass-lens',
+  period: '2026-12-06T12:22:19+03:00',
+  productName: 'Защитные линзы iPhone 17 Pro / 17 Pro Max на камеру ТРФТ Supglass Sg-31 серебристый' };
+
+test('Supglass glass earns 100 RUB alongside lenses when the name joins the brand to the model number', () => {
+  const glass: Fact = { ...lens, recorderRef: 'ipad-glass', productRef: '70261ce4-87c9-11f0-a244-002590803daf',
+    productName: 'Защитное стекло для iPad Miuni 6 / 7Supglass SG-20 8.3" прозрачный' };
+  const alternateName = { ...glass, recorderRef: 'alternate-order', productRef: 'another-glass', productName: 'Стекло защитное Supglass SG-20' };
+  const anotherBrand = { ...glass, recorderRef: 'similar-name', productRef: 'different-product', productName: 'Защитное стекло MegaSupglass' };
+  const caseForGlass = { ...glass, recorderRef: 'unrelated-item', productRef: 'phone-case', productName: 'Чехол с защитным стеклом Supglass' };
+  const result = calculateRetailPromo([lens, glass, alternateName, anotherBrand, caseForGlass], '2026-12-06');
+  assert.deepEqual(result.sales.map(row => [row.product, row.bonus]), [['supglassLens', 100], ['supglass', 100], ['supglass', 100]]);
+  assert.equal(result.sales.reduce((sum, row) => sum + row.bonus, 0), 300);
+  assert.deepEqual(result.issues, []);
+});
 
 test('changes the campaign badge at midnight Moscow time on 11 December', () => {
   const status = (instant: string) => getRetailPromoStatus(moscowDateKey(new Date(instant)));
@@ -78,6 +93,30 @@ test('only a verified linked return reverses the original seller, once per sold 
   const unresolved = calculateRetailPromo([original, returned], '2026-12-11');
   assert.deepEqual(unresolved.returns, []);
   assert.deepEqual(unresolved.issues, [{ key: 'return-1:2', reason: 'unlinked-return' }]);
+});
+
+test('Supglass lenses are a separate 100 RUB item, and their refunds follow the original sale', () => {
+  const refund = { ...lens, recorderRef: 'lens-refund', recorderType: 'Возврат товаров от клиента',
+    period: '2026-12-07T10:00:00+03:00', managerRef: milana, quantity: -1, revenue: -800 };
+  const result = calculateRetailPromo([original, lens, refund,
+    { ...lens, recorderRef: 'another-brand', productName: 'Защитные линзы iPhone 17 Pro Keephone' },
+    { ...lens, recorderRef: 'another-category', productName: 'Чехол iPhone 17 Pro Supglass' },
+    { ...lens, recorderRef: 'before-campaign', period: '2026-12-02T12:00:00+03:00' },
+  ], '2026-12-07', new Map([['lens-refund:2', 'lens-sale:2']]));
+  assert.deepEqual(result.sales.map(row => [row.product, row.bonus]), [['supglass', 100], ['supglassLens', 100]]);
+  assert.deepEqual(result.returns.map(row => [row.product, row.employee, row.bonus]),
+    [['supglassLens', 'Костеренко Магомед', -100]]);
+  assert.deepEqual(result.issues, []);
+  const lines = buildRetailPromoBreakdown([...result.sales, ...result.returns], 'Костеренко Магомед');
+  assert.deepEqual(readRetailPromoBreakdown(lines, 100), [
+    { product: 'supglass', sold: 1, returned: 0, unitBonus: 100 },
+    { product: 'supglassLens', sold: 1, returned: 1, unitBonus: 100 },
+  ]);
+  const live = [{ product: 'supglassLens', postedDay: '2026-12-06', quantity: 1 }] as const;
+  const closed = { amount: 100, through: '2026-12-03', details: [lines[0]] };
+  const added = employeeRetailPromoTotal(closed, live);
+  assert.deepEqual(added, { amount: 200, details: [lines[0], { ...lines[1], returned: 0 }] });
+  assert.deepEqual(employeeRetailPromoTotal({ ...added!, through: '2026-12-06' }, live), added);
 });
 
 test('rejects duplicate sale identities instead of counting the same sale twice', () => {
@@ -201,14 +240,15 @@ test('live bonus follows the register posting day, disappears as salary coverage
 test('ADMIN shows current sales amounts and counts without duplicating the covered 1C documents', () => {
   const glass = { product: 'supglass', quantity: 2, revenue: 1600, postedDay: '2026-12-03', document: 'Продажи стекла' } as const;
   const charger = { product: 'samsung60', quantity: 1, revenue: 2600, postedDay: '2026-12-04', document: 'Продажа зарядки' } as const;
-  const live = [glass, charger];
-  const totals = { supglass: 2, samsung60: 1, units: 3, revenue: 4200 };
+  const lens = { product: 'supglassLens', quantity: 1, revenue: 1100, postedDay: '2026-12-04', document: 'Продажа линз' } as const;
+  const live = [glass, charger, lens];
+  const totals = { supglass: 2, supglassLens: 1, samsung60: 1, units: 4, revenue: 5300 };
   assert.deepEqual(retailPromoSalesSummary([glass], live, '2026-12-03'), totals);
-  assert.deepEqual(retailPromoSalesSummary([glass, charger], live, '2026-12-04'), totals);
+  assert.deepEqual(retailPromoSalesSummary([glass, charger, lens], live, '2026-12-04'), totals);
   assert.deepEqual(retailPromoSalesSummary([], live), totals);
   const refund = { ...charger, quantity: -1, revenue: -2600, originalPostedDay: '2026-12-04' };
   assert.deepEqual(retailPromoSalesSummary([glass], [...live, refund], '2026-12-03'), totals);
-  assert.equal(pendingRetailPromo([...live, refund], '2026-12-03').amount, 0);
+  assert.equal(pendingRetailPromo([...live, refund], '2026-12-03').amount, 100);
 });
 
 

@@ -1,7 +1,7 @@
 import type { OneCPayrollSalesFact, OneCSalesRealizationLinks } from './one-c';
 import type { BonusManagerSummary } from './payroll-calculation-engine';
 import { getRetailAccessoryTier, payrollMoney } from './payroll-compensation';
-import { retailPromoUnitBonus } from './payroll-retail-promo-breakdown';
+import { retailPromoUnitBonus, type RetailPromoProduct } from './payroll-retail-promo-breakdown';
 import { retailPromoPeriodDates } from './payroll-retail-promo-period';
 
 export const retailPromo = {
@@ -18,7 +18,7 @@ export const retailPromo = {
 type Fact = Pick<OneCPayrollSalesFact, 'period' | 'recorderRef' | 'recorderType' | 'recorderName'
   | 'lineNumber' | 'managerRef' | 'warehouseRef' | 'productRef' | 'productName'
   | 'characteristicRef' | 'quantity' | 'revenue'>;
-export type RetailPromoProduct = 'supglass' | 'samsung60';
+export type { RetailPromoProduct } from './payroll-retail-promo-breakdown';
 type Product = RetailPromoProduct;
 type Posting = {
   key: string;
@@ -41,7 +41,11 @@ const eligibleSales = new Set(['Реализация товаров и услу�
 
 export function retailPromoProduct(fact: { productRef: string; productName: string }): Product | null {
   if (fact.productRef === retailPromo.samsungRef) return 'samsung60';
-  if (/^защитное стекло\s/iu.test(fact.productName) && /\bsupglass\b/i.test(fact.productName)) return 'supglass';
+  const name = fact.productName.trim();
+  // 1C may join the brand directly to the preceding model number, as in 7Supglass.
+  if (!/(?<!\p{L})supglass(?![\p{L}\p{N}])/iu.test(name)) return null;
+  if (/^(?:защитное\s+стекло|защитные\s+ст[её]кла|стекло\s+защитное)(?=\s|$)/iu.test(name)) return 'supglass';
+  if (/^защитн(?:ые линзы|ая линза)(?=\s|$)/iu.test(name)) return 'supglassLens';
   return null;
 }
 

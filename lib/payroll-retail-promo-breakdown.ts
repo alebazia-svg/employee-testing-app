@@ -1,8 +1,13 @@
-import type { RetailPromoProduct } from './payroll-retail-promo';
+export const retailPromoUnitBonus = { supglass: 100, supglassLens: 100, samsung60: 500 } as const;
+export type RetailPromoProduct = keyof typeof retailPromoUnitBonus;
+export const retailPromoProductLabels = {
+  supglass: 'Стёкла Supglass', supglassLens: 'Линзы Supglass', samsung60: 'Samsung 60 Вт',
+} as const satisfies Record<RetailPromoProduct, string>;
+const products = Object.keys(retailPromoUnitBonus) as RetailPromoProduct[];
 
-export const retailPromoUnitBonus = { supglass: 100, samsung60: 500 } as const;
-export const retailPromoProductLabels = { supglass: 'Стёкла Supglass', samsung60: 'Samsung 60 Вт' } as const;
-const products = ['supglass', 'samsung60'] as const;
+export function isRetailPromoProduct(value: unknown): value is RetailPromoProduct {
+  return typeof value === 'string' && Object.hasOwn(retailPromoUnitBonus, value);
+}
 
 export type RetailPromoBreakdown = { product: RetailPromoProduct; sold: number; returned: number; unitBonus: number }[];
 type Movement = { employee: string; product: RetailPromoProduct; quantity: number };
@@ -30,7 +35,7 @@ export function readRetailPromoBreakdown(value: unknown, expectedAmount: unknown
   for (const entry of value) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined;
     const { product, sold, returned, unitBonus } = entry as RetailPromoBreakdown[number];
-    if (!products.includes(product) || lines.some(line => line.product === product)
+    if (!isRetailPromoProduct(product) || lines.some(line => line.product === product)
       || !Number.isSafeInteger(sold) || sold <= 0 || !Number.isSafeInteger(returned) || returned < 0 || returned > sold
       || unitBonus !== retailPromoUnitBonus[product] || !Number.isSafeInteger(sold * unitBonus)) return undefined;
     lines.push({ product, sold, returned, unitBonus });
