@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildEmployeePaymentPlan, displayedPayrollPayout, nextPayrollDate, type PayrollPlanInput } from '../lib/payroll-upcoming-plan';
+import { buildEmployeePaymentPlan, displayedPayrollPayout, nextPayrollDate, payrollPayoutForSlot, type PayrollPlanInput } from '../lib/payroll-upcoming-plan';
 import { readZalinaAgreement, type ZalinaAgreementRead } from '../lib/payroll-zalina-agreement';
 import { payrollPaymentMonth } from '../lib/payroll-settlement-month';
 import type { PayrollCashRead } from '../lib/payroll-one-c-payments';
@@ -266,6 +266,31 @@ test('the payout table keeps the first before the sixteenth after the first date
   assert.match(totals, /Выдано по 1С<\/th><td[^>]*><span[^>]*>50\u00a0000\u00a0₽<\/span><\/td><td[^>]*><\/td>/);
   assert.doesNotMatch(body, /Нет по графику/);
   assert.doesNotMatch(body, /—/);
+});
+
+test('the payout table clears a rounding balance only after 1C confirms full payment', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { buildMonthlyPaymentPlans, PayrollMonthlyPlan } = await import('../app/(dashboard)/admin/payroll/PayrollMonthlyPlan');
+  Object.assign(globalThis, { React });
+  const name = 'Хурзокова Лиана';
+  const accruals = [{ name, grossPay: 116_257.64, dayPay: 0, advance: 0, fixedDeduction: 0 }];
+  const evidence = { asOf: '2026-12-05', cashCheckedAt: '2026-12-05T09:00:00Z', agreement: null,
+    documentsFor: () => ({ documents: [doc({ amount: 116_000, advancePeriod: null, comment: '' })] }) };
+  const detail = { name, final: true, needsReview: false, approvedMinor: 11_625_764, postedMinor: 11_600_000, paidMinor: 11_600_000 };
+  const [unreconciled] = buildMonthlyPaymentPlans(accruals, period, evidence);
+  assert.equal(payrollPayoutForSlot(unreconciled.plan, 'first'), 50_000);
+  for (const candidate of [{ ...detail, final: false }, { ...detail, needsReview: true }, { ...detail, postedMinor: 11_610_000 }]) {
+    const [pending] = buildMonthlyPaymentPlans(accruals, period, evidence, new Map([[name, candidate]]));
+    assert.equal(payrollPayoutForSlot(pending.plan, 'first'), 50_000);
+  }
+  const plans = buildMonthlyPaymentPlans(accruals, period, evidence, new Map([[name, detail]]));
+  assert.equal(payrollPayoutForSlot(plans[0].plan, 'first'), 0);
+  const html = renderToStaticMarkup(React.createElement(PayrollMonthlyPlan, {
+    period, approved: true, accrualsOutdated: false, onEmployee: () => {}, accruals, evidence, plans,
+  }));
+  assert.match(html, /title="Остаток сверён с 1С"[^>]*><strong[^>]*>0\u00a0₽<\/strong><span[^>]*>Выдано 116\u00a0000\u00a0₽/);
+  assert.match(html.slice(html.indexOf('<tfoot')), /Итого к выдаче.*>0\u00a0₽/);
 });
 
 test('the live statement shows the payroll balance, and flags only employees whose amount is blocked', async () => {

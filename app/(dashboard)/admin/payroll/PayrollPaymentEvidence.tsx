@@ -1,4 +1,5 @@
 'use client';
+import { FILM_TRAINEE_NAME, timurNovemberAdvanceSplit } from '@/lib/payroll-trainee';
 import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { useEffect, useState } from 'react';
 import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, monthlyPayrollRemainingMinor,
@@ -6,12 +7,13 @@ import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, monthlyPayrollRemain
 import { isDianaPercentOnly } from '@/lib/payroll-calculation-engine';
 import { MUHAMED_PAYROLL_NAME, muhamedCurrentMonthIssue } from '@/lib/payroll-payment-breakdown';
 import { MUHAMED_SPLIT_FROM, muhamedDayRate } from '@/lib/payroll-muhamed-schedule';
-import type { ArchivedPayrollRow, PayrollSettlementArchiveStatus } from '@/lib/payroll-settlement-archive';
+import type { ArchivedPayrollRow, PayrollAutomaticCloseHold, PayrollSettlementArchiveStatus, PayrollSettlementComparison } from '@/lib/payroll-settlement-archive';
+import type { PayrollSettlementDetail } from '@/lib/payroll-settlement-tolerance';
 import { paymentCardSummary, payrollPlanSource, type Evidence as PaymentEvidence } from '@/lib/payroll-payment-summary';
 export { paymentCardSummary } from '@/lib/payroll-payment-summary';
 
 export type Evidence = PaymentEvidence & { agreement?: ZalinaAgreementRead | null;
-  archive?: PayrollSettlementArchiveStatus | null; canArchive?: boolean; archivedRows?: ArchivedPayrollRow[]; archiveSourceUnavailable?: boolean };
+  archive?: PayrollSettlementArchiveStatus | null; canArchive?: boolean; archivedRows?: ArchivedPayrollRow[]; settlementComparison?: PayrollSettlementComparison; settlementDetails?: PayrollSettlementDetail[]; settlementBlocked?: string[]; automaticCloseHold?: PayrollAutomaticCloseHold; archiveSourceUnavailable?: boolean };
 export type PayrollPaymentRead = ReturnType<typeof usePayrollPaymentEvidence>;
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' }).format(value);
 const date = (value: string) => value.split('-').reverse().join('.');
@@ -38,7 +40,7 @@ export function usePayrollPaymentEvidence(periodKey: string | null) {
   }, [periodKey]);
   useEffect(() => {
     const controller = new AbortController();
-    setData(current => current?.periodKey === periodKey && current.archive ? current : null);
+    setData(current => current?.periodKey === periodKey && (current.archive || current.settlementDetails) ? current : null);
     setError('');
     if (!periodKey) return () => controller.abort();
     fetch(`/api/admin/payroll/settlement?period=${encodeURIComponent(periodKey)}${retry.forcePeriod === periodKey ? '&refresh=1' : ''}`, { signal: controller.signal, cache: 'no-store' })
@@ -144,6 +146,9 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
   if (!summary) return <p className='rounded-xl border border-amber-200 p-4'>Не удалось однозначно сопоставить сотрудника с получателем в 1С. Остаток пока не подтверждён.</p>;
   const { balance, documents, monthly } = summary;
   const muhamed = employee === MUHAMED_PAYROLL_NAME && periodKey >= MUHAMED_SPLIT_FROM;
+  const timurCarry = employee === FILM_TRAINEE_NAME && (periodKey === '2026-11' || periodKey === '2026-12')
+    ? documents.map(timurNovemberAdvanceSplit).find(split => split !== null) : null;
+  const marat = employee === 'Улубиев Марат' && periodKey >= '2026-10';
   const current = monthly ? monthly.currentDocuments.flatMap(part => documents.filter(d => d.key === part.key).map(d => ({...d,amount:part.amount}))) : documents.filter(d => summary.assignments.get(d.key)?.period === periodKey);
   const unresolved = monthly ? [] : documents.filter(d => summary.allocationIssues.has(d.key));
   const resolvedEarlier = documents.filter(d => {
@@ -160,15 +165,17 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
       && summary.assignments.get(document.key)?.advance === 0);
   const documentList = (rows: typeof documents) => <ul className='divide-y divide-slate-200'>{rows.map(d => {
       const parts = summary.assignments.get(d.key);
+      const timurSplit = timurCarry ? timurNovemberAdvanceSplit(d) : null;
       return <li key={d.key} className='flex flex-wrap justify-between gap-2 py-3'><div className='min-w-0'><p>{date(d.documentDate)} · № {d.documentNumber}</p>
         {!parts && !monthly && <p className='text-sm font-medium text-amber-800'>{summary.allocationIssues.get(d.key)}</p>}
         {parts?.basis === 'inferred' && <p className='text-xs text-slate-600'>Месяц аванса определён по начислениям и выдачам</p>}
         {parts?.basis === 'reconciled' && parts.period !== periodKey && <p className='text-xs text-slate-600'>
           Учтено за {new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(parts.period + '-01'))}
         </p>}
-        {muhamed && parts?.period === periodKey && muhamedCurrentMonthIssue(d) === periodKey
+        {timurSplit && <p className='mt-1 text-sm text-slate-600'>Аванс через руководителя · {payoutMoney(timurSplit.november)} за ноябрь, {payoutMoney(timurSplit.december)} за декабрь</p>}
+        {!timurSplit && (muhamed && parts?.period === periodKey && muhamedCurrentMonthIssue(d) === periodKey
           ? <p className='mt-1 text-sm'>Оплата выходов текущего месяца</p>
-          : parts && (parts.days > 0 || parts.advance > 0) && <p className='mt-1 text-sm'>{parts.days > 0 ? `Выходы ${money(parts.days)} · аванс ${money(parts.advance)}` : `Аванс ${money(parts.advance)}`}</p>}
+          : parts && (parts.days > 0 || parts.advance > 0) && <p className='mt-1 text-sm'>{parts.days > 0 ? `Выходы ${money(parts.days)} · аванс ${money(parts.advance)}` : `Аванс ${money(parts.advance)}`}</p>)}
       </div><strong className='whitespace-nowrap'>{money(d.amount)}</strong></li>;
     })}</ul>;
   return <section className='space-y-4'>
@@ -176,11 +183,17 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
     {summary.reconciliationIssue && unresolved.length === 0 && <p className='rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>{summary.reconciliationIssue}. Обновите выплаты, чтобы повторить проверку.</p>}
     {employee === 'Тохов Астемир' && ['2026-09', '2026-10'].includes(periodKey) && <p className='rounded-lg bg-[#faf3ed] p-3 text-sm text-[#805b43]'>По договорённости: 1-го числа — 30 000 ₽ в счёт зарплаты за предыдущий месяц. Ниже показаны фактические выдачи.</p>}
     {monthly && <p className='text-sm text-slate-600'>Начислено в 1С после округления: <strong>{money(monthly.accrued)}</strong></p>}
+    {timurCarry && periodKey === '2026-11' && summary.accruedInOneC !== null && <p className='rounded-lg bg-slate-50 p-3 text-sm text-slate-700'>
+      Начислено в 1С {payoutMoney(summary.accruedInOneC)} · За ноябрь учтено {payoutMoney(summary.periodPaid)} · Аванс за декабрь {payoutMoney(timurCarry.december)}
+    </p>}
+    {timurCarry && periodKey === '2026-12' && <p className='rounded-lg bg-slate-50 p-3 text-sm text-slate-700'>
+      Уже учтён аванс за декабрь {payoutMoney(timurCarry.december)}
+    </p>}
     {settledMaratPayout ? <div className='rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700'>
       <p className='font-semibold text-slate-900'>По ведомости выплачено полностью</p>
       <p className='mt-1'>К выдаче 0 ₽. Расходник на {money(balance.creditMinor / 100)} учтён. Начисление за этот месяц в 1С пока не подтверждено.</p>
-    </div> : balance.creditMinor > 0 && <p className='rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>Выдано больше, чем начислено в 1С: {money(balance.creditMinor / 100)}. Проверьте, внесены ли все начисления.</p>}
-    <div><h3 className='font-bold'>Выдано сотруднику</h3><p className='mt-1 text-sm text-slate-500'>За выбранный месяц, включая выдачи в следующем месяце</p></div>
+    </div> : balance.creditMinor > (timurCarry?.december ?? 0) * 100 && <p className='rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>Выдано больше, чем начислено в 1С: {money(balance.creditMinor / 100)}. Проверьте, внесены ли все начисления.</p>}
+    <div><h3 className='font-bold'>Выдано сотруднику</h3><p className='mt-1 text-sm text-slate-500'>{marat ? 'За выбранный расчётный месяц' : 'За выбранный месяц, включая выдачи в следующем месяце'}</p></div>
     {current.length ? documentList(current) : <p className='text-sm text-slate-600'>{muhamed && !summary.unassigned && !summary.reconciliationIssue
       ? 'За этот месяц выдач в 1С пока нет.' : monthly ? 'За этот месяц ещё не получено.' : 'Выплаты за этот месяц пока не подтверждены документами.'}</p>}
     {unresolved.length > 0 && <section className='rounded-lg border border-amber-200 bg-amber-50 p-3'><h4 className='text-sm font-semibold text-amber-900' >Расходники для сверки</h4>{documentList(unresolved)}</section>}
@@ -188,6 +201,7 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
     {monthly && <details className='border-t border-slate-200 pt-3 text-sm'><summary className='cursor-pointer py-2 font-semibold'>Остаток за все месяцы</summary><div className='mt-2 space-y-2 text-slate-600'><p>За выбранный месяц: {money(monthly.remaining)}</p><p>За предыдущие месяцы: {money(monthly.olderDebt)}</p><p className='font-semibold text-slate-900'>Всего осталось: {money(balance.remainingMinor / 100)}</p><p>Выдачи без указанного месяца сначала погашают старый долг. Явно указанный месяц аванса имеет приоритет.</p></div></details>}
     {!monthly && <details className='border-t border-slate-200 pt-3 text-sm text-slate-500'><summary className='cursor-pointer py-2'>Как учтены выплаты</summary><p className='mt-2'>{muhamed
       ? 'Выдача 16-го за выходы входит в выплаченную сумму текущего месяца. На 1-е остаётся начисленное за прошлый месяц за вычетом фактических выдач.'
+      : marat ? 'Обычную выдачу учитываем за месяц получения. Если в расходнике указан другой месяц, используем его. Авансы входят в выплаченную сумму.'
       : 'Авансы входят в выплаченную сумму и повторно не вычитаются. Обычные выплаты 1-го и 16-го относятся к предыдущему месяцу; месяц, указанный в расходнике, имеет приоритет. Выдачи без определённого месяца не включены в итог за месяц, но уже учтены в общем остатке 1С.'}</p>
       {muhamed && <p className='mt-2'>Общий остаток по 1С на {date(balance.asOf)} · {money(balance.remainingMinor / 100)}</p>}
     </details>}

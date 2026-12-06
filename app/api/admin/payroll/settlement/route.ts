@@ -1,9 +1,11 @@
 import { after } from 'next/server';
+import { payrollAutomaticClosureEnabled, payrollSettlementToday } from '@/lib/payroll-local-auto-close';
 import { requireAdminApi } from '@/lib/admin-api-auth';
+import { payrollCalendarMonth } from '@/lib/payroll-settlement-archive';
 import { payrollSettlementWindow } from '@/lib/payroll-settlement-window';
 import { PayrollSettlementReadError } from '@/lib/payroll-settlement-source';
 import { auditOneArchivedPayrollMonth, closeAdminPayrollSettlement,
-  flagLateArchivedPayments, readAdminPayrollSettlement } from '@/lib/payroll-settlement-archive-store';
+  flagLateArchivedPayments, localPayrollSettlementPeriods, readAdminPayrollSettlement } from '@/lib/payroll-settlement-archive-store';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -12,7 +14,7 @@ const headers = { 'Cache-Control': 'no-store' };
 function periodOf(request: Request) {
   const url = new URL(request.url);
   const period = url.searchParams.get('period') ?? '';
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date());
+  const today = payrollSettlementToday();
   return { period, today, refresh: url.searchParams.get('refresh') === '1', valid: Boolean(payrollSettlementWindow(period, today)) };
 }
 
@@ -27,10 +29,14 @@ export async function GET(request: Request) {
   const { period, today, refresh, valid } = periodOf(request);
   if (!valid) return Response.json({ error: 'Выберите прошедший или текущий месяц.' }, { status: 400, headers });
   try {
-    const settlement = await readAdminPayrollSettlement(period, today, refresh);
+    const priorPeriod = payrollCalendarMonth(today.slice(0, 7)).previous;
+    const backgroundClosing = payrollAutomaticClosureEnabled();
+    const openCycle = backgroundClosing ? await localPayrollSettlementPeriods(priorPeriod) : undefined;
+    const settlement = await readAdminPayrollSettlement(period, today, refresh, false,
+      backgroundClosing && period === (openCycle?.pending ?? priorPeriod));
     after(async () => {
       if (settlement.cash.dateTo === today) await flagLateArchivedPayments(settlement).catch(() => undefined);
-      if (!refresh) await auditOneArchivedPayrollMonth(today).catch(() => undefined);
+      if (!backgroundClosing && !refresh) await auditOneArchivedPayrollMonth(today).catch(() => undefined);
     });
     return Response.json(settlement, { headers });
   } catch (error) {

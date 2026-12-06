@@ -1,4 +1,4 @@
-import { FILM_TRAINEE_NAME, isApprovedFilmRecipientPair } from './payroll-trainee';
+import { FILM_PERSONAL_RECIPIENT_REF, FILM_TRAINEE_NAME, isApprovedFilmRecipientPair, isFilmPersonalName, isTimurOctoberPersonalReceipt, isTimurOctoberRecipient } from './payroll-trainee';
 import { parsePayrollAdvanceComment, matchPayrollAdvanceEmployee } from './payroll-one-c-advances';
 import type { PayrollBalanceRead } from './payroll-one-c-balances';
 
@@ -73,7 +73,10 @@ export function parsePayrollCashResponse(value: unknown, dateFrom: string, dateT
 export function resolvePayrollSettlementIdentities(name: string, names: string[], periodKey: string, cash: PayrollCashRead, balance: PayrollBalanceRead,
   ledgerEmployees: {employeeRef: string; employeeName: string}[] = [], priorEmployees: {employeeRef: string; employeeName: string}[] = []) {
   const candidates = [...cash.documents.filter(d => d.identityConfirmed), ...balance.rows, ...ledgerEmployees];
+  const octoberTransfer = periodKey === '2026-10' && names.includes(FILM_TRAINEE_NAME)
+    && !names.some(isFilmPersonalName) && cash.documents.filter(isTimurOctoberPersonalReceipt).length === 1;
   const match = (d: {employeeName:string;employeeRef:string}) => {
+    if (octoberTransfer && d.employeeRef.toLowerCase() === FILM_PERSONAL_RECIPIENT_REF && isFilmPersonalName(d.employeeName)) return FILM_TRAINEE_NAME;
     const source=d.employeeName.trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
     // Confirmed directory labels, not fuzzy name similarity. Ref uniqueness is checked below.
     const alias=source==='татьяна'?'Даудова Татьяна':source==='стажерзакупка'&&periodKey>='2026-10'?'Кумыков Мухаммед':null;
@@ -88,8 +91,9 @@ export function resolvePayrollSettlementIdentities(name: string, names: string[]
     matched = priorEmployees.filter(doc => match(doc) === name);
   }
   const refs = [...new Set(matched.map(d => d.employeeRef.toLowerCase()))];
+  const octoberPair = name === FILM_TRAINEE_NAME && octoberTransfer && refs.length === 2 && refs.every(isTimurOctoberRecipient);
   if (!refs.length || (refs.length !== 1
-      && !(name === FILM_TRAINEE_NAME && isApprovedFilmRecipientPair(matched, periodKey)))) return null;
+      && !octoberPair && !(name === FILM_TRAINEE_NAME && isApprovedFilmRecipientPair(matched, periodKey)))) return null;
   // Each source identity must belong solely to this payroll employee.
   for (const ref of refs) {
     const evidence = usePriorIdentity ? [...candidates, ...priorEmployees] : candidates;

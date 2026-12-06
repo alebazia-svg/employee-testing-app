@@ -956,3 +956,11 @@ it('rejects an unrecognized import while retaining recognition of an empty sales
   assert.ok(emptySales.headerMap);
   assert.equal(emptySales.rows.length, 0);
 });
+
+it('Marianna salary is 50,000 from September without changing older months', () => {
+  for (const [period, amount] of [['2026-08', 30000], ['2026-09', 50000], ['2026-10', 50000], ['2027-01', 50000]] as const) {
+    const row = buildFixedPayrollRows({}, period).find(r => r.manager === 'Атабиева Марианна');
+    assert.equal(row?.fixedSalary, amount);
+    assert.equal(row?.grossPay, amount);
+  }
+});

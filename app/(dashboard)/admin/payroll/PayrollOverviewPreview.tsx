@@ -2,6 +2,7 @@
 import { payrollIndividualNote } from '@/lib/payroll-individual-note';
 import { payrollDisplayName } from '@/lib/payroll-display-name';
 import { useState, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { payrollDepartmentTone } from './payroll-department-tone';
 import { payrollReviewPresentation, payrollEmployeeReviewPresentation, type PayrollReviewTarget } from '@/lib/payroll-review-presentation';
 import PayrollReviewPreview from './PayrollProductReview';
@@ -10,7 +11,7 @@ import type { PayrollReviewDecision } from '@/lib/payroll-review-save';
 
 type Row = { employeeName: string; shadowGrossPay: number; shadowNetPay: number; advance: number; requiresReview: boolean; detailDifferences: string[] };
 type Props = {
-  period: string; periodKey?: string; individualAttendanceNote?: string; date: string; updatedAt?: string; costVerified?: boolean; preliminary: boolean; stale: boolean;
+  layoutReview?: boolean; period: string; periodKey?: string; individualAttendanceNote?: string; date: string; updatedAt?: string; costVerified?: boolean; preliminary: boolean; stale: boolean;
   saveReasons?: string[]; exportReasons?: string[];
   periodPicker?: ReactNode;
   columns: { name: string; rows: Row[] }[][];
@@ -51,25 +52,50 @@ export default function PayrollOverviewPreview(p: Props) {
   const differences = p.preliminary ? [] : rows.filter(r=>r.detailDifferences.length && !employeeIssues.some(e=>e.employeeName===r.employeeName));
   const count = sourceIssues.length + employeeIssues.length + differences.length;
 
+  const blocked = Boolean(p.saveDisabled || p.exportDisabled);
+  const visibleSaveReason = p.saveDisabled ? p.saveReasons?.find(reason => reason.trim()) : undefined;
+  const blockReasons = [...new Set([...(p.saveDisabled ? p.saveReasons ?? [] : []), ...(p.exportDisabled ? p.exportReasons ?? [] : [])])];
+  const reviewLabel = count ? `К проверке: ${count}` : blocked ? 'Условия сохранения' : 'Сведения о расчёте';
+  const totals = (
+    <div className={p.layoutReview ? "grid grid-cols-2 gap-x-4 gap-y-2 bg-slate-50 px-4 py-2 sm:grid-cols-3" : "grid gap-3 px-4 py-3 sm:grid-cols-3"}>
+      {[['Начислено', money(total('shadowGrossPay'))], ['Авансы', p.advancesValid ? money(total('advance')) : 'Не проверены'], ['После авансов и удержаний', p.advancesValid ? money(total('shadowNetPay')) : 'Не подтверждено']].map(([label,value],i)=><div key={label}><p className="text-xs text-slate-500">{label}</p><p className={'mt-0.5 tabular-nums font-bold '+(i===0?'text-xl text-slate-950':'text-lg text-slate-800')}>{value}</p></div>)}
+    </div>
+  );
+
   if (products) return <section className="rounded-xl border border-slate-200 bg-white p-5"><button data-payroll-read-action className={button+' mb-4'} onClick={()=>setProducts(null)}>← Назад к зарплате</button><PayrollReviewPreview embedded rows={products} period={p.period+' · данные по '+p.date} onSave={async decisions=>{const updated=await p.onSaveProducts(decisions);setProducts(updated);}}/></section>;
   return <section id="payroll-overview" className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-label="Обзор зарплаты">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
       <div className="flex flex-wrap items-center gap-3">{p.periodPicker ?? <h2 className="text-lg font-bold text-slate-950">{p.period}</h2>}<span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">{p.preliminary ? 'Рабочий расчёт' : 'Сверка с финальным'}</span></div>
-      <div className="flex flex-wrap gap-2">
+      <div className={p.layoutReview ? "flex min-w-0 items-center gap-2" : "flex flex-wrap gap-2"}>
         {p.exportDisabled && p.onReviewExport
-          ? <button data-payroll-read-action className={button} type="button" disabled={p.reviewExporting} onClick={p.onReviewExport}>{p.reviewExporting ? 'Подготовка…' : 'Скачать для проверки'}</button>
-          : <button data-payroll-read-action className={button} type="button" disabled={p.exportDisabled} onClick={p.onExport}>{p.exportLabel ?? 'Скачать ведомость'}</button>}
-        {p.onSave && <button type="button" className={button} disabled={p.saveDisabled} onClick={p.onSave}>Сохранить ведомость</button>}
+          ? <button data-payroll-read-action className={button} type="button" disabled={p.reviewExporting} onClick={p.onReviewExport}>{p.reviewExporting ? 'Подготовка…' : p.layoutReview ? <><span className="md:hidden" aria-hidden="true">Для проверки</span><span className="sr-only md:not-sr-only">Скачать для проверки</span></> : 'Скачать для проверки'}</button>
+          : <button data-payroll-read-action className={button} type="button" disabled={p.exportDisabled} onClick={p.onExport}>{p.layoutReview ? <><span className="md:hidden" aria-hidden="true">Excel</span><span className="sr-only md:not-sr-only">{p.exportLabel ?? 'Скачать ведомость'}</span></> : p.exportLabel ?? 'Скачать ведомость'}</button>}
+        {p.onSave && <button type="button" className={button+(p.layoutReview ? " !border-slate-800 !bg-slate-800 !text-white hover:!bg-slate-700 disabled:!border-slate-200 disabled:!bg-slate-100 disabled:!text-slate-500 disabled:opacity-100" : "")} disabled={p.saveDisabled} aria-describedby={p.layoutReview && visibleSaveReason ? "payroll-visible-save-reason" : undefined} onClick={p.onSave}>{p.layoutReview ? <><span className="md:hidden" aria-hidden="true">Сохранить</span><span className="sr-only md:not-sr-only">Сохранить ведомость</span></> : 'Сохранить ведомость'}</button>}
       </div>
+      {p.layoutReview && visibleSaveReason && <p id="payroll-visible-save-reason" className="w-full text-xs text-amber-900">
+        <strong>Сохранение недоступно.</strong> {visibleSaveReason}
+      </p>}
     </div>
+    {p.layoutReview ? <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-1.5" aria-label="Актуальность расчёта">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+        <span>{p.date === '—' ? 'Дата расчёта недоступна' : <>Данные по <strong className="font-semibold text-slate-800">{p.date}</strong> включительно</>}</span>
+        {!p.costVerified && <span className="text-amber-900">Проверить себестоимость</span>}
+        {p.stale && <span role="status" className="text-amber-900">Не удалось обновить</span>}
+        {p.attendanceLoading && <span role="status">Рабочие дни обновляются…</span>}
+      </div>
+      <button data-payroll-read-action type="button" onClick={() => setReview(value => !value)} aria-expanded={review}
+        aria-controls="payroll-preview-checks" className={`inline-flex min-h-11 items-center gap-1 rounded-md px-2.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#8b5d3c] ${count || blocked
+          ? 'bg-amber-50 text-amber-950 hover:bg-amber-100' : 'text-slate-600 hover:bg-slate-100'}`}>
+        {review ? 'Свернуть сведения' : reviewLabel}
+        <ChevronDown aria-hidden="true" className={`size-4 shrink-0 ${review ? 'rotate-180' : ''}`} />
+      </button>
+    </div> : <>
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm" aria-label="Актуальность расчёта">
       <div><p className="font-bold text-slate-900">{p.date === '—' ? 'Дата расчёта зарплаты пока недоступна' : `Зарплата рассчитана по ${p.date} включительно`}</p>
       <p className={'mt-1 text-xs '+(p.costVerified ? 'text-emerald-800' : 'text-amber-800')}>{p.costVerified ? 'Себестоимость рассчитана в 1С' : 'Себестоимость требует проверки'}</p></div>
       {p.stale && <span role="status" className="text-xs text-amber-800">Не удалось обновить</span>}
     </div>
-    <div className="grid gap-3 px-4 py-3 sm:grid-cols-3">
-      {[['Начислено', money(total('shadowGrossPay'))], ['Авансы', p.advancesValid ? money(total('advance')) : 'Не проверены'], ['После авансов и удержаний', p.advancesValid ? money(total('shadowNetPay')) : 'Не подтверждено']].map(([label,value],i)=><div key={label}><p className="text-xs text-slate-500">{label}</p><p className={'mt-0.5 tabular-nums font-bold '+(i===0?'text-xl text-slate-950':'text-lg text-slate-800')}>{value}</p></div>)}
-    </div>
+    {!p.layoutReview && totals}
     <div className="flex flex-wrap items-center justify-between gap-2 border-y border-slate-100 px-4 py-2">
       <button data-payroll-read-action type="button" onClick={()=>setReview(v=>!v)} aria-expanded={review} aria-controls="payroll-preview-checks" className={button+(count?' !border-amber-200 !bg-amber-50 !text-amber-950':'')}>{review?'Скрыть проверку':count?`Проверить · ${count}`:'Проверки пройдены'}</button>
       {p.attendanceLoading && <span role="status" className="text-xs text-slate-500">Рабочие дни обновляются…</span>}
@@ -79,7 +105,18 @@ export default function PayrollOverviewPreview(p: Props) {
         <p className="mb-2">Можно скачать начисления и замечания для проверки.</p>
       </details>}
     </div>
+    </>}
+    {p.layoutReview && totals}
     {review&&<section id="payroll-preview-checks" className="border-b border-slate-200 bg-slate-50 p-4" aria-label="Проверка расчёта">
+      {p.layoutReview && <>
+        <p className={`mb-2 text-xs ${p.costVerified ? 'text-slate-600' : 'text-amber-900'}`}>
+          {p.costVerified ? 'Себестоимость рассчитана в 1С' : 'Себестоимость требует проверки'}
+        </p>
+        {blocked && blockReasons.length > 0 && <details className="mb-2 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700">
+          <summary className="min-h-11 cursor-pointer py-3 font-semibold">Что мешает сохранить или скачать ведомость</summary>
+          <ul className="list-disc space-y-1 pb-3 pl-4">{blockReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
+        </details>}
+      </>}
       {!count&&<p className="text-sm text-slate-600">Замечаний нет.</p>}
       <div className="grid gap-2">{sourceIssues.map(issue=>{
         const info=payrollReviewPresentation(issue);
@@ -130,7 +167,7 @@ export default function PayrollOverviewPreview(p: Props) {
                 <span className="whitespace-nowrap text-sm font-bold tabular-nums text-slate-950">{money(r.shadowGrossPay)}</span>
                 {payrollIndividualNote(r.employeeName, p.periodKey ?? '', p.individualAttendanceNote) && <span className="col-span-2 text-xs font-medium text-amber-800">{payrollIndividualNote(r.employeeName, p.periodKey ?? '', p.individualAttendanceNote)}</span>}
                 {needsReview && reviewLabel && <span title={reasons.join('\n')} className="col-span-2 text-xs font-medium text-amber-800">{reviewLabel}</span>}
-                {p.advancesValid && (r.advance!==0 || deduction!==0) && <span className="col-span-2 text-xs leading-relaxed text-slate-600">
+                {p.advancesValid && (r.advance!==0 || deduction!==0) && <span className={p.layoutReview ? "col-span-2 hidden text-xs leading-relaxed text-slate-600 md:inline" : "col-span-2 text-xs leading-relaxed text-slate-600"}>
                   {r.advance!==0&&<>Аванс: {money(r.advance)} · </>}{deduction!==0&&<>Удержания: {money(deduction)} · </>}После авансов: {money(r.shadowNetPay)}
                 </span>}
               </button>;

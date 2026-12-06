@@ -14,7 +14,7 @@ test('a verified month survives concurrent closure, rolls forward, and retains i
   process.env.DATABASE_URL = database;
   const { prisma } = await import('../lib/prisma');
   const { paymentCardSummary } = await import('../lib/payroll-payment-summary');
-  const { auditOneArchivedPayrollMonth, closeAdminPayrollSettlement, flagLateArchivedPayments, readAdminPayrollSettlement } =
+  const { auditOneArchivedPayrollMonth, closeAdminPayrollSettlement, flagLateArchivedPayments, payrollSettlementEntryStatus, readAdminPayrollSettlement } =
     await import('../lib/payroll-settlement-archive-store');
   const name = 'Чеченова Милана', ref = '420e990c-201d-11ef-ac00-002590803daf', org = '397ab071-f886-4b54-a952-14c80ff41557';
   const base = { mode: 'read-only', ok: true, complete: true, write_operations: false, organization_filter: '' };
@@ -88,6 +88,7 @@ test('a verified month survives concurrent closure, rolls forward, and retains i
     forbidReads = true;
     const archive = await readAdminPayrollSettlement(period,today,false);
     assert.equal(archive.archive?.status, 'archived');
+    assert.equal(await payrollSettlementEntryStatus(period), 'closed');
     assert.equal(archive.archivedRows?.[0].paidMinor, 100000);
     assert.equal(reads.length, 0);
 
@@ -107,11 +108,18 @@ test('a verified month survives concurrent closure, rolls forward, and retains i
     const changed = await readAdminPayrollSettlement(period,today,false);
     assert.equal(changed.archive?.status, 'changed');
     assert.equal(changed.archivedRows?.[0].paidMinor, 100000);
+    assert.ok('settlementComparison' in changed);
+    const row = changed.settlementComparison?.rows.find(item => item.name === name);
+    assert.equal(row?.before?.paidMinor, 100000);
+    assert.equal(row?.current?.paidMinor, 90000);
+    assert.equal(row?.current?.remainingMinor, 10000);
+    assert.deepEqual(row?.receipts.map(item => [item.number, item.beforeMinor, item.currentMinor]), [['oct', 100000, 90000]]);
     forbidReads = true;
     const offline = await readAdminPayrollSettlement(period,'2026-12-03',false);
     assert.ok('archiveSourceUnavailable' in offline);
     assert.equal(offline.archiveSourceUnavailable, true);
     assert.equal(offline.archivedRows?.[0].paidMinor, 100000);
+    assert.ok(!('settlementComparison' in offline));
     await assert.rejects(readAdminPayrollSettlement(period,'2026-12-03',true), 'a forced live read must not masquerade as fresh');
     forbidReads = false;
     assert.ok('error' in await closeAdminPayrollSettlement(period,today,1), 'unpaid remainder prevents new closure');
@@ -137,6 +145,37 @@ test('a verified month survives concurrent closure, rolls forward, and retains i
         documentDate: '2026-12-03', comment: 'Зарплата за 2026-10', advancePeriod:null }] } });
     const afterLate = await readAdminPayrollSettlement(period,'2026-12-03',false);
     assert.equal(afterLate.archive?.status, 'changed');
+    assert.equal(await payrollSettlementEntryStatus(period), 'changed', 'late data must reopen the period on entry');
+
+    // Exercise the automatic first closure independently of manual re-closure.
+    await prisma.payrollOneCControlSnapshot.deleteMany({ where: { periodKey: period,
+      kind: { startsWith: 'PAYOUT_RECONCILIATION' } } });
+    octoberAmount = 900;
+    const partial = await readAdminPayrollSettlement(period, today, true, false, true);
+    assert.equal(partial.archive, null);
+    assert.ok('automaticCloseHold' in partial);
+    assert.deepEqual(partial.automaticCloseHold, { reason: 'remaining', amountMinor: 10000 });
+    octoberAmount = 1050;
+    assert.equal((await readAdminPayrollSettlement(period, today, true, true)).archive, null, 'a surplus must be reviewed');
+    octoberAmount = 1000;
+    const displayOnly = await readAdminPayrollSettlement(period, today, true, false, true);
+    assert.equal(displayOnly.archive, null, 'the UI read must not close the month');
+    assert.ok('automaticCloseHold' in displayOnly);
+    assert.deepEqual(displayOnly.automaticCloseHold, { reason: 'awaiting-check' });
+    const automated = await readAdminPayrollSettlement(period, today, true, true);
+    assert.equal(automated.archive?.status, 'archived');
+    assert.equal(automated.archive?.automatically, true);
+    assert.equal(await payrollSettlementEntryStatus(period), 'closed-automatically');
+
+    octoberAmount = 950;
+    await auditOneArchivedPayrollMonth('2026-12-03');
+    assert.equal(await payrollSettlementEntryStatus(period), 'changed');
+    const discrepancy = await readAdminPayrollSettlement(period, '2026-12-03', false, true);
+    assert.ok('settlementComparison' in discrepancy);
+    assert.equal(discrepancy.settlementComparison?.rows[0]?.current?.paidMinor, 95000);
+    octoberAmount = 1000;
+    assert.equal((await readAdminPayrollSettlement(period, '2026-12-03', true, true)).archive?.status, 'changed',
+      'restored figures do not silently overwrite a flagged archive');
   } finally {
     await prisma.payrollOneCControlSnapshot.deleteMany({ where: { kind: { startsWith: 'PAYOUT_RECONCILIATION' },
       periodKey: { in: [period, today.slice(0,7)] } } });

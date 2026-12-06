@@ -1,6 +1,7 @@
 import { zalinaAgreementPart, ZALINA_AGREEMENT_NAME } from './payroll-zalina-agreement';
+import { FILM_TRAINEE_NAME, timurNovemberAdvanceSplit } from './payroll-trainee';
 import type { PayrollCashRead } from './payroll-one-c-payments';
-import { confirmedPayrollPaymentBreakdown, confirmedProcurementAdvance, muhamedCurrentMonthIssue, MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
+import { confirmedPayrollPaymentBreakdown, payrollPaymentBreakdown, confirmedProcurementAdvance, muhamedCurrentMonthIssue, MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 
 type Payment = PayrollCashRead['documents'][number];
 export function payrollPaymentDateColumn(period: string, issuedOn: string): 'first' | 'second' | 'other' {
@@ -8,7 +9,7 @@ export function payrollPaymentDateColumn(period: string, issuedOn: string): 'fir
   const next = new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
   return issuedOn === `${next}-01` ? 'first' : issuedOn === `${next}-16` ? 'second' : 'other';
 }
-export type PaymentMonth = { period: string; advance: number; days: number; basis: 'document' | 'owner' | 'schedule' | 'reconciled' | 'inferred' };
+export type PaymentMonth = { period: string; advance: number; days: number; allocatedAmount?: number; basis: 'document' | 'owner' | 'schedule' | 'reconciled' | 'inferred' | 'confirmed-month' };
 // Owner-reviewed document allocations. Exact source facts identify each
 // issuance; other blank comments never inherit a month from these cases.
 // Bela's Sep 2 issuance deliberately remains unallocated across older debt.
@@ -43,17 +44,30 @@ const scheduledEmployees = new Set([
   'СтажерРозница · поклейка (09.2026)', 'Стажёр розницы · поклейка',
 ]);
 export const scheduledPayrollNames = [...scheduledEmployees, MUHAMED_PAYROLL_NAME];
+
+export function confirmedPayrollReceiptPeriod(employee: string, payment: Payment) {
+  return reconciledPayments.find(row => row.employee === employee && row.key === payment.key && row.employeeRef === payment.employeeRef
+    && row.documentNumber === payment.documentNumber && row.documentDate === payment.documentDate
+    && row.amount === payment.amount && !payment.comment.trim())?.period;
+}
+
 export function payrollPaymentMonth(employee: string, payment: Payment, inLookback = false): PaymentMonth | null {
   if (!payment.identityConfirmed) return null;
+  const split = employee === FILM_TRAINEE_NAME ? timurNovemberAdvanceSplit(payment) : null;
+  if (split) return { period: '2026-11', advance: split.november, days: 0, allocatedAmount: split.november, basis: 'owner' };
   const agreement = employee === ZALINA_AGREEMENT_NAME ? zalinaAgreementPart(payment) : null;
   if (agreement) return { ...agreement, basis: 'document' };
   const explicit = confirmedPayrollPaymentBreakdown(employee, payment);
   if (explicit) return {...explicit, basis: payment.advancePeriod ? 'document' : 'owner'};
-  const reconciled = reconciledPayments.find(r => r.employee === employee
-    && r.key === payment.key && r.employeeRef === payment.employeeRef
-    && r.documentNumber === payment.documentNumber && r.documentDate === payment.documentDate
-    && r.amount === payment.amount && !payment.comment.trim());
-  if (reconciled) return { period: reconciled.period, advance: 0, days: 0, basis: 'reconciled' };
+  // A mixed expense can include different amounts each month. Its explicit
+  // month must still agree with the scheduled period of the ordinary payment.
+  if (payment.documentDate >= '2026-12-01' && scheduledEmployees.has(employee)) {
+    const mixed = payrollPaymentBreakdown(payment, true);
+    if (mixed) return { ...mixed, basis: 'document' };
+  }
+
+  const reconciled = confirmedPayrollReceiptPeriod(employee, payment);
+  if (reconciled) return { period: reconciled, advance: 0, days: 0, basis: 'reconciled' };
   const procurementAdvance = employee === 'Кумыков Мухаммед' ? confirmedProcurementAdvance(payment) : null;
   if (procurementAdvance) return {...procurementAdvance, basis:'owner'};
   if (employee === MUHAMED_PAYROLL_NAME) {
@@ -68,12 +82,11 @@ export function payrollPaymentMonth(employee: string, payment: Payment, inLookba
     if (period <= payment.documentDate.slice(0, 7)) return { period, advance: 0, days: 0, basis: 'document' };
   }
 
-  // November was confirmed from this exact receipt. From December, the
-  // agreed 25th applies for Marat only, unless a comment needs review.
-  if (employee === 'Улубиев Марат' && payment.employeeRef.toLowerCase() === '830a355a-aeab-11df-8fe6-00241d5a8bc3'
-      && ((payment.documentDate === '2026-11-25' && payment.documentNumber === '00OF-002217' && payment.amount === 10000)
-        || (payment.documentDate >= '2026-12-25' && payment.documentDate.endsWith('-25') && !payment.comment.trim()))) {
-    return { period: payment.documentDate.slice(0, 7), advance: 0, days: 0, basis: 'owner' };
+  // From the confirmed October issue, Marat receives salary for the month of
+  // the cash issue. Reviewed historical documents and explicit months above win.
+  if (employee === 'Улубиев Марат' && payment.documentDate >= '2026-10-26') {
+    return payment.employeeRef.toLowerCase() === '830a355a-aeab-11df-8fe6-00241d5a8bc3' && !payment.comment.trim()
+      ? { period: payment.documentDate.slice(0, 7), advance: 0, days: 0, basis: 'schedule' } : null;
   }
   // Extra wording (especially an unparsed advance) must never be overridden by date.
   const scheduled = scheduledEmployees.has(employee)

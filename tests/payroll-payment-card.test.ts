@@ -148,9 +148,11 @@ test('Marat’s settled payout is separated from an unconfirmed 1C accrual acros
     assert.match(render(plan, { ...evidence, ledger: conflictingLedger }), /Выдано больше, чем начислено/);
     assert.match(render({ ...plan, grossPay: 9_000 }), /Выдано больше, чем начислено/);
     assert.match(render({ ...plan, approvedAccrual: false }), /Выдано больше, чем начислено/);
+    const nextPayment = { ...evidence.cash.documents[0], key: 'other:1', documentNumber: 'Other', documentDate: checkedThrough, amount: 2000 };
+    const later = { ...evidence, cash: { ...evidence.cash, documents: [...evidence.cash.documents, nextPayment] } };
+    assert.doesNotMatch(render(plan, later), /Other|Расходники для сверки/);
     const inconsistent = { ...evidence, cash: { ...evidence.cash, documents: [
-      ...evidence.cash.documents,
-      { ...evidence.cash.documents[0], key: 'other:1', documentNumber: 'Other', documentDate: checkedThrough, amount: 2000 },
+      ...evidence.cash.documents, { ...nextPayment, comment: 'Назначение не указано' },
     ] } };
     assert.match(render(plan, inconsistent), /Расходники для сверки/);
     assert.doesNotMatch(render(plan, inconsistent), /По ведомости выплачено полностью/);

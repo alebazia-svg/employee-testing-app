@@ -22,6 +22,7 @@ import { createPersonalPayrollSourceCache } from '@/lib/payroll-personal-source-
 import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME } from '@/lib/payroll-trainee';
 import { agentCreditCommissionEmployee } from '@/lib/payroll-calculation-engine';
 import { FIRST_PLANNED_PERIOD } from '@/lib/payroll-upcoming-plan';
+import { payrollSettlementRulesEnabled } from '@/lib/payroll-local-auto-close';
 
 
 const directorySelect = { id: true, name: true, role: true, department: true, isActive: true, payrollName: true,
@@ -136,7 +137,8 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
       if (approved && period >= FIRST_PLANNED_PERIOD && name !== FILM_TRAINEE_NAME) {
         const statement = await readPersonalPayrollStatement(period, today, historicalFinal.id, storedOnly);
         if (!statement) return null;
-        const result = projectPersonalPayrollStatement(statement.source, approved, historicalFinal.names, accrued, statement.archivedRows);
+        const result = projectPersonalPayrollStatement(statement.source, approved, historicalFinal.names, accrued,
+          statement.archivedRows, payrollSettlementRulesEnabled(period));
         return result ? { ...result, ...(statement.sourceFallback ? { sourceFallback: true, checkedAt: statement.checkedAt } : {}) } : null;
       }
       const snapshot = await readPersonalPayrollSettlementSource(period, today, storedOnly);

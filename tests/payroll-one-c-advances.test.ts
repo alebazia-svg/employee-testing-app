@@ -14,6 +14,25 @@ function payload(rows = [row]) { return { ok: true, complete: true, mode: 'read-
   date_from: expected.dateFrom, date_to: expected.dateTo, rows, totals: { amount: rows.reduce((s,r) => s+r.amount,0) } }; }
 const payroll = [{ manager: FILM_TRAINEE_NAME, advance: 0, grossPay: 35490, netPay: 35490 }];
 
+test('Timur’s November receipts credit 56,000 in November and 9,000 in December', () => {
+  const recipient = { employee_ref: 'c5f81026-e36a-11f1-95c1-002590803daf', employee_name: 'Назранов Тимур' };
+  const earlier = { ...row, ...recipient, document_ref: '257197e1-e204-11f1-95c1-002590803daf',
+    document_number: '00OF-002126', document_date: '25.10.2026 11:00:00', amount: 7000, document_comment: 'аванс 11,2026' };
+  const later = { ...row, ...recipient, document_ref: 'ac3af8cd-ddcf-11f1-95c1-002590803daf',
+    document_number: '00OF-002088', document_date: '11.11.2026 15:59:12', amount: 58000, document_comment: 'аванс 11.2026' };
+  const window = { ...expected, dateFrom: '2026-10-25', dateTo: '2026-12-04' };
+  const source = (rows = [earlier, later]) => ({ ...payload(rows), date_from: window.dateFrom, date_to: window.dateTo });
+  const november = parsePayrollAdvanceResponse(source(), { ...window, periodKey: '2026-11' });
+  const december = parsePayrollAdvanceResponse(source(), { ...window, periodKey: '2026-12' });
+  assert.deepEqual(november.issues, []);
+  assert.deepEqual(december.issues, []);
+  assert.deepEqual(november.documents.map(document => document.amount), [7000, 49000]);
+  assert.deepEqual(december.documents.map(document => [document.key, document.amount]), [[november.documents[1].key, 9000]]);
+  assert.equal(applyPayrollOneCAdvances([{ manager: FILM_TRAINEE_NAME, advance: 0, netPay: 56084 }], november).rows[0].netPay, 84);
+  assert.equal(parsePayrollAdvanceResponse(source([earlier, { ...later, amount: 58001 }]), { ...window, periodKey: '2026-12' }).documents.length, 0);
+  assert.equal(later.amount, 58000);
+});
+
 test('confirmed Muhammad advance agrees across accruals and payments and is deducted once', () => {
   const window = {...expected,periodKey:'2026-10',dateFrom:'2026-10-01',dateTo:'2026-10-18'};
   const trainee = {...row,employee_ref:'70dbcdd8-ce99-11f0-a343-002590803daf',employee_name:'СтажерЗакупка',
@@ -174,4 +193,10 @@ test('the agreed mixed 25,000 for Zalina agrees between cash settlement and payr
   assert.deepEqual(read.issues, []);
   assert.equal(read.documents[0]?.amount, 25000);
   assert.equal(parsePayrollAdvanceResponse(source, { ...window, periodKey: '2026-12' }).documents.length, 0);
+});
+
+test('an explicitly written advance month can use a comma as its separator', () => {
+  assert.equal(parsePayrollAdvanceComment('аванс 11,2026'), '2026-11');
+  assert.equal(parsePayrollAdvanceComment('аванс 2026,11'), '2026-11');
+  assert.equal(parsePayrollAdvanceComment('не аванс 11,2026'), null);
 });

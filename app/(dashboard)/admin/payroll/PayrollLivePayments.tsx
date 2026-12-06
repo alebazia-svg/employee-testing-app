@@ -1,11 +1,19 @@
 'use client';
 import { payrollDisplayName } from '@/lib/payroll-display-name';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronRight, RefreshCw, Tag } from 'lucide-react';
+import { PayrollSettlementTolerance } from './PayrollSettlementTolerance';
+import { PayrollSettlementChanges } from './PayrollSettlementChanges';
+import PayrollReceiptReview from './PayrollReceiptReview';
 import { paymentCardSummary, type PayrollPaymentRead } from './PayrollPaymentEvidence';
 import { payrollPaymentDateColumn } from '@/lib/payroll-settlement-month';
-import { FIRST_PLANNED_PERIOD, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
+import { FIRST_PLANNED_PERIOD, nextPayrollDate, payrollPayoutForSlot, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import { buildMonthlyPaymentPlans, PayrollMonthlyPlan, remainingMonthlyPayment } from './PayrollMonthlyPlan';
 import { payrollPlanSource, verifiedHistoricalPayrollRemainingMinor } from '@/lib/payroll-payment-summary';
+import { postedPayrollRemainingMinor } from '@/lib/payroll-settlement-tolerance';
+import { payrollReceiptReview } from '@/lib/payroll-receipt-review';
+import { payrollRolloverDate, projectFullyPaidPlan, type PayrollRolloverScenario } from '@/lib/payroll-rollover-preview';
+import { retailPromoPeriodDates } from '@/lib/payroll-retail-promo-period';
 import { currentPayrollSettlement, completeSettlementTotal } from '@/lib/payroll-current-export';
 const money=(v:number)=>v.toLocaleString('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0,maximumFractionDigits:2});
 const shortPaymentDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -20,7 +28,7 @@ function paymentBalance(name: string, value: ReturnType<typeof paymentCardSummar
   return { amount, kind: 'balance', reason: amount === null ? 'Общий остаток 1С не разбит по месяцам' : '' };
 }
 
-export default function PayrollLivePayments({enabled,read,names,periodPicker,onEmployee,children,plan,isSnapshot=false,compactReconciliation=true,initialTab="accruals"}:{initialTab?:"accruals"|"payments";enabled:boolean;read:Pick<PayrollPaymentRead, 'data' | 'error' | 'retry'> & Partial<Pick<PayrollPaymentRead, 'archivePayments' | 'archiveAction'>>;names:string[];periodPicker:ReactNode;onEmployee:(name:string)=>void;children:ReactNode;isSnapshot?:boolean;compactReconciliation?:boolean;plan?:{
+export default function PayrollLivePayments({enabled,read,names,periodPicker,onEmployee,children,plan,isSnapshot=false,compactReconciliation=true,onTabChange,entryPeriods,currentAccrualThrough,hasPromoDetails,layoutReview=false,automaticCloseEnabled=false,rolloverScenario,closedPaymentPeriod,closedPaymentAutomatically,paymentReview,initialTab="accruals"}:{initialTab?:"accruals"|"payments";onTabChange?:(from:"accruals"|"payments",to:"accruals"|"payments",period?:string)=>void;entryPeriods?:Record<"accruals"|"payments",string>;currentAccrualThrough?:string;hasPromoDetails?:boolean;layoutReview?:boolean;automaticCloseEnabled?:boolean;rolloverScenario?:PayrollRolloverScenario;closedPaymentPeriod?:string;closedPaymentAutomatically?:boolean;paymentReview?:{period:string;status:'changed'|'audit-unavailable'};enabled:boolean;read:Pick<PayrollPaymentRead, 'data' | 'error' | 'retry'> & Partial<Pick<PayrollPaymentRead, 'archivePayments' | 'archiveAction'>>;names:string[];periodPicker:ReactNode;onEmployee:(name:string)=>void;children:ReactNode;isSnapshot?:boolean;compactReconciliation?:boolean;plan?:{
   period: string;
   approved: boolean;
   toDate?: boolean;
@@ -29,14 +37,20 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
   accruals: (Omit<PayrollPlanInput, 'documents'> & { midMonthOnly?: boolean; scheduledSalary?: number })[];
 }}) {
   const [tab,setTab]=useState(initialTab);
-  if(!enabled)return <>{children}</>;
+  const [lastOverview, setLastOverview] = useState<{
+    period: string; date: string; amount: number | null; missing: number; late: boolean; through?: string; preliminary: boolean;
+  } | null>(null);
+  function openTab(next: typeof tab, period?: string) {
+    onTabChange?.(tab, next, period);
+    setTab(next);
+  }
   const activeAccruals = plan?.period === read.data?.periodKey && !plan?.accrualsOutdated ? plan?.accruals : undefined;
   const summaries=names.map(name=>({name,value:paymentCardSummary(read.data,name,names,
     activeAccruals?.find(row => row.name === name && !row.midMonthOnly))}));
   const allMatched = summaries.length > 0 && summaries.every(row => row.value !== null);
   const confirmedArchive = read.data?.archive?.status === 'archived' || read.data?.archiveSourceUnavailable;
   const archivedRows = confirmedArchive ? read.data?.archivedRows : undefined;
-  const summaryTotal = (key: 'paid' | 'advances') => archivedRows
+  const sourceSummaryTotal = (key: 'paid' | 'advances') => archivedRows
     ? archivedRows.reduce((sum, row) => sum + (key === 'paid' ? row.paidMinor : row.advanceMinor), 0) / 100
     : summaries.reduce((sum, { value }) => sum + Math.round((value ? key === 'paid' ? value.periodPaid : value.advances : 0) * 100), 0) / 100;
   const period=read.data?.periodKey;
@@ -57,7 +71,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       if(!part || part.period!==period)continue;
       const advance = Math.round(part.advance * 100);
       const column = payrollPaymentDateColumn(period!, doc.documentDate);
-      const payment = Math.round(doc.amount * 100) - advance;
+      const payment = Math.round((part.allocatedAmount ?? doc.amount) * 100) - advance;
       totals.advance += advance;
       if (advance > 0) advanceDates.add(doc.documentDate);
       totals[column] += payment;
@@ -85,17 +99,57 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     : null;
   const paidColumns = [['first', `01.${paymentMonth}`], ['second', `16.${paymentMonth}`],
     ['advance', 'Авансы'], ['other', 'В другие дни']] as const;
-  const columnTotal = (key: typeof paidColumns[number][0]) => paymentRows.reduce((sum, row) => sum + row.totals[key], 0);
+  const columnTotal = (key: typeof paidColumns[number][0]) => statementRows.reduce((sum, row) => sum + row.totals[key], 0);
   const paidCell = (amount: number, complete: boolean) => amount !== 0 ? money(amount / 100)
     : complete ? null : <span aria-label='Нет подтверждённой суммы'>—</span>;
   const knownPaid = allMatched || summaries.some(row => row.value);
   const planEvidence = showPlan && read.data?.periodKey === plan.period ? {
-    asOf: read.data.cash.dateTo,
+    asOf: rolloverScenario ? payrollRolloverDate : read.data.cash.dateTo,
     cashCheckedAt: read.data.cash.checkedAt,
     agreement: read.data.agreement ?? null,
     documentsFor: (name: string) => payrollPlanSource(summaries.find(row => row.name === name)?.value),
   } : null;
-  const plans = tab === 'payments' && planEvidence && plan ? buildMonthlyPaymentPlans(plan.accruals, plan.period, planEvidence) : [];
+  const settlementDetails = read.data?.settlementDetails;
+  const detailsByEmployee = new Map(settlementDetails?.map(row => [row.name, row]));
+  const basePlans = (tab === 'payments' || plan?.period === entryPeriods?.payments) && planEvidence && plan
+    ? buildMonthlyPaymentPlans(plan.accruals, plan.period, planEvidence,
+      plan.approved && !plan.toDate && !plan.accrualsOutdated && !read.error ? detailsByEmployee : undefined) : [];
+  const showHypotheticalIssues = rolloverScenario === 'paid' && plan?.period === '2026-11';
+  const projection = new Map(showHypotheticalIssues
+    ? basePlans.filter(row => !row.midMonthOnly).map(row => [row.name, projectFullyPaidPlan(row.plan)])
+    : []);
+  const projectedIssuedMinor = [...projection.values()].reduce((sum, row) => sum + row.addedMinor, 0);
+  const summaryTotal = (key: 'paid' | 'advances') =>
+    sourceSummaryTotal(key) + (key === 'paid' ? projectedIssuedMinor / 100 : 0);
+  const plans = basePlans.map(row => projection.has(row.name) ? { ...row, plan: projection.get(row.name)!.plan } : row);
+  const overviewPeriod = entryPeriods?.payments;
+  const overviewMatches = Boolean(overviewPeriod && plan?.period === overviewPeriod);
+  const overviewDates = overviewPeriod && overviewMatches && planEvidence && !read.error && !plan?.accrualsOutdated
+    ? ([1, 16] as const).map(day => {
+      const slot = day === 1 ? 'first' : 'second';
+      const rows = plans.filter(row => !row.midMonthOnly && row.plan.display[slot])
+        .map(row => payrollPayoutForSlot(row.plan, slot));
+      const known = rows.filter(amount => amount !== null);
+      const date = nextPayrollDate(overviewPeriod, day);
+      return { period: overviewPeriod, date, amount: known.length ? known.reduce((sum, amount) => sum + amount, 0) : null,
+        missing: rows.length - known.length, late: date < planEvidence.asOf, through: plan?.through, preliminary: !plan?.approved };
+    }).filter(row => row.missing || (row.amount ?? 0) > 0)
+    : [];
+  const latestOverview = overviewDates.find(row => !row.late) ?? overviewDates[0];
+  const overviewDate = latestOverview?.date;
+  const overviewAmount = latestOverview?.amount;
+  const overviewMissing = latestOverview?.missing;
+  const overviewLate = latestOverview?.late;
+  const overviewThrough = latestOverview?.through;
+  const overviewPreliminary = latestOverview?.preliminary;
+  useEffect(() => {
+    if (!overviewMatches || !overviewPeriod) return;
+    setLastOverview(overviewDate && overviewMissing !== undefined && overviewLate !== undefined
+      ? { period: overviewPeriod, date: overviewDate, amount: overviewAmount ?? null, missing: overviewMissing, late: overviewLate, through: overviewThrough, preliminary: Boolean(overviewPreliminary) }
+      : null);
+  }, [overviewMatches, overviewPeriod, overviewDate, overviewAmount, overviewMissing, overviewLate, overviewThrough, overviewPreliminary]);
+  const overview = overviewMatches ? latestOverview
+    : lastOverview?.period === overviewPeriod ? lastOverview : undefined;
   const plansByEmployee = new Map(plans.map(row => [row.name, row]));
   const archivedByEmployee = new Map(archivedRows?.map(row => [row.name, row]));
   const balanceFor = (name: string, value: ReturnType<typeof paymentCardSummary>) => {
@@ -104,12 +158,25 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     const remaining = approved && plan ? verifiedHistoricalPayrollRemainingMinor(value, approved, plan.period) : null;
     return remaining === null ? paymentBalance(name, value) : { amount: remaining / 100, kind: 'balance', reason: '' };
   };
+  const historicalReview = Boolean(settlementDetails && period && period < FIRST_PLANNED_PERIOD);
   const statementRows = paymentRows.map(row => {
     const archived = archivedByEmployee.get(row.name);
+    const postedRemaining = postedPayrollRemainingMinor(detailsByEmployee.get(row.name) ?? null, row.value?.priorCreditMinor ?? 0);
     const remaining = archived
       ? { amount: archived.remainingMinor === null ? null : archived.remainingMinor / 100, kind: 'plan', reason: '' }
-      : balanceFor(row.name, row.value);
-    return { ...row, remaining, archivedPaid: archived?.paidMinor, priorCreditMinor: archived ? archived.priorCreditMinor : row.value?.priorCreditMinor };
+      : postedRemaining !== null ? { amount: postedRemaining / 100, kind: 'balance', reason: '' }
+        : historicalReview ? { amount: null, kind: 'accrual', reason: 'Сумма за месяц не подтверждена' }
+          : balanceFor(row.name, row.value);
+    const projected = projection.get(row.name);
+    const basePlan = projected && basePlans.find(item => item.name === row.name)?.plan;
+    const totals = projected && basePlan ? {
+      ...row.totals,
+      first: row.totals.first + projected.plan.firstPaid - basePlan.firstPaid,
+      second: row.totals.second + projected.plan.secondPaid - basePlan.secondPaid,
+      other: row.totals.other + projected.plan.otherDatePaid - basePlan.otherDatePaid,
+    } : row.totals;
+    const projectedPaid = projected && row.value ? Math.round(row.value.periodPaid * 100) + projected.addedMinor : undefined;
+    return { ...row, totals, remaining, archivedPaid: archived?.paidMinor ?? projectedPaid, priorCreditMinor: archived ? archived.priorCreditMinor : row.value?.priorCreditMinor };
   });
   const knownBalances = statementRows.flatMap(({ remaining }) =>
     remaining.amount === null ? [] : [Math.round(remaining.amount * 100)]);
@@ -123,39 +190,200 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     ? plans.some(row => row.plan.firstByAgreement) ? 'К выдаче по текущим данным' : 'К выдаче по начисленному'
     : showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
   const balanceShown = monthlyRemaining !== null ? money(monthlyRemaining) : 'Сумма недоступна';
-  const showPaymentPlan = showPlan ? <PayrollMonthlyPlan {...plan}
-    plans={plans} onEmployee={onEmployee} sourceError={read.error} evidence={planEvidence} /> : null;
   const archive = read.data?.archive;
+  const receiptReview = layoutReview && read.data && !read.error && !showHypotheticalIssues
+    ? payrollReceiptReview(read.data, summaries) : null;
+  const inlineReconciliation = Boolean(showPlan && receiptReview && period);
+  const receiptReviewPanel = receiptReview && period ? <PayrollReceiptReview key={period} period={period} review={receiptReview}
+    embedded={inlineReconciliation} onConfirmed={!isSnapshot && !archive && !rolloverScenario ? read.retry : undefined} /> : null;
+  const reconciliationNotice = receiptReview?.clarify.length
+    ? receiptReview.clarify.every(row => row.clarification?.reason === 'period')
+      ? receiptReview.clarify.length === 1 ? 'Уточнить месяц по 1 расходнику' : `Уточнить месяц · расходников: ${receiptReview.clarify.length}`
+      : `Уточнить расходники · ${receiptReview.clarify.length}`
+    : receiptReview?.source.length ? `Проверить расходники в 1С · ${receiptReview.source.length}` : undefined;
+  const showPaymentPlan = showPlan ? <PayrollMonthlyPlan key={plan.period} {...plan}
+    layoutReview={layoutReview} plans={plans} onEmployee={onEmployee} sourceError={read.error} evidence={planEvidence}
+    reconciliation={inlineReconciliation ? { notice: reconciliationNotice, content: <>
+      {receiptReviewPanel}
+      {settlementDetails && <PayrollSettlementTolerance rows={settlementDetails} period={period} section='details' />}
+    </> } : undefined} /> : null;
   const archiveSaved = archive?.status === 'archived';
   const canSeal = Boolean(read.archivePayments && read.data?.canArchive && !archiveSaved
-    && monthlyRemaining === 0 && !blockedCount && paymentsComplete && !read.error);
+    && monthlyRemaining === 0 && !blockedCount && paymentsComplete && !read.error
+    && (!settlementDetails || !read.data?.automaticCloseHold || read.data.automaticCloseHold.reason === 'payout-date'));
+  const canShowSeal = canSeal && (!rolloverScenario || showHypotheticalIssues);
+  const showPaidUnsealed = (canSeal || (showHypotheticalIssues && projectedIssuedMinor > 0
+    && monthlyRemaining === 0 && !blockedCount && !read.error)) && !archiveSaved;
+  const activePaymentReview = (archive?.status === 'changed' || archive?.auditFailedAt) && period
+    ? { period, status: archive.status === 'changed' ? 'changed' : 'audit-unavailable' }
+    : paymentReview;
+  const comparisonExample = rolloverScenario === 'changed' && plan?.period === '2026-11' && !read.data?.settlementComparison;
+  const exampleRow = comparisonExample ? statementRows.find(({ value, remaining }) =>
+    value && !value.unassigned && !value.reconciliationIssue && remaining.amount !== null && remaining.amount > 0) : undefined;
+  const exampleCurrent = exampleRow?.value && typeof exampleRow.remaining.amount === 'number' ? {
+    paidMinor: Math.round(exampleRow.value.periodPaid * 100), advanceMinor: Math.round(exampleRow.value.advances * 100),
+    remainingMinor: Math.round(exampleRow.remaining.amount * 100),
+  } : undefined;
+  const comparison = read.data?.settlementComparison
+    ?? (exampleCurrent && exampleRow && read.data ? { checkedAt: read.data.cash.checkedAt, rows: [{
+      name: exampleRow.name,
+      before: { ...exampleCurrent, paidMinor: exampleCurrent.paidMinor + exampleCurrent.remainingMinor, remainingMinor: 0 },
+      current: exampleCurrent, receipts: [],
+    }] } : undefined);
+  const hold = read.data?.automaticCloseHold;
+  const showAutomaticCloseHold = (automaticCloseEnabled || historicalReview) && !archive && !activePaymentReview && Boolean(hold || read.error);
+  const holdText = read.error ? '1С недоступна. Портал повторит проверку.'
+    : hold?.reason === 'remaining' ? `К выдаче ${money(hold.amountMinor / 100)}${settlementDetails ? ' по плану и проведённым данным 1С' : ' по данным 1С'}.`
+      : hold?.reason === 'no-final' ? 'Сначала нужно утвердить ведомость за этот месяц.'
+        : hold?.reason === 'source-incomplete' ? 'Из 1С ещё нет полного списка движений за месяц.'
+          : hold?.reason === 'unreconciled' ? 'Есть расходники или суммы, которые нужно сверить по сотрудникам.'
+            : hold?.reason === 'payout-date' ? 'Автоматическая проверка закрытия начнётся после 16-го числа.'
+            : hold?.reason === 'awaiting-posting' ? 'В 1С ещё не подтверждены начисления за весь месяц.'
+            : hold?.reason === 'amount-mismatch' ? 'Суммы выдач и ведомости расходятся. Проверьте расходники.'
+              : hold?.reason === 'no-payments' ? 'В 1С ещё нет подтверждённых выдач.'
+                : 'Остаток сошёлся. Портал завершит сверку при следующей фоновой проверке.';
+  const overdueOverview = overview?.late && overview.period === plan?.period ? overview : undefined;
+  const showNewCycle = Boolean(closedPaymentPeriod && plan?.period === entryPeriods?.accruals
+    && closedPaymentPeriod !== plan?.period);
   const reviewDate = archive && new Intl.DateTimeFormat('ru-RU', {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow',
   }).format(new Date(archive.sealedAt));
+  if (!enabled) return <>{children}</>;
+  const monthLabel = (key: string) => new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' })
+    .format(new Date(`${key}-01T00:00:00Z`));
+  const showPromoLink = entryPeriods?.accruals === retailPromoPeriodDates.from.slice(0, 7)
+    && (tab === 'payments' || plan?.period !== entryPeriods.accruals || !hasPromoDetails);
+  const ActualPayments = layoutReview ? 'details' : 'div';
+  const overviewCoverage = overview?.through?.startsWith(overview.period + '-')
+    ? ` · расчёт по ${formatPaymentDate(overview.through)} включительно` : '';
+  const paymentCaption = activePaymentReview && activePaymentReview.period === entryPeriods?.payments
+    ? `За ${monthLabel(activePaymentReview.period)} · нужна пересверка`
+    : overview
+    ? `${formatPaymentDate(overview.date)} за ${monthLabel(overview.period)}${overview.amount !== null ? ` · ${money(overview.amount / 100)} ${overview.missing ? 'частичный итог' : overview.late ? 'осталось выдать' : overview.preliminary ? 'предварительно' : 'по плану'}${overviewCoverage}` : ' · сумма уточняется'}`
+    : entryPeriods && `За ${monthLabel(entryPeriods.payments)}${showPaidUnsealed ? ' · выдано полностью' : ''}`;
+  const accrualCaption = entryPeriods && `${monthLabel(entryPeriods.accruals)}${tab !== 'accruals' && currentAccrualThrough?.startsWith(entryPeriods.accruals + '-')
+    ? ` · данные по ${formatPaymentDate(currentAccrualThrough)}` : ''}`;
   return <>
-    <div className='admin-section-tabs mb-4' role='tablist' aria-label='Разделы зарплаты'>
-      <button data-payroll-read-action type='button' role='tab' aria-selected={tab==='accruals'} className={`admin-section-tab ${tab==='accruals'?'is-active':''}`} onClick={()=>setTab('accruals')}>Начисления</button>
-      <button data-payroll-read-action type='button' role='tab' aria-selected={tab==='payments'} className={`admin-section-tab ${tab==='payments'?'is-active':''}`} onClick={()=>setTab('payments')}>Выплаты</button>
-    </div>
+    {layoutReview && entryPeriods && <section className='mb-3' aria-label='Выбор раздела зарплаты'>
+      <div className='grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-white p-1 md:gap-2' role='tablist' aria-label='Разделы зарплаты'>
+        {(['payments', 'accruals'] as const).map(item =>
+          <button key={item} data-payroll-read-action type='button' role='tab' aria-selected={tab === item} onClick={() => openTab(item)}
+            className={`min-h-11 rounded-lg border px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8b5d3c] md:px-4 md:py-3 ${tab === item
+              ? 'border-[#c8a58a] bg-[#faf3ed] text-[#754725] shadow-sm' : 'border-transparent text-slate-600 hover:bg-slate-50'}`}>
+            <strong className='block text-sm md:text-base'>{item === 'payments' ? 'Выплаты' : 'Начисления'}</strong>
+            <span className='mt-1 hidden text-sm text-slate-700 md:block'>{item === 'payments' ? paymentCaption : accrualCaption}</span>
+          </button>)}
+      </div>
+      {tab === 'payments' && <p className='mt-2 rounded-lg border border-[#eadbcf] bg-[#faf3ed] px-3 py-2 text-sm font-semibold text-[#754725] md:hidden'>{paymentCaption}</p>}
+    </section>}
+    {layoutReview && activePaymentReview && <div role='status'
+      className='mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950'>
+      <div>
+        <strong>Выплаты за {monthLabel(activePaymentReview.period)} требуют пересверки.</strong>{' '}
+        {activePaymentReview.status === 'changed'
+          ? 'После фиксации изменились данные 1С или утверждённая ведомость.'
+          : 'Последняя проверка в 1С не удалась.'}
+      </div>
+      {(tab !== 'payments' || plan?.period !== activePaymentReview.period) &&
+        <button type='button' data-payroll-read-action onClick={() => openTab('payments', activePaymentReview.period)}
+          className='min-h-11 rounded-lg border border-amber-300 bg-white px-3 text-sm font-semibold hover:bg-amber-100'>
+          Открыть период
+        </button>}
+    </div>}
+    {entryPeriods && <section aria-label='Сводка зарплаты' className={layoutReview ? 'mb-3 grid gap-2' : 'mb-4 grid gap-3 sm:grid-cols-2'}>
+      {!layoutReview && <>
+      <button data-payroll-read-action type='button' onClick={() => openTab('payments', entryPeriods.payments)}
+        className='rounded-xl border border-[#e3c9b6] bg-[#faf3ed] p-4 text-left hover:border-[#ac7755]'>
+        <span className='block text-xs font-semibold text-[#754725]'>{overview?.late ? 'Остаток по графику' : 'Ближайшая выплата'}</span>
+        <strong className='mt-1 block text-lg text-slate-950'>
+          {overview && `${formatPaymentDate(overview.date)} · `}за {monthLabel(entryPeriods.payments)}
+        </strong>
+        <span className='mt-1 block text-sm text-slate-700'>
+          {overview ? <>
+            {overview.amount === null ? 'Сумма уточняется' : `${overview.missing ? 'Частичный итог' : 'К выдаче по плану'} · ${money(overview.amount / 100)}`}
+            {overview.missing > 0 && ` · без суммы: ${overview.missing}`}
+          </> : read.error && overviewMatches ? 'Сверка выплат недоступна' : 'Открыть план и фактические выплаты'}
+        </span>
+      </button>
+      <button data-payroll-read-action type='button' onClick={() => openTab('accruals', entryPeriods.accruals)}
+        className='rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-[#ac7755]'>
+        <span className='block text-xs font-semibold text-slate-600'>Текущий расчёт</span>
+        <strong className='mt-1 block text-lg text-slate-950'>Начисления за {monthLabel(entryPeriods.accruals)}</strong>
+        <span className='mt-1 block text-sm text-slate-700'>
+          {currentAccrualThrough?.startsWith(entryPeriods.accruals + '-')
+            ? `Данные по ${formatPaymentDate(currentAccrualThrough)} включительно` : 'Открыть начисления'}
+        </span>
+      </button>
+      </>}
+      {showPromoLink && <button data-payroll-read-action type='button' onClick={() => openTab('accruals', entryPeriods.accruals)}
+        className={layoutReview ? 'flex min-h-12 items-center justify-between gap-2 rounded-lg border border-[#dfc9b3] bg-[#fffaf4] px-3 py-2 text-left text-sm hover:border-[#ac7755]' : 'flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dfc9b3] bg-[#fffaf4] px-4 py-3 text-left text-sm hover:border-[#ac7755] sm:col-span-2'}>
+        <span className='flex min-w-0 items-center gap-3'>
+          <span className='grid size-9 shrink-0 place-items-center rounded-lg bg-[#f4e9df] text-[#754725]'>
+            <Tag aria-hidden='true' className='size-5' />
+          </span>
+          <span className='grid gap-0.5'>
+            <strong className='text-slate-950'>Бонус за продажи в рознице</strong>
+            <span className='text-xs text-slate-600'>Акция с 3 по 10 декабря</span>
+          </span>
+        </span>
+        <span className='flex items-center gap-1 font-semibold text-[#754725]'>
+          <span className={layoutReview ? 'sr-only md:not-sr-only' : undefined}>К начислениям по акции</span> <ChevronRight aria-hidden='true' className='size-4 shrink-0' />
+        </span>
+      </button>}
+    </section>}
+    {!layoutReview && <div className='admin-section-tabs mb-4' role='tablist' aria-label='Разделы зарплаты'>
+      <button data-payroll-read-action type='button' role='tab' aria-selected={tab==='accruals'} className={`admin-section-tab ${tab==='accruals'?'is-active':''}`} onClick={()=>openTab('accruals')}>Начисления</button>
+      <button data-payroll-read-action type='button' role='tab' aria-selected={tab==='payments'} className={`admin-section-tab ${tab==='payments'?'is-active':''}`} onClick={()=>openTab('payments')}>Выплаты</button>
+    </div>}
     <div hidden={tab!=='accruals'}>{children}</div>
     {tab==='payments'&&<section className={`payroll-settlement-statement rounded-xl border border-slate-200 bg-white p-4 ${compactReconciliation ? 'payroll-payment-review' : ''}`} aria-label='Выплаты сотрудникам'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
+      {!layoutReview && entryPeriods && plan && <div className='mb-4 rounded-lg border border-[#eadbd0] bg-[#faf3ed] px-4 py-3'>
+        <h2 className='text-lg font-bold text-slate-950'>
+          Выплаты за {new Date(`${plan.period}-01T00:00:00Z`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' })}
+        </h2>
+      </div>}
+      <div className={layoutReview ? 'flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center justify-between gap-3'}>
+        {layoutReview && <h2 className='sr-only'>Период выплат</h2>}
         {periodPicker}
         <div className='flex flex-wrap items-center gap-2'>
-          {!isSnapshot && <button data-payroll-read-action type='button' onClick={read.retry} className='min-h-11 rounded-lg border px-4 text-sm font-semibold'>
-            {archive ? 'Пересверить с 1С' : 'Обновить выплаты'}
+          {!isSnapshot && <button data-payroll-read-action type='button' onClick={read.retry} disabled={Boolean(rolloverScenario)} aria-label={layoutReview ? archive || activePaymentReview?.period === plan?.period ? 'Пересверить с 1С' : 'Обновить выплаты' : undefined} className={layoutReview ? 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 md:px-3' : 'min-h-11 rounded-lg border px-4 text-sm font-semibold'}>
+            {layoutReview && <RefreshCw aria-hidden='true' className='size-4' />}
+            <span className={layoutReview ? 'hidden md:inline' : undefined}>{archive || activePaymentReview?.period === plan?.period ? 'Пересверить с 1С' : 'Обновить выплаты'}</span>
           </button>}
-          {canSeal && <button data-payroll-read-action type='button' onClick={read.archivePayments} disabled={read.archiveAction?.busy}
-            className='min-h-11 rounded-lg border border-[#dcc6b6] bg-[#faf3ed] px-4 text-sm font-semibold text-[#70472e] disabled:opacity-60'>
+          {(canShowSeal || (showHypotheticalIssues && showPaidUnsealed)) && <button data-payroll-read-action type='button' onClick={read.archivePayments} disabled={Boolean(rolloverScenario) || read.archiveAction?.busy}
+            className={layoutReview ? 'min-h-11 rounded-lg bg-slate-800 px-3 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50' : 'min-h-11 rounded-lg border border-[#dcc6b6] bg-[#faf3ed] px-4 text-sm font-semibold text-[#70472e] disabled:opacity-60'}>
             {read.archiveAction?.busy ? 'Сверяем и сохраняем…' : 'Зафиксировать выплаты'}
           </button>}
         </div>
       </div>
+      {settlementDetails && !showHypotheticalIssues && <PayrollSettlementTolerance rows={settlementDetails} period={period}
+        section={inlineReconciliation ? 'warnings' : 'all'} />}
+      {!inlineReconciliation && receiptReviewPanel}
+      {layoutReview && showAutomaticCloseHold && !settlementDetails?.some(row => row.needsReview) && <div role='status' className='mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800'>
+        <p><strong>Почему месяц открыт.</strong> {holdText}</p>
+        {Boolean(read.data?.settlementBlocked?.length) && <ul aria-label='Строки к сверке' className='mt-2 flex flex-wrap gap-x-4 gap-y-1'>
+          {read.data?.settlementBlocked?.map(name => <li key={name}>{payrollDisplayName(name, period)}</li>)}
+        </ul>}
+      </div>}
+      {layoutReview && showPaidUnsealed && !showAutomaticCloseHold && <p role='status' className='mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800'>
+        <strong>Всё выдано · остаток 0 ₽.</strong> Зафиксируйте сверку, чтобы перейти к следующему месяцу.
+      </p>}
+      {layoutReview && !showPaidUnsealed && !activePaymentReview && overdueOverview && <p role='status' className='mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950'>
+        <strong>Остаток с {new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${overdueOverview.date}T00:00:00Z`))}.</strong>{' '}
+        {overdueOverview.amount !== null ? `${money(overdueOverview.amount / 100)} осталось выдать` : 'Сумма уточняется'}
+        {overdueOverview.missing > 0 && ` · к сверке: ${overdueOverview.missing}`}.
+      </p>}
+      {layoutReview && showNewCycle && closedPaymentPeriod && <p role='status' className='mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800'>
+        <strong>Выплаты за {monthLabel(closedPaymentPeriod)} закрыты{closedPaymentAutomatically ? ' автоматически' : ''}.</strong> Открыт следующий период. Суммы за {plan?.period && monthLabel(plan.period)} обновятся по мере расчёта.
+      </p>}
       {read.archiveAction?.message && <p role='alert' className='my-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>{read.archiveAction.message}</p>}
+      {layoutReview && activePaymentReview && activePaymentReview.period === plan?.period && <PayrollSettlementChanges
+        period={activePaymentReview.period} comparison={comparison} example={Boolean(comparisonExample && comparison)}
+        unavailable={Boolean(read.error || read.data?.archiveSourceUnavailable || activePaymentReview.status === 'audit-unavailable')} />}
       {archive && <div className={`mt-3 rounded-lg border px-3 py-2 text-sm ${archiveSaved ? 'border-slate-200 bg-slate-50 text-slate-700'
         : 'border-amber-200 bg-amber-50 text-amber-950'}`}>
-        <p><strong>{archiveSaved ? 'Выплаты зафиксированы' : 'Нужно пересверить выплаты'}</strong> · {reviewDate}</p>
-        {!archiveSaved && <p>Данные 1С или утверждённая ведомость изменились после фиксации.</p>}
+        <p><strong>{layoutReview && activePaymentReview ? 'Прошлая фиксация' : archiveSaved ? archive.automatically ? 'Выплаты закрыты автоматически' : 'Выплаты зафиксированы' : 'Нужно пересверить выплаты'}</strong> · {reviewDate}</p>
+        {!layoutReview && !archiveSaved && <p>Данные 1С или утверждённая ведомость изменились после фиксации.</p>}
         {(archive.auditFailedAt || read.data?.archiveSourceUnavailable || read.error)
           && <p>Последняя пересверка с 1С не удалась. Показан сохранённый итог.</p>}
         {!archiveSaved && Boolean(read.data?.archivedRows?.length) && <details className='mt-2'>
@@ -167,20 +395,27 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
           </tr>)}</tbody></table>
         </details>}
       </div>}
-      {showPaymentPlan && <div className='mt-4'>{showPaymentPlan}</div>}
+      {!layoutReview && showPaymentPlan && <div className='mt-4'>{showPaymentPlan}</div>}
+      {layoutReview && showPaymentPlan && <div className='mt-3'>{showPaymentPlan}</div>}
+      <ActualPayments id={layoutReview ? 'payroll-paid-details' : undefined} className={layoutReview ? 'mt-3 min-w-0 rounded-xl border border-slate-200' : 'contents'}>
+      {layoutReview && <summary className='min-h-12 cursor-pointer px-4 py-3 font-semibold text-slate-900'>
+        {showHypotheticalIssues ? 'Выдано в сценарии' : 'Выдано по 1С'}{knownPaid && !read.error && <span className='ml-2 tabular-nums text-slate-600'>{money(summaryTotal('paid'))}</span>}
+      </summary>}
+      <div className={layoutReview ? 'min-w-0 border-t border-slate-100 p-3' : 'contents'}>
       {showPlan && <div className='mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-slate-200 pt-4'>
         <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
-          <h2 id='payroll-actual-payments' tabIndex={-1} className='scroll-mt-24 text-lg font-bold'>Фактические выплаты из 1С</h2>
-          {cashThrough && <p className='rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700'>Данные по {cashThrough}</p>}
+          <h2 id='payroll-actual-payments' tabIndex={-1} className='scroll-mt-24 text-lg font-bold'>{showHypotheticalIssues ? 'Фактические и условные выдачи' : 'Фактические выплаты из 1С'}</h2>
+          {cashThrough && !showHypotheticalIssues && <p className='rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700'>Данные по {cashThrough}</p>}
         </div>
-        <a data-payroll-read-action href='#upcoming-payments' className='payroll-payment-jump inline-flex min-h-8 items-center gap-1 text-sm font-semibold text-slate-700 underline decoration-slate-400 underline-offset-4 hover:text-slate-950'>
+        {!layoutReview && <a data-payroll-read-action href='#upcoming-payments' className='payroll-payment-jump inline-flex min-h-8 items-center gap-1 text-sm font-semibold text-slate-700 underline decoration-slate-400 underline-offset-4 hover:text-slate-950'>
           К плану выплат <span aria-hidden='true'>↑</span>
-        </a>
+        </a>}
       </div>}
-      <p className='my-2 text-sm text-slate-600'>
+      {showHypotheticalIssues && <p className='my-2 text-xs text-slate-600'>Условно выдан оставшийся остаток на 16 декабря. Карточки сотрудников показывают исходные документы 1С.</p>}
+      {(!entryPeriods || !compactReconciliation) && <p className='my-2 text-sm text-slate-600'>
         Зарплата за {earningLabel} · основные выплаты: {payoutLabel}.
         {!compactReconciliation && ' Авансы уже входят в выданную сумму. Остаток в таблице сверяется по начислениям 1С.'}
-      </p>
+      </p>}
       {period && period >= '2026-12' && <p className='mb-3 text-xs text-slate-600'>Выдача Мухаммеду 16-го за выходы текущего месяца входит в авансы этого месяца.</p>}
       {read.error && !read.data?.archive ? (!showPlan && <p role='alert'>{read.error}</p>)
       : !read.data ? <p role='status'>Проверяем выплаты в 1С…</p> : <>
@@ -264,6 +499,8 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
         {!compactReconciliation && hasUnassignedPayments && <p className='mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>Выдачи без указанного месяца входят в общий остаток 1С. Чтобы увидеть номера и даты расходников, откройте карточку сотрудника.</p>}
         <p className='mt-3 text-xs text-slate-500'>Остатки на {read.data.balance.asOf.split('-').reverse().join('.')} · обновлено {new Date(read.data.balance.checkedAt).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})}</p>
       </>}
+      </div>
+      </ActualPayments>
     </section>}
   </>;
 }
