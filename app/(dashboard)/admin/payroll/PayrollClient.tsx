@@ -27,6 +27,7 @@ import PayrollOverviewPreview from './PayrollOverviewPreview';
 import PayrollFinalOverview from './PayrollFinalOverview';
 import PayrollLivePayments from './PayrollLivePayments';
 import PayrollPaymentEvidence, { PayrollMuhamedMonth, usePayrollPaymentEvidence, paymentCardSummary, type Evidence } from './PayrollPaymentEvidence';
+import type { SavedAdminPayrollPayments } from '@/lib/payroll-settlement-archive';
 import { currentPayrollSettlement, completeSettlementTotal, type CurrentPayrollSettlement } from '@/lib/payroll-current-export';
 import { currentPayrollWorkspacePeriod, matchingFinalPayrollRun } from '@/lib/payroll-workspace';
 import { automaticPayrollApprovalIssues, automaticPayrollDisplayedTotal, payrollApprovalAcceptanceText, payrollApprovalReview } from '@/lib/payroll-automatic-approval';
@@ -3172,7 +3173,7 @@ function getManagerStatus(summary: BonusManagerSummary, rows: ClassifiedSalesRow
   return { status: 'OK', reason: 'замечаний нет' };
 }
 
-export default function AdminPayrollPage({ visualPreview = true, liveWorkspace = false, testEnvironment = false, serverDraftsEnabled = false, dayReviewEnabled = false, settlementRows, settlementEvidence, initialPeriod, initialPaymentsTab=false, layoutReview=false, automaticCloseEnabled=false, rolloverScenario, closedPaymentPeriod, closedPaymentAutomatically, paymentReview, entryPeriods, individualAttendanceNote, initialRetailPromo, initialAccrual }: { initialAccrual?: DailyControlResponse; initialRetailPromo?: AdminRetailPromoLive; individualAttendanceNote?: string; initialPeriod?: string; initialPaymentsTab?: boolean; layoutReview?: boolean; automaticCloseEnabled?: boolean; rolloverScenario?: PayrollRolloverScenario; closedPaymentPeriod?: string; closedPaymentAutomatically?: boolean; paymentReview?: {period: string; status: 'changed' | 'audit-unavailable'}; entryPeriods?: Record<'payments' | 'accruals', string>; visualPreview?: boolean; liveWorkspace?: boolean; testEnvironment?: boolean; serverDraftsEnabled?: boolean; dayReviewEnabled?: boolean; settlementRows?: SettlementExample[]; settlementEvidence?: { run: SavedPayrollRunDetail; source: DailyControlResponse; rules: PayrollClassificationRule[] } }) {
+export default function AdminPayrollPage({ visualPreview = true, liveWorkspace = false, testEnvironment = false, serverDraftsEnabled = false, dayReviewEnabled = false, settlementRows, settlementEvidence, initialPeriod, initialPaymentsTab=false, layoutReview=false, automaticCloseEnabled=false, rolloverScenario, closedPaymentPeriod, closedPaymentAutomatically, paymentReview, entryPeriods, individualAttendanceNote, initialRetailPromo, initialAccrual, initialPayments }: { initialPayments?: SavedAdminPayrollPayments; initialAccrual?: DailyControlResponse; initialRetailPromo?: AdminRetailPromoLive; individualAttendanceNote?: string; initialPeriod?: string; initialPaymentsTab?: boolean; layoutReview?: boolean; automaticCloseEnabled?: boolean; rolloverScenario?: PayrollRolloverScenario; closedPaymentPeriod?: string; closedPaymentAutomatically?: boolean; paymentReview?: {period: string; status: 'changed' | 'audit-unavailable'}; entryPeriods?: Record<'payments' | 'accruals', string>; visualPreview?: boolean; liveWorkspace?: boolean; testEnvironment?: boolean; serverDraftsEnabled?: boolean; dayReviewEnabled?: boolean; settlementRows?: SettlementExample[]; settlementEvidence?: { run: SavedPayrollRunDetail; source: DailyControlResponse; rules: PayrollClassificationRule[] } }) {
   const defaultPayrollPeriod = initialPeriod ? {year:initialPeriod.slice(0,4),month:String(Number(initialPeriod.slice(5))-1)} : liveWorkspace ? currentPayrollWorkspacePeriod() : getDefaultPayrollPeriod();
   const modernManagerCard = liveWorkspace || Boolean(settlementRows);
   const [showCurrentComparison, setShowCurrentComparison] = useState(false);
@@ -4125,8 +4126,12 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     : null);
   const entryAccrualThrough = oneCShadowSource?.period.periodKey === entryAccrualPeriod
     ? oneCShadowSource?.period.verifiedThrough : entryAccrualRead?.period?.verifiedThrough;
-  const paymentRead = usePayrollPaymentEvidence(liveWorkspace ? selectedPayrollPeriodKey : null);
-  const paymentNames = workspaceEmployees ? workspaceEmployees.map(row => row.employeeName) : savedCardRun ? savedCardRun.employeeResults.map(row => row.employeeName) : (oneCShadowCalculation?.shadowRows ?? fullPayrollRows).map(row => row.manager);
+  const paymentRead = usePayrollPaymentEvidence(liveWorkspace ? selectedPayrollPeriodKey : null, initialPayments);
+  const savedPaymentPlan = !workspaceFinalRun && !correctingPayroll && paymentRead.savedPlan
+    && (isSavedPeriodsLoading || currentFinalRunId === paymentRead.savedPlan.runId) ? paymentRead.savedPlan : undefined;
+  const paymentNames = workspaceEmployees ? workspaceEmployees.map(row => row.employeeName)
+    : savedPaymentPlan ? savedPaymentPlan.accruals.map(row => row.name)
+      : savedCardRun ? savedCardRun.employeeResults.map(row => row.employeeName) : (oneCShadowCalculation?.shadowRows ?? fullPayrollRows).map(row => row.manager);
   const muhamedAttendance = selectedPayrollPeriodKey >= MUHAMED_SPLIT_FROM
     && attendancePreview?.period.periodKey === selectedPayrollPeriodKey
     && Number.isFinite(Date.parse(attendancePreview.snapshot.sourceCheckedAt))
@@ -4144,20 +4149,22 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const earned = toDate && oneCShadowCalculation ? payrollEarnedToDate(oneCShadowCalculation.shadowRows) : null;
   const paymentPlan = {
     period: selectedPayrollPeriodKey,
-    approved: Boolean(workspaceFinalRun),
+    approved: Boolean(workspaceFinalRun || savedPaymentPlan),
     awaitingAccruals,
-    toDate,
-    accrualsOutdated: !workspaceFinalRun && (promoReviewWithoutVerifiedCalculation || oneCShadowSourceIsStale || Boolean(
+    toDate: !savedPaymentPlan && toDate,
+    accrualsOutdated: !workspaceFinalRun && !savedPaymentPlan && (promoReviewWithoutVerifiedCalculation || oneCShadowSourceIsStale || Boolean(
       !isSelectedPayrollPeriodCurrent && oneCShadowSource
       && oneCShadowSource.period.verifiedThrough < oneCShadowSource.period.candidateDate
     )),
-    through: workspaceFinalRun ? getSavedPayrollVerifiedThrough(workspaceFinalRun.sourceSummary) : oneCShadowSource?.period.verifiedThrough,
+    through: workspaceFinalRun ? getSavedPayrollVerifiedThrough(workspaceFinalRun.sourceSummary) : savedPaymentPlan?.verifiedThrough ?? oneCShadowSource?.period.verifiedThrough,
     accruals: workspaceEmployees?.map(row => ({
       name: row.employeeName, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay,
       approvedAccrual: Boolean(workspaceFinalRun),
       partnerPaidAmount: row.employeeName === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
       midMonthAttendance: row.employeeName === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
       fixedDeduction: row.fixedDeduction, advance: row.advance,
+    })) ?? savedPaymentPlan?.accruals.map(row => ({ ...row,
+      midMonthAttendance: row.name === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
     })) ?? oneCShadowCalculation?.shadowRows.map(row => ({
       name: row.manager, salaryType: row.salaryType,
       grossPay: row.manager === 'Улубиев Марат' ? row.grossPay : earned?.get(row.manager) ?? row.grossPay, dayPay: row.dayPay,

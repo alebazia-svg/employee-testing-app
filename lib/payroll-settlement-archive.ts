@@ -7,6 +7,26 @@ import { payrollSettlementDetail, postedPayrollRemainingMinor, type PayrollSettl
 import type { ZalinaAgreementRead } from './payroll-zalina-agreement';
 
 export type PayrollSettlementEvidence = Evidence & { agreement?: ZalinaAgreementRead | null };
+export type AdminPayrollSettlement = PayrollSettlementEvidence & {
+  archive?: PayrollSettlementArchiveStatus | null;
+  canArchive?: boolean;
+  archivedRows?: ArchivedPayrollRow[];
+  settlementComparison?: PayrollSettlementComparison;
+  settlementDetails?: PayrollSettlementDetail[];
+  settlementBlocked?: string[];
+  automaticCloseHold?: PayrollAutomaticCloseHold;
+  archiveSourceUnavailable?: boolean;
+};
+
+export type SavedAdminPayrollPayments = {
+  evidence: AdminPayrollSettlement | null;
+  approvedPlan?: {
+    periodKey: string;
+    runId: number;
+    verifiedThrough?: string;
+    accruals: Omit<PayrollPlanInput, 'documents'>[];
+  };
+};
 export type PayrollSettlementArchiveStatus = {
   status: 'archived' | 'changed';
   revision: number;

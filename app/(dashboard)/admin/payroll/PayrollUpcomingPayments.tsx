@@ -97,6 +97,7 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
     accrualThrough?: string;
     cashReadLabel?: string;
     sourceUnavailable: boolean;
+    refreshing?: boolean;
     accrualsOutdated: boolean;
   };
   message?: string;
@@ -128,15 +129,18 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
             ? `Начислено по ${source.accrualThrough} включительно`
             : <>{source.status}{source.accrualThrough && !source.approved && ` · по ${source.accrualThrough} включительно`}</>}
         </span>
-        {reconciliation && !source.sourceUnavailable ? <button data-payroll-read-action type='button'
+        {reconciliation ? <button data-payroll-read-action type='button'
           aria-expanded={reconciliationOpen} aria-controls='payroll-reconciliation-panel' onClick={() => setReconciliationOpen(open => !open)}
           className='inline-flex min-h-9 items-center gap-1 rounded text-sm font-medium text-[#754725] hover:text-[#4c2b17] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2'>
           Сверка с 1С{source.cashReadLabel ? ` · ${source.cashReadLabel}` : ''}
           <ChevronDown aria-hidden='true' className={`size-3.5 ${reconciliationOpen ? 'rotate-180' : ''}`} />
         </button> : <span className={source.sourceUnavailable ? 'text-amber-900' : undefined}>
-          {source.sourceUnavailable ? 'Расходники 1С: сверка недоступна'
-            : source.cashReadLabel ? `Расходники 1С · ${source.cashReadLabel}` : loading ? null : 'Проверяем расходники 1С'}
+          {source.cashReadLabel ? `Сверено с 1С · ${source.cashReadLabel}`
+            : source.sourceUnavailable ? 'Расходники 1С: сверка недоступна' : loading ? null : 'Проверяем расходники 1С'}
         </span>}
+        {source.cashReadLabel && (source.sourceUnavailable
+          ? <span role="status" className="text-amber-900">Не удалось обновить выплаты. Показаны последние данные.</span>
+          : source.refreshing && <span role="status">Обновляем выплаты в 1С…</span>)}
       </div> : <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           {source.toDate && !source.accrualsOutdated && source.accrualThrough ? <>
