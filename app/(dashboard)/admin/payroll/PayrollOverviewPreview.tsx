@@ -11,7 +11,7 @@ import type { PayrollReviewDecision } from '@/lib/payroll-review-save';
 
 type Row = { employeeName: string; shadowGrossPay: number; shadowNetPay: number; advance: number; requiresReview: boolean; detailDifferences: string[] };
 type Props = {
-  layoutReview?: boolean; period: string; periodKey?: string; individualAttendanceNote?: string; date: string; updatedAt?: string; costVerified?: boolean; preliminary: boolean; stale: boolean;
+  layoutReview?: boolean; mobileSummaryAbove?: boolean; period: string; periodKey?: string; individualAttendanceNote?: string; date: string; updatedAt?: string; costVerified?: boolean; preliminary: boolean; stale: boolean;
   saveReasons?: string[]; exportReasons?: string[];
   periodPicker?: ReactNode;
   columns: { name: string; rows: Row[] }[][];
@@ -58,7 +58,7 @@ export default function PayrollOverviewPreview(p: Props) {
   const reviewLabel = count ? `К проверке: ${count}` : blocked ? 'Условия сохранения' : 'Сведения о расчёте';
   const totals = (
     <div className={p.layoutReview ? "grid grid-cols-2 gap-x-4 gap-y-2 bg-slate-50 px-4 py-2 sm:grid-cols-3" : "grid gap-3 px-4 py-3 sm:grid-cols-3"}>
-      {[['Начислено', money(total('shadowGrossPay'))], ['Авансы', p.advancesValid ? money(total('advance')) : 'Не проверены'], ['После авансов и удержаний', p.advancesValid ? money(total('shadowNetPay')) : 'Не подтверждено']].map(([label,value],i)=><div key={label}><p className="text-xs text-slate-500">{label}</p><p className={'mt-0.5 tabular-nums font-bold '+(i===0?'text-xl text-slate-950':'text-lg text-slate-800')}>{value}</p></div>)}
+      {[['Начислено', money(total('shadowGrossPay'))], ['Авансы', p.advancesValid ? money(total('advance')) : 'Не проверены'], ['После авансов и удержаний', p.advancesValid ? money(total('shadowNetPay')) : 'Не подтверждено']].map(([label,value],i)=><div key={label} className={p.mobileSummaryAbove && i === 0 ? 'hidden md:block' : undefined}><p className="text-xs text-slate-500">{label}</p><p className={'mt-0.5 tabular-nums font-bold '+(i===0?'text-xl text-slate-950':'text-lg text-slate-800')}>{value}</p></div>)}
     </div>
   );
 
@@ -78,7 +78,7 @@ export default function PayrollOverviewPreview(p: Props) {
     </div>
     {p.layoutReview ? <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-1.5" aria-label="Актуальность расчёта">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-        <span>{p.date === '—' ? 'Дата расчёта недоступна' : <>Данные по <strong className="font-semibold text-slate-800">{p.date}</strong> включительно</>}</span>
+        <span className={p.mobileSummaryAbove ? 'hidden md:inline' : undefined}>{p.date === '—' ? 'Дата расчёта недоступна' : <>Данные по <strong className="font-semibold text-slate-800">{p.date}</strong> включительно</>}</span>
         {!p.costVerified && <span className="text-amber-900">Проверить себестоимость</span>}
         {p.stale && <span role="status" className="text-amber-900">Не удалось обновить</span>}
         {p.attendanceLoading && <span role="status">Рабочие дни обновляются…</span>}

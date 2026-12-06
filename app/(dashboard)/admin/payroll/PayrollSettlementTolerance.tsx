@@ -12,7 +12,7 @@ export function PayrollSettlementTolerance({ rows, period, section = 'all' }: {
   const [openFromLink] = useState(() => typeof window !== 'undefined' && window.location.hash === '#payroll-reconciliation-details');
   const warnings = rows.filter(row => row.needsReview);
   const details = rows.filter(row => !row.needsReview
-    && (row.paidMinor !== row.postedMinor || row.approvedMinor !== row.postedMinor
+    && (row.savedApprovedMinor !== undefined || row.paidMinor !== row.postedMinor || row.approvedMinor !== row.postedMinor
       && Math.abs(row.approvedMinor - row.postedMinor) <= PAYROLL_SETTLEMENT_TOLERANCE_MINOR));
   if (!warnings.length && !details.length) return null;
 
@@ -23,7 +23,11 @@ export function PayrollSettlementTolerance({ rows, period, section = 'all' }: {
     return <li key={row.name} className='py-2'>
       <p className='font-semibold'>{payrollDisplayName(row.name, period)}</p>
       <p className='mt-0.5 tabular-nums'>
-        {compare && <>По ведомости {money(row.approvedMinor)} · </>}
+        {
+          row.savedApprovedMinor !== undefined
+            ? <>В сохранённой ведомости {money(row.savedApprovedMinor)} · Согласованный оклад {money(row.approvedMinor)} · </>
+            : compare && <>По ведомости {money(row.approvedMinor)} · </>
+        }
         Начислено в 1С {money(row.postedMinor)} · Выдано {money(row.paidMinor)}
       </p>
       <p className='mt-0.5 tabular-nums'>

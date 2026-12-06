@@ -22,8 +22,10 @@ export function buildMonthlyPaymentPlans(accruals: Accrual[], period: string, ev
   settlementDetails?: ReadonlyMap<string, PayrollSettlementDetail>) {
   return accruals.map(row => {
     const source = evidence.documentsFor(row.name);
-    const plan = buildEmployeePaymentPlan({ ...row, ...source }, period, evidence.agreement, evidence.asOf);
     const detail = row.midMonthOnly ? null : settlementDetails?.get(row.name) ?? null;
+    const grossPay = detail?.savedApprovedMinor === Math.round(row.grossPay * 100) && !detail.needsReview
+      ? detail.approvedMinor / 100 : row.grossPay;
+    const plan = buildEmployeePaymentPlan({ ...row, grossPay, ...source }, period, evidence.agreement, evidence.asOf);
     const settled = !plan.reasons.length && verifiedPostedPayrollRemainingMinor(detail, source.priorCreditMinor ?? 0) === 0;
     const clearedSlots = settled
       ? monthlySlots.filter(slot => plan.display[slot] && (payrollPayoutForSlot(plan, slot) ?? 0) > 0) : [];

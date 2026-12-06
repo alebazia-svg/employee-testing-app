@@ -32,6 +32,19 @@ test('a statement reports cash separately from gross earnings and is accepted by
     assert.equal(validEmployeePayrollView({ ...expected, ...patch }, '2026-09'), false);
   }
 });
+test('only a verified cash statement can replace the displayed FINAL accrual', async () => {
+  const statement = { accrued: 66000, reconciledAccrued: 56000, paid: 56000, remaining: 0,
+    paymentBasis: 'statement' as const, creditedToNextMonth: 9000 };
+  const read = async (value: typeof statement | null) =>
+    (await readEmployeePayroll(viewer, query(), { ...deps(), findSettlement: async () => value })).body;
+  const body = await read(statement);
+  assert.deepEqual(body, { month: '2026-09', state: 'confirmed', accrued: 56000, paid: 56000, remaining: 0,
+    paymentBasis: 'statement', creditedToNextMonth: 9000 });
+  assert.ok(validEmployeePayrollView(body, '2026-09'));
+  for (const value of [null, { ...statement, remaining: 100 }, { ...statement, accrued: 60000 }]) {
+    assert.deepEqual(await read(value), { month: '2026-09', state: 'confirmed', accrued: 66000, paid: null, remaining: null });
+  }
+});
 test('authentication and role checks happen before any payroll read', async () => {
   for (const user of [null, { ...viewer, isActive: false }, { ...viewer, role: 'ADMIN' },
     { ...viewer, portalArea: 'PROCUREMENT' }, { ...viewer, portalArea: '' }, { ...viewer, portalArea: 'UNKNOWN' }]) {
@@ -69,6 +82,21 @@ test('current month uses private server calculation only when no final exists', 
   }
   const historical = await readEmployeePayroll(viewer, query(), { ...deps(null), findCurrent: async () => { throw Error('must not recompute history'); } });
   assert.ok('state' in historical.body); assert.equal(historical.body.state, 'unavailable');
+});
+test('a configured monthly salary is shown before FINAL without a sales date or inferred payout', async () => {
+  const salary = { userId: 7, periodKey: '2026-10', monthlySalary: 50000 };
+  const read = (value: typeof salary, final: PersonalPayrollRun | null = null) =>
+    readEmployeePayroll(viewer, new URLSearchParams(), { ...deps(final), findCurrent: async () => value });
+  const { body } = await read(salary);
+  assert.deepEqual(body, { month: '2026-10', state: 'current_estimate', estimatedAccrued: 50000,
+    earnings: [{ label: 'Оклад', amount: 50000 }], savedAdvance: null });
+  assert.ok(validEmployeePayrollView(body, '2026-10'));
+  for (const patch of [{ userId: 8 }, { periodKey: '2026-09' }, { monthlySalary: 0 }, { monthlySalary: Infinity }]) {
+    assert.deepEqual((await read({ ...salary, ...patch })).body, { month: '2026-10', state: 'unavailable' });
+  }
+  const final = { ...run, period: { periodKey: '2026-10' } };
+  assert.deepEqual((await read(salary, final)).body,
+    { month: '2026-10', state: 'confirmed', accrued: 66000, paid: 66000, remaining: 0 });
 });
 test('missing earnings never falls back to gross with hidden bonuses; verified advances remain separate', async () => {
   const daily = { userId: 7, periodKey: '2026-10', grossPay: 60000, dayPay: 6000,

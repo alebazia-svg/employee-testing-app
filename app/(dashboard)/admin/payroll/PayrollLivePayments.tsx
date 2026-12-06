@@ -261,7 +261,10 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     : overview
     ? `${formatPaymentDate(overview.date)} за ${monthLabel(overview.period)}${overview.amount !== null ? ` · ${money(overview.amount / 100)} ${overview.missing ? 'частичный итог' : overview.late ? 'осталось выдать' : overview.preliminary ? 'предварительно' : 'по плану'}${overviewCoverage}` : ' · сумма уточняется'}`
     : entryPeriods && `За ${monthLabel(entryPeriods.payments)}${showPaidUnsealed ? ' · выдано полностью' : ''}`;
-  const accrualCaption = entryPeriods && `${monthLabel(entryPeriods.accruals)}${tab !== 'accruals' && currentAccrualThrough?.startsWith(entryPeriods.accruals + '-')
+  const visiblePaymentCaption = tab === 'payments' && plan && plan.period !== entryPeriods?.payments
+    ? `За ${monthLabel(plan.period)}` : paymentCaption;
+  const accrualPeriod = (tab === 'accruals' ? plan?.period : undefined) ?? entryPeriods?.accruals;
+  const accrualCaption = accrualPeriod && `${monthLabel(accrualPeriod)}${tab !== 'accruals' && currentAccrualThrough?.startsWith(accrualPeriod + '-')
     ? ` · данные по ${formatPaymentDate(currentAccrualThrough)}` : ''}`;
   return <>
     {layoutReview && entryPeriods && <section className='mb-3' aria-label='Выбор раздела зарплаты'>
@@ -271,10 +274,10 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
             className={`min-h-11 rounded-lg border px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8b5d3c] md:px-4 md:py-3 ${tab === item
               ? 'border-[#c8a58a] bg-[#faf3ed] text-[#754725] shadow-sm' : 'border-transparent text-slate-600 hover:bg-slate-50'}`}>
             <strong className='block text-sm md:text-base'>{item === 'payments' ? 'Выплаты' : 'Начисления'}</strong>
-            <span className='mt-1 hidden text-sm text-slate-700 md:block'>{item === 'payments' ? paymentCaption : accrualCaption}</span>
+            <span className={`mt-1 text-slate-700 md:block md:text-sm ${item === 'accruals' && tab === item ? 'block text-xs' : 'hidden'}`}>{item === 'payments' ? visiblePaymentCaption : accrualCaption}</span>
           </button>)}
       </div>
-      {tab === 'payments' && <p className='mt-2 rounded-lg border border-[#eadbcf] bg-[#faf3ed] px-3 py-2 text-sm font-semibold text-[#754725] md:hidden'>{paymentCaption}</p>}
+      {tab === 'payments' && <p className='mt-2 rounded-lg border border-[#eadbcf] bg-[#faf3ed] px-3 py-2 text-sm font-semibold text-[#754725] md:hidden'>{visiblePaymentCaption}</p>}
     </section>}
     {layoutReview && activePaymentReview && <div role='status'
       className='mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950'>

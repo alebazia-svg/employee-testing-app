@@ -1,5 +1,5 @@
 import { payrollPaymentDateColumn, payrollPaymentMonth, type PaymentMonth } from './payroll-settlement-month';
-import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME } from './payroll-trainee';
+import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, isTimurEarlyNovemberAdvance, timurNovemberAdvanceSplit } from './payroll-trainee';
 import { MUHAMED_SPLIT_FROM, muhamedDayRate, muhamedMidMonthAttendance } from './payroll-muhamed-schedule';
 import { MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 import { ZALINA_AGREEMENT_NAME, ZALINA_ADVANCE_MINOR, ZALINA_ISSUE_LIMIT, zalinaAgreementPart, type ZalinaAgreementRead } from './payroll-zalina-agreement';
@@ -206,6 +206,8 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   let firstPaid = 0;
   let secondPaid = 0;
   let midDatePaid = 0;
+  let timurDocumentedAdvance = 0;
+  let timurEarlierAdvance = false;
   const unidentified = new Set<string>();
   const seen = new Set<string>();
   for (const document of input.documents ?? []) {
@@ -236,6 +238,11 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
       continue;
     }
     const advance = Math.min(amount, minor(part?.advance ?? 0));
+    if (input.approvedAccrual && input.name === FILM_TRAINEE_NAME && period === FILM_PERSONAL_FROM && part?.period === period) {
+      const split = timurNovemberAdvanceSplit(document);
+      if (split && advance === minor(split.november)) timurDocumentedAdvance = minor(document.amount);
+      if (isTimurEarlyNovemberAdvance(document) && advance === minor(document.amount)) timurEarlierAdvance = true;
+    }
     advances += advance;
     const issued = amount - advance;
     if (display.other) otherPaid += issued;
@@ -249,7 +256,9 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
       ? `Расходник № ${document.documentNumber} · ${reason ?? 'Уточнить месяц выдачи в 1С'}`
       : `Уточнить месяц выдачи в 1С · документов: ${unidentified.size}`);
   }
-  if (minor(input.advance) > advances + agreementPaid) reasons.push('Аванс в расчёте ещё не совпал с расходниками 1С');
+  // The original FINAL saved the gross receipt, before the approved split into two months.
+  const timurOriginalAdvanceMatched = timurEarlierAdvance && timurDocumentedAdvance === minor(input.advance);
+  if (minor(input.advance) > advances + agreementPaid && !timurOriginalAdvanceMatched) reasons.push('Аванс в расчёте ещё не совпал с расходниками 1С');
 
   let agreementAdvance = 0;
   let issueNumber = 0;
