@@ -26,6 +26,7 @@ export type DailyControlResponse = {
   affectsPayroll: false;
   readyForControl: boolean;
   retailPromo?: RetailPromoSnapshot;
+  retailPromoVerified?: RetailPromoSnapshot;
   retailPromoNeedsReview?: boolean;
   retailPromoFallback?: boolean;
   period: {

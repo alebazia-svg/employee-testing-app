@@ -70,6 +70,9 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
     : salary?.state === 'confirmed' && salary.retailPromoBonus !== undefined
       ? { amount: salary.retailPromoBonus, details: salary.retailPromoBreakdown } : undefined;
   const promoTotal = employeeRetailPromoTotal(bookedPromo, livePromo?.postings ?? []);
+  const cardTotal = livePromo?.receiptPreview?.length
+    ? employeeRetailPromoTotal(bookedPromo, [...livePromo.postings, ...livePromo.receiptPreview])
+    : promoTotal;
   const bookedPromoAmount = promoEarning?.amount ?? 0;
   const promoAmount = verifiedPromoThrough && promoTotal ? promoTotal.amount : bookedPromoAmount;
   const livePromoAdjustment = promoAmount - bookedPromoAmount;
@@ -158,7 +161,7 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
         {months.map(period => <option key={period} value={period}>{monthTitle(period)}</option>)}
       </select>
     </label></div>
-    <EmployeeRetailPromoCard participant={retailPromoParticipant} month={month} booked={bookedPromo} total={promoTotal} final={salary?.state === 'confirmed'} canAcknowledge={!!salary || !updating} />
+    <EmployeeRetailPromoCard participant={retailPromoParticipant} month={month} booked={bookedPromo} total={cardTotal} final={salary?.state === 'confirmed'} canAcknowledge={!!salary || !updating} />
     <div aria-live='polite' aria-busy={updating}>
       {errorNotice && <p role='alert' className='mb-3 text-sm text-amber-900'>{errorNotice}</p>}
       {!salary ? !error && <p className='py-8 text-base'>Обновляем расчёт…</p>

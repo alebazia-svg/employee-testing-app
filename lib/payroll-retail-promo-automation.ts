@@ -1,7 +1,8 @@
 import 'server-only';
 import { getPayrollSalesFacts, getSalesRealizationLinks, type OneCPayrollSalesFact } from './one-c';
 import { moscowDateKey, parseOneCDateTime } from './one-c-date';
-import { getRetailCheckReport } from './payroll-retail-promo-receipt-source';
+import { getRetailCheckEvidence } from './payroll-retail-promo-receipt-source';
+import { retailPromoReceiptPreview } from './payroll-retail-promo-receipt-preview';
 import { readCompletePromoReceipts } from './payroll-retail-promo-kkm-source';
 import { isRetailReceiptReturnAlreadyNetted, linkRetailReceiptReturnAcrossReports, verifyRetailReportSaleProof, type RetailCheckReport } from './payroll-retail-promo-receipts';
 import { calculateRetailPromo, linkRetailPromoRealizationReturns, retailPromo, retailPromoProduct } from './payroll-retail-promo';
@@ -93,13 +94,15 @@ export async function readRetailPromoPostingResult(
   const receipts = await readCompletePromoReceipts(start, nextDay(through));
   if (!receipts) return null;
   const reports = new Map<string, RetailCheckReport>();
+  const receiptEvidence = new Map<string, NonNullable<Awaited<ReturnType<typeof getRetailCheckEvidence>>>>();
   let metadataFailed = false;
   if (receipts.length > 200) return null;
   await forEachBounded(receipts, async receipt => {
-    const report = await getRetailCheckReport({
+    const evidence = await getRetailCheckEvidence({
       documentRef: receipt.ref, documentType: receipt.type, shiftRef: receipt.shiftRef, day: receipt.day,
     });
-    if (report) reports.set(receipt.ref, report);
+    if (evidence) receiptEvidence.set(receipt.ref, evidence);
+    if (evidence?.report) reports.set(receipt.ref, evidence.report);
     else metadataFailed = true;
   });
   if (metadataFailed && !live) return null;
@@ -169,5 +172,5 @@ export async function readRetailPromoPostingResult(
   }
 
   const result = calculateRetailPromo(facts, through, links, dateByReportLine);
-  return result.issues.length ? null : { result, saleLinesByReportLine };
+  return result.issues.length ? null : { result, saleLinesByReportLine, receiptPreview: live ? retailPromoReceiptPreview(receipts, receiptEvidence, new Set(facts.filter(fact => reportTypes.has(fact.recorderType)).map(fact => fact.recorderRef))) : [] };
 }
