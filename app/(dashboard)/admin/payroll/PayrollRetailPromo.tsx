@@ -14,6 +14,10 @@ const dayLabel = (day: string) => new Intl.DateTimeFormat('ru-RU', { day: 'numer
 const documents = ({ result }: RetailPromoSnapshot) => [...result.sales, ...result.returns];
 const products = { supglass: 'Стекло Supglass', supglassLens: 'Линзы Supglass', samsung60: 'Samsung 60 Вт' } as const;
 
+function saleStatus(posted: number, byReceipt: number) {
+  return `${posted} ${posted === 1 ? 'проведена' : 'проведено'} в 1С · ${byReceipt} пока по ${byReceipt === 1 ? 'чеку' : 'чекам'}`;
+}
+
 function PendingDocuments({ postings = [] }: { postings?: readonly RetailPromoLiveSalesPosting[] }) {
   const names = [...new Set(postings.map(row => row.document))];
   if (!names.length) return null;
@@ -22,13 +26,13 @@ function PendingDocuments({ postings = [] }: { postings?: readonly RetailPromoLi
   </ul>;
 }
 
-export function PayrollRetailPromo({ snapshot, bonusInPayroll = true, pending, liveSales, salesThrough, receiptPreview, checkedAt, today, onEmployee, compactOnMobile = false, loading = false, refreshing = false, salesUnavailable = false }: {
+export function PayrollRetailPromo({ snapshot, bonusInPayroll = true, pending, liveSales, salesThrough, receiptPreview, checkedAt, today, onEmployee, loading = false, refreshing = false, salesUnavailable = false }: {
   snapshot?: RetailPromoSnapshot; pending: ReadonlyMap<string, PendingRetailPromo>;
   bonusInPayroll?: boolean;
   liveSales?: Record<string, RetailPromoLiveSalesPosting[]>; salesThrough?: string;
   receiptPreview?: Record<string, RetailPromoLivePosting[]>;
   checkedAt?: string;
-  today: string; onEmployee: (name: string) => void; compactOnMobile?: boolean; loading?: boolean; refreshing?: boolean; salesUnavailable?: boolean;
+  today: string; onEmployee: (name: string) => void; loading?: boolean; refreshing?: boolean; salesUnavailable?: boolean;
 }) {
   const rows = snapshot ? documents(snapshot) : [];
   const sales = snapshot?.result.sales ?? [];
@@ -49,116 +53,129 @@ export function PayrollRetailPromo({ snapshot, bonusInPayroll = true, pending, l
   }
   const productKeys = Object.keys(receiptUnits) as Array<keyof typeof receiptUnits>;
   const saleCount = (product: keyof typeof receiptUnits) => totals[product] + receiptUnits[product];
-  const saleStatus = (product: keyof typeof receiptUnits) => {
-    const posted = totals[product];
-    const byReceipt = receiptUnits[product];
-    return `${posted} ${posted === 1 ? 'проведена' : 'проведено'} в 1С · ${byReceipt} пока по ${byReceipt === 1 ? 'чеку' : 'чекам'}`;
-  };
   const salesCoverage = salesThrough && salesThrough > verifiedThrough ? salesThrough : verifiedThrough;
   const salesMissing = loading || (salesUnavailable && !liveSales);
   const salesNotice = loading ? 'Загружаем продажи и чеки из 1С…'
     : refreshing ? 'Обновляем продажи и чеки из 1С…'
-      : salesUnavailable ? liveSales ? 'Не удалось обновить продажи и чеки. Показаны последние данные.'
+      : salesUnavailable ? liveSales ? 'Продажи и чеки не обновились · показаны сохранённые данные'
         : 'Продажи и чеки из 1С пока недоступны.' : '';
   const bonus = rows.reduce((sum, row) => sum + row.bonus, 0);
 
   return <details aria-busy={loading || refreshing} className='group overflow-hidden rounded-xl border border-[#dfc9b3] bg-white shadow-sm'>
     <summary className='cursor-pointer list-none px-4 py-3 [container-type:inline-size] hover:bg-[#fffaf4] [&::-webkit-details-marker]:hidden'>
-      <span className='flex items-start justify-between gap-3'>
-        <span className='flex min-w-0 items-start gap-2'>
+      <span className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 [@container_(min-width:49rem)]:grid-cols-[minmax(15rem,1fr)_minmax(20rem,1.35fr)_auto]'>
+        <span className='flex min-w-0 items-center gap-2.5'>
           <span className='grid size-8 shrink-0 place-items-center rounded-lg bg-[#f4e9df] text-[#754725]'><Tag aria-hidden='true' className='size-4' /></span>
           <span className='grid gap-0.5'>
-            <span className='flex flex-wrap items-center gap-x-2 gap-y-1'>
-              <strong className='text-sm text-slate-950'>Бонус за продажи в рознице</strong>
-              <span className={`${compactOnMobile ? 'hidden group-open:inline md:inline' : ''} ${state === 'Действует' ? 'rounded-md bg-[#754725] px-2 py-0.5 text-xs font-semibold text-white' : 'rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700'}`}>{state}</span>
+            <strong className='text-sm leading-5 text-slate-950'>Бонус за продажи в рознице</strong>
+            <span className='flex flex-wrap items-baseline gap-x-2 text-xs text-slate-600'>
+              <span>3–10 декабря</span>
+              <span className={state === 'Действует' ? 'font-medium text-[#754725]' : 'font-medium text-slate-600'}>{state}</span>
             </span>
-            <span className='text-xs text-slate-600'>С 3 по 10 декабря включительно</span>
           </span>
         </span>
-        <span className='flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-[#754725]'>
-          <span className={compactOnMobile ? 'sr-only group-open:hidden md:not-sr-only' : 'group-open:hidden'}>По сотрудникам</span><span className='hidden group-open:inline'>Свернуть</span>
+        <span className='col-span-full grid grid-cols-3 gap-x-2 text-xs tabular-nums [@container_(min-width:49rem)]:col-span-1 [@container_(min-width:49rem)]:col-start-2 [@container_(min-width:49rem)]:row-start-1 [@container_(min-width:49rem)]:border-l [@container_(min-width:49rem)]:border-[#ece1d6] [@container_(min-width:49rem)]:pl-5'>
+          <span className='flex flex-col-reverse justify-end gap-0.5'>
+            <small className='text-[11px] leading-4 text-slate-600'>Продажи по 1С</small>
+            <strong className='whitespace-nowrap text-sm leading-5 text-slate-950'>{salesMissing ? '—' : money(totals.revenue)}</strong>
+          </span>
+          <span className='flex flex-col-reverse justify-end gap-0.5'>
+            <small className='text-[11px] leading-4 text-slate-600'>{snapshot ? bonusInPayroll ? 'Бонус учтён' : `Бонус подтверждён по ${dayLabel(snapshot.verifiedThrough)}` : 'Бонус по проверенным дням'}</small>
+            <strong className='whitespace-nowrap text-sm leading-5 text-slate-950'>{snapshot ? money(bonus) : '—'}</strong>
+          </span>
+          <span className='flex flex-col-reverse justify-end gap-0.5 text-[#754725]'>
+            <small className='text-[11px] leading-4'>Ожидает учёта</small>
+            <strong className='whitespace-nowrap text-sm leading-5'>{salesMissing ? '—' : money(pendingTotal)}</strong>
+          </span>
+        </span>
+        <span className='col-start-2 row-start-1 flex min-h-8 items-center justify-end gap-1 whitespace-nowrap rounded-md bg-[#f4e9df] px-2 text-xs font-semibold text-[#754725] [@container_(min-width:49rem)]:col-start-3'>
+          <span className='group-open:hidden'>Подробнее</span><span className='hidden group-open:inline'>Свернуть</span>
           <ChevronDown aria-hidden='true' className='size-4 group-open:rotate-180' />
         </span>
       </span>
-      <span className={`mt-3 grid-cols-2 gap-3 text-sm ${compactOnMobile ? 'hidden group-open:grid md:hidden' : 'grid md:hidden'}`}>
-        <span><small className='block text-slate-600'>{liveSales || receiptPreview ? 'Продано с начала акции' : 'Продано по закрытым дням'}</small><strong>{salesMissing ? '—' : `Стёкла: ${saleCount('supglass')} · Линзы: ${saleCount('supglassLens')} · Зарядки: ${saleCount('samsung60')}`}</strong>
-          {!salesMissing && productKeys.filter(product => receiptUnits[product] > 0).map(product =>
-            <small key={product} className='mt-1 block text-slate-600'>{retailPromoProductLabels[product]}: {saleStatus(product)}</small>
-          )}
-        </span>
-        <span><small className='block text-slate-600'>Сумма продаж по 1С</small><strong>{salesMissing ? '—' : money(totals.revenue)}</strong></span>
-        {snapshot && <span><small className='block text-slate-600'>{bonusInPayroll ? 'Бонус учтён в зарплате' : `Бонус подтверждён по ${dayLabel(snapshot.verifiedThrough)}`}</small><strong>{money(bonus)}</strong></span>}
-        {!salesMissing && activePending.length > 0 && <span className='text-[#754725]'><small className='block'>Бонус ожидает учёта</small><strong>{money(pendingTotal)}</strong></span>}
-      </span>
-      <span className='mt-3 hidden items-start gap-4 text-sm md:grid [@container_(min-width:36rem)]:grid-cols-[minmax(0,1.55fr)_minmax(8rem,1fr)]'>
-        <span role='table' aria-label='Акция по товарам' className='grid grid-cols-[minmax(0,1fr)_auto_minmax(6.5rem,auto)] gap-y-1 tabular-nums'>
-          <span role='row' className='col-span-full grid [grid-template-columns:subgrid] items-baseline gap-x-3 border-b border-[#ece1d6] pb-1 text-xs text-slate-600'>
-            <span role='columnheader'>Товар</span><span role='columnheader' className='text-right'>Продажи</span><span role='columnheader' className='text-right'>Ожидает учёта</span>
-          </span>
-          {productKeys.map(product =>
-            <span role='row' key={product} className='col-span-full grid [grid-template-columns:subgrid] items-baseline gap-x-3'>
-              <span role='rowheader' className='font-medium'>{product === 'samsung60' ? 'Зарядки Samsung 60 Вт' : retailPromoProductLabels[product]}</span>
-              <span role='cell' className='text-right'>
-                <span className={receiptUnits[product] > 0 && !salesMissing ? 'font-semibold' : undefined}>{salesMissing ? '—' : saleCount(product)}</span>
-                {!salesMissing && receiptUnits[product] > 0 && <small className='block max-w-[13rem] text-xs leading-4 text-slate-600'>{saleStatus(product)}</small>}
-              </span>
-              <strong role='cell' className='text-right text-[#754725]'>{!salesMissing && pendingByProduct[product] ? money(pendingByProduct[product]) : '—'}</strong>
-            </span>
-          )}
-          {!salesMissing && earlierReturns !== 0 && <>
-            <span role='row' className='col-span-full grid [grid-template-columns:subgrid] gap-x-3'>
-              <span role='rowheader' className='col-span-2'>Возвраты за закрытые дни</span><strong role='cell' className='text-right text-[#754725]'>{money(earlierReturns)}</strong>
-            </span>
-            <span role='row' className='col-span-full grid [grid-template-columns:subgrid] gap-x-3 border-t border-[#ece1d6] pt-1'>
-              <span role='rowheader' className='col-span-2'>Итого ожидает учёта</span><strong role='cell' className='text-right text-[#754725]'>{money(pendingTotal)}</strong>
-            </span>
-          </>}
-        </span>
-        <span className='grid grid-cols-2 gap-2 [@container_(min-width:36rem)]:grid-cols-1 [@container_(min-width:36rem)]:border-l [@container_(min-width:36rem)]:border-[#ece1d6] [@container_(min-width:36rem)]:pl-4'>
-          <span><small className='block text-slate-600'>Сумма продаж по 1С</small><strong>{salesMissing ? '—' : money(totals.revenue)}</strong></span>
-          <span><small className='block text-slate-600'>{snapshot ? bonusInPayroll ? 'Бонус учтён в зарплате' : `Бонус подтверждён по ${dayLabel(snapshot.verifiedThrough)}` : 'Бонус по проверенным дням'}</small><strong>{snapshot ? money(bonus) : '—'}</strong></span>
-        </span>
-      </span>
-      {(salesCoverage || salesNotice || checkedAt) && <span className={`mt-2 min-h-4 flex-wrap items-baseline gap-x-3 text-[11px] leading-4 text-slate-600 ${compactOnMobile ? 'hidden group-open:flex md:flex' : 'flex'}`}>
-        {checkedAt && <span>Проверено {checkedAt}</span>}
+      {(salesCoverage || salesNotice || checkedAt) && <span className='mt-2 flex flex-wrap items-baseline gap-x-3 text-[11px] leading-4 text-slate-600'>
+        {checkedAt && <span className='whitespace-nowrap'>Проверено {checkedAt}</span>}
         {salesNotice ? <span role='status'>{salesNotice}</span> : salesCoverage && <span>Продажи 1С по {dayLabel(salesCoverage)} включительно
           {returns.length > 0 && ' · бонус с учётом возвратов'}</span>}
       </span>}
     </summary>
-    {(salesMissing && !snapshot) ? null : <ul className='divide-y divide-slate-100 border-t border-slate-100'>
+    <div className='border-t border-[#ece1d6] px-4 py-2.5'>
+      <table className='w-full text-left text-xs tabular-nums'>
+        <caption className='sr-only'>Акция по товарам</caption>
+        <thead className='border-b border-slate-100 text-slate-600'>
+          <tr>
+            <th scope='col' className='pb-1 pr-2 font-medium'>Товар</th>
+            <th scope='col' className='w-12 pb-1 text-right font-medium sm:w-24'>Продано</th>
+            <th scope='col' className='w-24 pb-1 pl-2 text-right font-medium sm:w-40'>Ожидает учёта</th>
+          </tr>
+        </thead>
+        <tbody className='divide-y divide-slate-100'>
+          {productKeys.map(product => <tr key={product} className='align-top'>
+            <th scope='row' className='py-1.5 pr-2 font-medium text-slate-900'>
+              {product === 'samsung60' ? 'Зарядки Samsung 60 Вт' : retailPromoProductLabels[product]}
+              {!salesMissing && receiptUnits[product] > 0 && <small className='block text-[11px] font-normal leading-4 text-slate-600'>{saleStatus(totals[product], receiptUnits[product])}</small>}
+            </th>
+            <td className='py-1.5 text-right'>{salesMissing ? '—' : saleCount(product)}</td>
+            <td className='whitespace-nowrap py-1.5 pl-2 text-right font-semibold text-[#754725]'>{!salesMissing && pendingByProduct[product] ? money(pendingByProduct[product]) : '—'}</td>
+          </tr>)}
+          {!salesMissing && earlierReturns !== 0 && <tr>
+            <th scope='row' colSpan={2} className='py-1.5 pr-2 font-medium text-slate-600'>Возвраты за закрытые дни</th>
+            <td className='whitespace-nowrap py-1.5 pl-2 text-right font-semibold text-[#754725]'>{money(earlierReturns)}</td>
+          </tr>}
+        </tbody>
+      </table>
+    </div>
+    {(salesMissing && !snapshot) ? null : <section aria-label='По сотрудникам' className='border-t border-[#ece1d6]'>
+      <h3 className='px-4 pt-2.5 text-xs font-semibold text-slate-700'>По сотрудникам</h3>
+      <ul className='divide-y divide-slate-100'>
       {Object.values(retailPromo.employees).map(name => {
         const employeeRows = rows.filter(row => row.employee === name);
         const sold = retailPromoSalesSummary(
           employeeRows, liveSales?.[name] ?? [], snapshot?.verifiedThrough,
         );
-        const soldProducts = [
-          sold.supglass > 0 && `Стёкла Sub Glass × ${sold.supglass}`,
-          sold.supglassLens > 0 && `Линзы Supglass × ${sold.supglassLens}`,
-          sold.samsung60 > 0 && `Оригинальная зарядка Samsung 60 Вт × ${sold.samsung60}`,
-        ].filter(Boolean).join(' · ');
         const employeePending = pending.get(name);
-        const pendingExists = hasPendingRetailPromo(employeePending);
-        const showBooked = employeeRows.length > 0;
-        return <li key={name} className='px-4 py-2.5'>
-          <button type='button' data-payroll-read-action onClick={() => onEmployee(name)} className='flex min-h-12 w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 text-left hover:text-[#754725]'>
-            <span><strong className='block text-sm'>{name}</strong>
-              <small className='block text-slate-600'>{soldProducts
-                ? `${soldProducts} · ${money(sold.revenue)}`
-                : pendingExists ? 'Есть продажи за открытый день' : salesMissing ? 'Текущие продажи не загружены' : 'Акционных продаж пока нет'}</small></span>
-            {(showBooked || pendingExists) && <span className='ml-auto grid shrink-0 gap-y-2 text-right text-xs tabular-nums'>
-              {showBooked && <span className='text-slate-600'>
-                <strong className='block text-sm text-slate-950'>{money(employeeRows.reduce((sum, row) => sum + row.bonus, 0))}</strong>
-                <span>{bonusInPayroll ? 'Учтено в зарплате' : 'Подтверждено по акции'}</span>
-              </span>}
-              {pendingExists && <span className='text-[#754725]'>
-                <strong className='block text-sm'>{money(employeePending.amount)}</strong>
-                <span>Ожидает учёта</span>
-              </span>}
-            </span>}
+        const receipts = receiptPreview?.[name]?.filter(row => row.postedDay > verifiedThrough) ?? [];
+        const productRows = productKeys.flatMap(product => {
+          const booked = employeeRows.filter(row => row.product === product);
+          const expected = employeePending?.lines.find(line => line.product === product);
+          const byReceipt = receipts.filter(row => row.product === product).reduce((sum, row) => sum + row.quantity, 0);
+          const count = sold[product] + byReceipt;
+          if (!count && !booked.length && !expected) return [];
+          return [{
+            product, count, byReceipt,
+            booked: booked.length ? booked.reduce((sum, row) => sum + row.bonus, 0) : undefined,
+            expected: expected ? (expected.sold - expected.returned) * expected.unitBonus : undefined,
+          }];
+        });
+        const earlierReturn = employeePending?.earlierReturnAmount ?? 0;
+        const hasDetails = productRows.length > 0 || earlierReturn !== 0;
+        return <li key={name} className='relative px-4 py-2.5 hover:bg-[#fffaf4]/70'>
+          <button type='button' data-payroll-read-action onClick={() => onEmployee(name)} className='flex min-h-9 w-full flex-wrap items-center justify-between gap-x-3 text-left after:absolute after:inset-0 hover:text-[#754725] focus-visible:outline focus-visible:outline-[#754725]'>
+            <strong className='text-sm'>{name}</strong>
+            {sold.units > 0 && <small className='text-slate-600'>Продажи по 1С {money(sold.revenue)}</small>}
+            {!hasDetails && <small className='w-full text-slate-600'>{salesMissing ? 'Текущие продажи не загружены' : 'Акционных продаж пока нет'}</small>}
           </button>
+          {hasDetails && <ul aria-label={`Продажи и бонусы · ${name}`} className='space-y-1.5 pb-1 text-xs tabular-nums'>
+            {productRows.map(({ product, count, byReceipt, booked, expected }) => <li key={product} className='grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5'>
+              <span className='text-slate-900'>
+                <span className='font-medium'>{product === 'samsung60' ? 'Зарядки Samsung 60 Вт' : retailPromoProductLabels[product]}</span>
+                {' '}<span className='ml-1.5 whitespace-nowrap text-slate-600'>{count} шт.</span>
+              </span>
+              {(booked !== undefined || expected !== undefined) && <span className='grid gap-y-0.5 text-right'>
+                {booked !== undefined && <span className='whitespace-nowrap text-slate-600'><strong className='text-slate-950'>{money(booked)}</strong> {bonusInPayroll ? 'учтено' : 'подтверждено'}</span>}
+                {expected !== undefined && <span className='whitespace-nowrap text-[#754725]'><strong>{money(expected)}</strong> ожидают учёта</span>}
+              </span>}
+              {byReceipt > 0 && <small className='col-span-full text-[11px] leading-4 text-slate-600'>{saleStatus(sold[product], byReceipt)}</small>}
+            </li>)}
+            {earlierReturn !== 0 && <li className='flex justify-between gap-3 text-slate-600'>
+              <span>Возвраты за закрытые дни</span>
+              <span className='whitespace-nowrap text-[#754725]'><strong>{money(earlierReturn)}</strong> ожидают учёта</span>
+            </li>}
+          </ul>}
         </li>;
       })}
-    </ul>}
+      </ul>
+    </section>}
   </details>;
 }
 
