@@ -6339,10 +6339,13 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const retailPromoCard = hasPromoDetails && (
     <PayrollRetailPromo snapshot={oneCShadowSource?.retailPromo} pending={pendingPromo}
       liveSales={livePromo?.employees ?? undefined} salesThrough={livePromo?.salesThrough}
+      compactOnMobile={layoutReview}
       today={new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date())}
       onEmployee={name => { void openOneCManagerDetails(name); }} />
   );
   const showAccrualOverview = visualPreview && oneCShadowCalculation && (!workspaceFinalRun || showCurrentComparison);
+  const showMobileAccrualSummary = Boolean(layoutReview && showAccrualOverview && !workspaceFinalRun);
+  const accrualDate = oneCShadowSource ? formatPayrollControlDate(oneCShadowSource.period.verifiedThrough) : '—';
   const promoReviewSaveReason = oneCShadowSource?.retailPromoNeedsReview ? 'Сначала подтвердите продажи и возвраты по акции.' : '';
   const SupportPanel = layoutReview ? 'details' : 'div';
   const revealSupport = () => {
@@ -6392,6 +6395,13 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
           Данные акции изменились. Нужно сверить продажи и возвраты.
           {oneCShadowSource.retailPromoFallback && ' Показан последний проверенный расчёт.'}
         </p>}
+        {showMobileAccrualSummary && oneCShadowCalculation && <section aria-label='Начисления на дату' className='rounded-xl border border-slate-200 bg-white px-4 py-3 md:hidden'>
+          <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
+            <span className='text-sm font-semibold text-slate-700'>Начислено</span>
+            <strong className='text-xl tabular-nums text-slate-950'>{formatMoney(automaticPayrollDisplayedTotal(oneCShadowCalculation.comparisons, 'shadowGrossPay'))}</strong>
+          </div>
+          <p className='mt-1 text-xs text-slate-600'>{accrualDate === '—' ? 'Дата расчёта недоступна' : `Данные по ${accrualDate} включительно`}</p>
+        </section>}
 
         {correctingPayroll && correction && <div role='status' className='flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 text-sm'>
           <span>Исправление ведомости №{correction.runNumber}. До сохранения действует прежняя финальная версия.</span>
@@ -6402,12 +6412,13 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         {retailPromoCard}
         {showAccrualOverview && <PayrollOverviewPreview
           layoutReview={layoutReview}
+          mobileSummaryAbove={showMobileAccrualSummary}
           key={selectedPayrollPeriodKey}
           periodPicker={settlementRows || workspaceFinalRun ? <></> : periodPicker}
           individualAttendanceNote={individualAttendanceNote}
           periodKey={selectedPayrollPeriodKey}
           period={`${months[Number(month)]} ${year}`}
-          date={oneCShadowSource ? formatPayrollControlDate(oneCShadowSource.period.verifiedThrough) : '—'}
+          date={accrualDate}
           costVerified={Boolean(oneCShadowSource?.close.ready && !oneCShadowCalculation.payrollCostPendingRows && !oneCShadowSource.blockingIssues.some(issue => /себестоим/i.test(issue)))}
           advancesLoading={!oneCAdvances && !oneCAdvancesError}
           attendanceLoading={isAttendancePreviewRefreshing}

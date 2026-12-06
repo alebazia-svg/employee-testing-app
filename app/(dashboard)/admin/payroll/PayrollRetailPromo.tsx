@@ -22,10 +22,10 @@ function PendingDocuments({ postings = [] }: { postings?: readonly RetailPromoLi
   </ul>;
 }
 
-export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough, today, onEmployee }: {
+export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough, today, onEmployee, compactOnMobile = false }: {
   snapshot?: RetailPromoSnapshot; pending: ReadonlyMap<string, PendingRetailPromo>;
   liveSales?: Record<string, RetailPromoLiveSalesPosting[]>; salesThrough?: string;
-  today: string; onEmployee: (name: string) => void;
+  today: string; onEmployee: (name: string) => void; compactOnMobile?: boolean;
 }) {
   const rows = snapshot ? documents(snapshot) : [];
   const sales = snapshot?.result.sales ?? [];
@@ -45,23 +45,23 @@ export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough,
           <span className='grid gap-0.5'>
             <span className='flex flex-wrap items-center gap-x-2 gap-y-1'>
               <strong className='text-sm text-slate-950'>Бонус за продажи в рознице</strong>
-              <span className={state === 'Действует' ? 'rounded-md bg-[#754725] px-2 py-0.5 text-xs font-semibold text-white' : 'rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700'}>{state}</span>
+              <span className={`${compactOnMobile ? 'hidden group-open:inline md:inline' : ''} ${state === 'Действует' ? 'rounded-md bg-[#754725] px-2 py-0.5 text-xs font-semibold text-white' : 'rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700'}`}>{state}</span>
             </span>
             <span className='text-xs text-slate-600'>С 3 по 10 декабря включительно</span>
           </span>
         </span>
         <span className='flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-[#754725]'>
-          <span className='group-open:hidden'>По сотрудникам</span><span className='hidden group-open:inline'>Свернуть</span>
+          <span className={compactOnMobile ? 'sr-only group-open:hidden md:not-sr-only' : 'group-open:hidden'}>По сотрудникам</span><span className='hidden group-open:inline'>Свернуть</span>
           <ChevronDown aria-hidden='true' className='size-4 group-open:rotate-180' />
         </span>
       </span>
-      <span className='mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-sm [&>span]:row-span-2 [&>span]:grid [&>span]:[grid-template-rows:subgrid] [@container_(min-width:36rem)]:grid-cols-[minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,1.16fr)_minmax(0,1fr)]'>
+      <span className={`mt-3 grid-cols-2 gap-x-3 gap-y-1 text-sm [&>span]:row-span-2 [&>span]:grid [&>span]:[grid-template-rows:subgrid] [@container_(min-width:36rem)]:grid-cols-[minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,1.16fr)_minmax(0,1fr)] ${compactOnMobile ? 'hidden group-open:grid md:grid' : 'grid'}`}>
         <span><small className='block text-slate-600'>{liveSales ? 'Продано с начала акции' : 'Продано по закрытым дням'}</small><strong>Стёкла: {totals.supglass} · Зарядки: {totals.samsung60}</strong></span>
         <span><small className='block text-slate-600'>Сумма продаж</small><strong>{money(totals.revenue)}</strong></span>
         {snapshot && <span><small className='block text-slate-600'>Бонус учтён в зарплате</small><strong>{money(bonus)}</strong></span>}
         {activePending.length > 0 && <span className='text-[#754725]'><small className='block'>Бонус ожидает учёта</small><strong>{money(activePending.reduce((sum, row) => sum + row.amount, 0))}</strong></span>}
       </span>
-      {salesCoverage && <span className='mt-2 block text-[11px] leading-4 text-slate-600'>
+      {salesCoverage && <span className={`mt-2 text-[11px] leading-4 text-slate-600 ${compactOnMobile ? 'hidden group-open:block md:block' : 'block'}`}>
         Продажи 1С по {dayLabel(salesCoverage)} включительно
         {returns.length > 0 && ' · бонус с учётом возвратов'}
       </span>}
