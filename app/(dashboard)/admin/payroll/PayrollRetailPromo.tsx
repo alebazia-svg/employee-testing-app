@@ -22,8 +22,9 @@ function PendingDocuments({ postings = [] }: { postings?: readonly RetailPromoLi
   </ul>;
 }
 
-export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough, today, onEmployee, compactOnMobile = false }: {
+export function PayrollRetailPromo({ snapshot, bonusInPayroll = true, pending, liveSales, salesThrough, today, onEmployee, compactOnMobile = false }: {
   snapshot?: RetailPromoSnapshot; pending: ReadonlyMap<string, PendingRetailPromo>;
+  bonusInPayroll?: boolean;
   liveSales?: Record<string, RetailPromoLiveSalesPosting[]>; salesThrough?: string;
   today: string; onEmployee: (name: string) => void; compactOnMobile?: boolean;
 }) {
@@ -58,7 +59,7 @@ export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough,
       <span className={`mt-3 grid-cols-2 gap-x-3 gap-y-1 text-sm [&>span]:row-span-2 [&>span]:grid [&>span]:[grid-template-rows:subgrid] [@container_(min-width:36rem)]:grid-cols-[minmax(0,1.22fr)_minmax(0,.78fr)_minmax(0,1.16fr)_minmax(0,1fr)] ${compactOnMobile ? 'hidden group-open:grid md:grid' : 'grid'}`}>
         <span><small className='block text-slate-600'>{liveSales ? 'Продано с начала акции' : 'Продано по закрытым дням'}</small><strong>Стёкла: {totals.supglass} · Линзы: {totals.supglassLens} · Зарядки: {totals.samsung60}</strong></span>
         <span><small className='block text-slate-600'>Сумма продаж</small><strong>{money(totals.revenue)}</strong></span>
-        {snapshot && <span><small className='block text-slate-600'>Бонус учтён в зарплате</small><strong>{money(bonus)}</strong></span>}
+        {snapshot && <span><small className='block text-slate-600'>{bonusInPayroll ? 'Бонус учтён в зарплате' : `Бонус подтверждён по ${dayLabel(snapshot.verifiedThrough)}`}</small><strong>{money(bonus)}</strong></span>}
         {activePending.length > 0 && <span className='text-[#754725]'><small className='block'>Бонус ожидает учёта</small><strong>{money(activePending.reduce((sum, row) => sum + row.amount, 0))}</strong></span>}
       </span>
       {salesCoverage && <span className={`mt-2 text-[11px] leading-4 text-slate-600 ${compactOnMobile ? 'hidden group-open:block md:block' : 'block'}`}>
@@ -89,7 +90,7 @@ export function PayrollRetailPromo({ snapshot, pending, liveSales, salesThrough,
             {(showBooked || pendingExists) && <span className='ml-auto grid shrink-0 gap-y-2 text-right text-xs tabular-nums'>
               {showBooked && <span className='text-slate-600'>
                 <strong className='block text-sm text-slate-950'>{money(employeeRows.reduce((sum, row) => sum + row.bonus, 0))}</strong>
-                <span>Учтено в зарплате</span>
+                <span>{bonusInPayroll ? 'Учтено в зарплате' : 'Подтверждено по акции'}</span>
               </span>}
               {pendingExists && <span className='text-[#754725]'>
                 <strong className='block text-sm'>{money(employeePending.amount)}</strong>

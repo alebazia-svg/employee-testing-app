@@ -11,6 +11,7 @@ export type RetailPromoLivePosting = {
 export type EmployeeRetailPromoSale = { key: string; postedDay: string };
 export type EmployeeRetailPromoLive = {
   postings: RetailPromoLivePosting[];
+  receiptPreview?: RetailPromoLivePosting[];
   sales: EmployeeRetailPromoSale[];
   checkedAt: string;
   sourceFallback?: boolean;

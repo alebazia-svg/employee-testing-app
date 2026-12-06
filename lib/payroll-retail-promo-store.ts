@@ -148,19 +148,20 @@ export async function getRetailPromoSaveEvidence(
   return { amounts, accessory, breakdown, proof: { ...marker, digest } };
 }
 
-/** Publish only a proof matching the current persisted sales and rule revisions.
+/** Publish only a proof matching the persisted sales through its cutoff and current rule revisions.
  * No external reads take place inside the transaction.
  */
-export async function saveRefreshedRetailPromoProof(db: PrismaClient, proof: RetailPromoSnapshot, sourceKind: PayrollOneCAggregateSourceKind = 'DAILY') {
+export async function saveRefreshedRetailPromoProof(db: PrismaClient, proof: RetailPromoSnapshot, sourceKind: PayrollOneCAggregateSourceKind = 'DAILY', closedDailyPrefix = false) {
   return db.$transaction(async tx => {
     const [rows, rules] = await Promise.all([
       tx.payrollOneCControlSnapshot.findMany({ where: { periodKey: proof.periodKey, kind: sourceKind },
         orderBy: { dateTo: 'asc' }, select: { kind: true, dateFrom: true, dateTo: true, contentHash: true, revision: true } }),
       tx.payrollClassificationRule.findMany({ orderBy: [...ruleOrder] }),
     ]);
-    if (rows.at(-1)?.dateTo !== proof.verifiedThrough || !readRetailPromoSnapshot(proof, {
+    const covered = sourceKind === 'DAILY' && closedDailyPrefix ? rows.filter(row => row.dateTo <= proof.verifiedThrough) : rows;
+    if (covered.at(-1)?.dateTo !== proof.verifiedThrough || !readRetailPromoSnapshot(proof, {
       periodKey: proof.periodKey, verifiedThrough: proof.verifiedThrough,
-      salesFingerprint: getPayrollOneCSourceFingerprint(rows),
+      salesFingerprint: getPayrollOneCSourceFingerprint(covered),
       rulesFingerprint: getRetailPromoRulesFingerprint(rules as unknown as PayrollSalesClassificationRule[]),
     })) return false;
 

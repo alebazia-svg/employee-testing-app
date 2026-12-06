@@ -43,7 +43,7 @@ import { PayrollFinboxEditor, useFinboxPeriod } from './PayrollFinboxEditor';
 import { applyPayrollOneCAdvances, type PayrollAdvanceRead, type PayrollAdvanceDocument } from '@/lib/payroll-one-c-advances';
 import { promoPayrollFromSnapshot } from '@/lib/payroll-retail-promo-snapshot';
 import { useRetailPromoLive } from '@/components/useRetailPromoLive';
-import { hasPendingRetailPromo, pendingRetailPromo, type RetailPromoLiveSalesPosting } from '@/lib/payroll-retail-promo-live-view';
+import { hasPendingRetailPromo, pendingRetailPromo, type RetailPromoLivePosting, type RetailPromoLiveSalesPosting } from '@/lib/payroll-retail-promo-live-view';
 import type { PayrollRolloverScenario } from '@/lib/payroll-rollover-preview';
 import { retailPromoPeriodDates } from '@/lib/payroll-retail-promo-period';
 import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
@@ -3271,6 +3271,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const [isSavedRunExporting, setIsSavedRunExporting] = useState(false);
   const [oneCShadowSource, setOneCShadowSource] = useState<DailyControlResponse | null>(null);
   const [oneCShadowSourceIsStale, setOneCShadowSourceIsStale] = useState(false);
+  const promoReviewWithoutVerifiedCalculation = Boolean(oneCShadowSource?.retailPromoNeedsReview && !oneCShadowSource.retailPromoFallback);
   const [oneCDetailClassification, setOneCDetailClassification] = useState<ClassificationResult | null>(null);
   const [oneCDetailPeriodKey, setOneCDetailPeriodKey] = useState('');
   const [oneCDetailEmployeeName, setOneCDetailEmployeeName] = useState('');
@@ -3824,7 +3825,6 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const oneCShadowCalculation = useMemo(() => {
     if (!isSelectedPayrollPeriodAvailable || (!oneCShadowSource?.sales.payroll && !oneCShadowSource?.sales.rows)) return null;
     if (!oneCShadowSource.period.verifiedThrough.startsWith(selectedPayrollPeriodKey + '-')) return null;
-    if (oneCShadowSource.retailPromoNeedsReview && !oneCShadowSource.retailPromoFallback) return null;
     if (oneCShadowBaseline && oneCShadowBaseline.period.periodKey !== selectedPayrollPeriodKey) return null;
     if (currentFinalRun && (!oneCShadowBaseline || oneCShadowBaseline.id !== currentFinalRun.id)) return null;
     if (isOneCShadowBaselineLoading || oneCShadowBaselineError) return null;
@@ -4085,15 +4085,18 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     };
   }, [attendancePreview, attendancePreviewError, bonusValidation.bonuses, classificationRules, fixedPayroll, isSelectedPayrollPeriodAvailable, currentFinalRun, isOneCShadowBaselineLoading, oneCShadowBaselineError, manualPayroll, month, oneCShadowBaseline, oneCShadowSource, oneCShadowSourceIsStale, payrollDirectoryUsers, purchasePayroll, selectedPayrollPeriodKey, year, oneCAdvances, oneCAdvancesError, finboxRead.data, finboxRead.error]);
   const workspaceFinalRun = liveWorkspace ? matchingFinalPayrollRun(oneCShadowBaseline, selectedPayrollPeriodKey, currentFinalRun?.id) : null;
-  const livePromo = useRetailPromoLive<{ employees: Record<string, RetailPromoLiveSalesPosting[]> | null; includedThrough?: string; salesThrough?: string }>(
+  const livePromo = useRetailPromoLive<{ employees: Record<string, RetailPromoLiveSalesPosting[]> | null; receiptPreview?: Record<string, RetailPromoLivePosting[]>; includedThrough?: string; salesThrough?: string }>(
     liveWorkspace && isSelectedPayrollPeriodCurrent && selectedPayrollPeriodKey === retailPromoPeriodDates.from.slice(0, 7) && !workspaceFinalRun
       ? '/api/admin/payroll/daily-control?promoLive=1' : null,
   );
-  const promoIncludedThrough = oneCShadowSource?.retailPromo?.verifiedThrough ?? livePromo?.includedThrough;
-  const pendingPromo = new Map(Object.entries(livePromo?.employees ?? {}).map(([employee, postings]) =>
-    [employee, pendingRetailPromo(postings, promoIncludedThrough)]));
+  const promoSnapshot = oneCShadowSource?.retailPromo ?? oneCShadowSource?.retailPromoVerified;
+  const promoIncludedThrough = promoSnapshot?.verifiedThrough ?? livePromo?.includedThrough;
+  const promoEmployees = new Set([...Object.keys(livePromo?.employees ?? {}), ...Object.keys(livePromo?.receiptPreview ?? {})]);
+  const pendingPromo = new Map([...promoEmployees].map(employee => [employee, pendingRetailPromo([
+    ...(livePromo?.employees?.[employee] ?? []), ...(livePromo?.receiptPreview?.[employee] ?? []),
+  ], promoIncludedThrough)]));
   const hasPendingPromo = [...pendingPromo.values()].some(hasPendingRetailPromo);
-  const hasPromoDetails = Boolean((oneCShadowCalculation?.mode === 'preliminary' && oneCShadowSource?.retailPromo) || hasPendingPromo);
+  const hasPromoDetails = Boolean((oneCShadowCalculation?.mode === 'preliminary' && promoSnapshot) || hasPendingPromo);
   const workspaceEmployees = workspaceFinalRun?.employeeResults.filter(row => {
     const employee = payrollEmployees[row.employeeName];
     return !employee || isPayrollEmployeeActiveForPeriod(employee, selectedPayrollPeriodKey)
@@ -4128,7 +4131,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     period: selectedPayrollPeriodKey,
     approved: Boolean(workspaceFinalRun),
     toDate,
-    accrualsOutdated: !workspaceFinalRun && (oneCShadowSourceIsStale || Boolean(
+    accrualsOutdated: !workspaceFinalRun && (promoReviewWithoutVerifiedCalculation || oneCShadowSourceIsStale || Boolean(
       !isSelectedPayrollPeriodCurrent && oneCShadowSource
       && oneCShadowSource.period.verifiedThrough < oneCShadowSource.period.candidateDate
     )),
@@ -6214,6 +6217,9 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
 
   async function exportCurrentPayrollWorkbook(sourceKind: 'manual' | 'oneC' = 'manual') {
     const automatic = sourceKind === 'oneC';
+    if (automatic && promoReviewWithoutVerifiedCalculation) {
+      setSaveError('Сначала подтвердите продажи и возвраты по акции.'); return;
+    }
     if (automatic && (!oneCShadowCalculation || oneCShadowCalculation.mode !== 'preliminary' || oneCShadowCalculation.advanceIssues.length)) {
       setSaveError('Сначала дождитесь проверки авансов и устраните неоднозначные выплаты.'); return;
     }
@@ -6337,7 +6343,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         </div>
   );
   const retailPromoCard = hasPromoDetails && (
-    <PayrollRetailPromo snapshot={oneCShadowSource?.retailPromo} pending={pendingPromo}
+    <PayrollRetailPromo snapshot={promoSnapshot} bonusInPayroll={Boolean(oneCShadowSource?.retailPromo)} pending={pendingPromo}
       liveSales={livePromo?.employees ?? undefined} salesThrough={livePromo?.salesThrough}
       compactOnMobile={layoutReview}
       today={new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date())}
@@ -6394,10 +6400,11 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         {oneCShadowSource?.retailPromoNeedsReview && <p role='status' className='rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950'>
           Данные акции изменились. Нужно сверить продажи и возвраты.
           {oneCShadowSource.retailPromoFallback && ' Показан последний проверенный расчёт.'}
+          {promoReviewWithoutVerifiedCalculation && oneCShadowCalculation && ' Показаны предварительные начисления без бонуса по акции.'}
         </p>}
         {showMobileAccrualSummary && oneCShadowCalculation && <section aria-label='Начисления на дату' className='rounded-xl border border-slate-200 bg-white px-4 py-3 md:hidden'>
           <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
-            <span className='text-sm font-semibold text-slate-700'>Начислено</span>
+            <span className='text-sm font-semibold text-slate-700'>{promoReviewWithoutVerifiedCalculation ? 'Предварительно, без бонуса по акции' : 'Начислено'}</span>
             <strong className='text-xl tabular-nums text-slate-950'>{formatMoney(automaticPayrollDisplayedTotal(oneCShadowCalculation.comparisons, 'shadowGrossPay'))}</strong>
           </div>
           <p className='mt-1 text-xs text-slate-600'>{accrualDate === '—' ? 'Дата расчёта недоступна' : `Данные по ${accrualDate} включительно`}</p>
@@ -6413,6 +6420,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         {showAccrualOverview && <PayrollOverviewPreview
           layoutReview={layoutReview}
           mobileSummaryAbove={showMobileAccrualSummary}
+          accrualLabel={promoReviewWithoutVerifiedCalculation ? 'Предварительно, без бонуса по акции' : undefined}
           key={selectedPayrollPeriodKey}
           periodPicker={settlementRows || workspaceFinalRun ? <></> : periodPicker}
           individualAttendanceNote={individualAttendanceNote}
@@ -6464,6 +6472,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
               const rows = [
                 ['Отчёт для проверки зарплаты', selectedPayrollPeriodKey],
                 ['Статус', 'Предварительный. Не является ведомостью для выплаты.'],
+                ...(promoReviewWithoutVerifiedCalculation ? [['Акция', 'Бонус не включён. Продажи и возвраты требуют сверки.']] : []),
                 ['Данные 1С по', oneCShadowSource?.period.verifiedThrough ?? 'неизвестно'],
                 ['Обновление данных (МСК)', oneCShadowSource?.snapshot.storedAt ? new Date(oneCShadowSource.snapshot.storedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) : 'неизвестно'],
                 ['Источник', oneCShadowSourceIsStale ? 'Предыдущие сохранённые данные; обновление не подтверждено' : 'Сохранённые данные 1С'],
@@ -6485,7 +6494,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
           }}
           onSave={() => void prepareAutomaticSave()}
           exportLabel={currentFinalRun ? 'Скачать финальную ведомость' : 'Скачать Excel'}
-          exportDisabled={!draftSync.ready || draftSync.saving || (currentFinalRun ? isSavedRunExporting || !oneCShadowBaseline || oneCShadowBaseline.id !== currentFinalRun.id : oneCShadowCalculation.mode !== 'preliminary' || !finboxRead.data || isAutomaticExporting || Boolean(oneCShadowCalculation.advanceIssues.length) || isPayrollDirectoryLoading || Boolean(payrollDirectoryError) || Boolean(bonusValidation.error))}
+          exportDisabled={!draftSync.ready || draftSync.saving || (currentFinalRun ? isSavedRunExporting || !oneCShadowBaseline || oneCShadowBaseline.id !== currentFinalRun.id : promoReviewWithoutVerifiedCalculation || oneCShadowCalculation.mode !== 'preliminary' || !finboxRead.data || isAutomaticExporting || Boolean(oneCShadowCalculation.advanceIssues.length) || isPayrollDirectoryLoading || Boolean(payrollDirectoryError) || Boolean(bonusValidation.error))}
           onEmployee={name => { void openOneCManagerDetails(name); }}
           onSaveProducts={async decisions => {
             let partialError: unknown = null;
@@ -6676,7 +6685,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                     <p className='font-bold text-slate-900'>{oneCShadowCalculation.mode === 'preliminary' ? 'Предварительно начислено сотрудникам' : 'Начислено сотрудникам'}</p>
                     <p className='text-sm text-slate-500'>Сумма до вычета авансов и удержаний. Месячные гарантии показаны полностью. Нажмите на сотрудника, чтобы открыть расчёт.</p>
                     {oneCShadowCalculation.mode === 'preliminary' && <p className='mt-1 text-sm text-slate-600'>{oneCShadowCalculation.advanceIssues.length ? 'Остатки к выплате не подтверждены: проверьте авансы.' : `Авансы проверены в 1С: ${new Date(oneCShadowCalculation.advancesCheckedAt!).toLocaleString('ru-RU')}.`}</p>}
-                    {oneCShadowCalculation.mode === 'preliminary' && <button type='button' disabled={isAutomaticExporting || Boolean(oneCShadowCalculation.advanceIssues.length) || isPayrollDirectoryLoading || Boolean(payrollDirectoryError) || Boolean(bonusValidation.error)}
+                    {oneCShadowCalculation.mode === 'preliminary' && <button type='button' disabled={promoReviewWithoutVerifiedCalculation || isAutomaticExporting || Boolean(oneCShadowCalculation.advanceIssues.length) || isPayrollDirectoryLoading || Boolean(payrollDirectoryError) || Boolean(bonusValidation.error)}
                       onClick={() => { setSaveError(''); setIsAutomaticExporting(true); void exportCurrentPayrollWorkbook('oneC').catch(() => setSaveError('Не удалось сформировать Excel.')).finally(() => setIsAutomaticExporting(false)); }}
                       className='mt-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50'>
                       {isAutomaticExporting ? 'Подготовка ведомости…' : 'Скачать предварительную ведомость'}
@@ -7929,7 +7938,9 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
                     <div className='min-w-0'>
                       <h2 className='break-words text-[22px] font-bold leading-tight text-slate-900'>{payrollDisplayName(selectedManagerPayroll.manager, selectedPayrollPeriodKey)}</h2>
                       <p className='mt-1 text-sm text-slate-500'>{months[Number(month)]} {year} · {getPayrollWorkbookGroup(selectedManagerPayroll.salaryType)} · {selectedManagerPayroll.position}</p>
-                      {selectedManagerSource === 'oneC' && !showMuhamedMonth && (
+                      {selectedManagerSource === 'oneC' && promoReviewWithoutVerifiedCalculation ? (
+                        <p className='mt-2 text-xs font-semibold text-amber-900'>Предварительные начисления без бонуса по акции</p>
+                      ) : selectedManagerSource === 'oneC' && !showMuhamedMonth && (
                         <p className='mt-2 inline-flex rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-800'>{selectedManagerPayroll.salaryType === 'purchase_daily' ? selectedPayrollPeriodKey >= '2026-11' && !selectedManagerPayroll.managementAdjustment ? 'Начислено за отработанные дни' : 'Согласованное начисление за месяц' : 'Автоматический расчёт по данным 1С'}</p>
                       )}
                       {savedCardEmployee && <p className='mt-2 text-xs text-slate-500'>Утверждённая ведомость №{savedCardRun?.runNumber}</p>}

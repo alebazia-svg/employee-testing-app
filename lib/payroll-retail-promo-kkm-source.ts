@@ -1,12 +1,12 @@
 import 'server-only';
 import { readOneCRuntimeEnv } from './one-c-env';
 import { moscowDateKey, parseOneCDateTime } from './one-c-date';
-import { retailPromoProduct } from './payroll-retail-promo';
+import { retailPromoProduct, type RetailPromoProduct } from './payroll-retail-promo';
 
-export type PromoReceiptItem = { lineNumber: number; productRef: string; quantity: number };
+export type PromoReceiptItem = { lineNumber: number; productRef: string; product: RetailPromoProduct; quantity: number };
 export type PromoReceipt = {
   ref: string; type: 'sale_check' | 'return_check'; shiftRef: string; day: string; cashierRef: string;
-  originalRef?: string; items: PromoReceiptItem[];
+  cashRegisterRef: string; organizationRef: string; originalRef?: string; items: PromoReceiptItem[];
 };
 
 const obj = (value: unknown): Record<string, unknown> | null =>
@@ -55,12 +55,13 @@ export async function readCompletePromoReceipts(from: string, toExclusive: strin
           for (const entry of check.items) {
             const item = obj(entry), product = obj(item?.product);
             const productRef = ref(product), productName = typeof product?.name === 'string' ? product.name : '';
-            if (!retailPromoProduct({ productRef, productName })) continue;
+            const promoProduct = retailPromoProduct({ productRef, productName });
+            if (!promoProduct) continue;
             const quantity = item?.quantity, lineNumber = Number(item?.lineNumber);
             if (!productRef || typeof quantity !== 'number' || !Number.isSafeInteger(quantity) || quantity <= 0
               || !Number.isSafeInteger(lineNumber) || lineNumber <= 0 || itemKeys.has(lineNumber)) return null;
             itemKeys.add(lineNumber);
-            items.push({ lineNumber, productRef, quantity });
+            items.push({ lineNumber, productRef, product: promoProduct, quantity });
           }
           if (!items.length) continue;
           const type = check.sourceDocumentType === 'sale_check' && check.operationType === 'sale' ? 'sale_check'
@@ -68,7 +69,7 @@ export async function readCompletePromoReceipts(from: string, toExclusive: strin
           const shiftRef = ref(check.cashShift), cashierRef = ref(check.cashier);
           const originalRef = ref(obj(check.links)?.originalCheck);
           if (!type || !shiftRef || !cashierRef || (type === 'return_check' && !originalRef)) return null;
-          output.push({ ref: key, type, shiftRef, day, cashierRef, items, ...(originalRef ? { originalRef } : {}) });
+          output.push({ ref: key, type, shiftRef, day, cashierRef, cashRegisterRef: ref(check.cashRegister), organizationRef: ref(check.organization), items, ...(originalRef ? { originalRef } : {}) });
         }
         if (!page.has_more) {
           if (page.total !== offset + checks.length) return null;

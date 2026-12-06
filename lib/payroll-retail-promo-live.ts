@@ -4,11 +4,11 @@ import { getPayrollSalesFacts } from './one-c';
 import { retailPromo } from './payroll-retail-promo';
 import { readRetailPromoPostingResult } from './payroll-retail-promo-automation';
 import { readRetailPromoLiveCheckpoint, saveRetailPromoLiveCheckpoint } from './payroll-retail-promo-live-store';
-import type { RetailPromoLiveSalesPosting } from './payroll-retail-promo-live-view';
+import type { RetailPromoLivePosting, RetailPromoLiveSalesPosting } from './payroll-retail-promo-live-view';
 
 const names = Object.values(retailPromo.employees);
 type LiveRows = Record<string, RetailPromoLiveSalesPosting[]>;
-type LiveEvidence = { employees: LiveRows; salesByEmployee: Record<string, { key: string; postedDay: string }[]> };
+type LiveEvidence = { employees: LiveRows; receiptPreview: Record<string, RetailPromoLivePosting[]>; salesByEmployee: Record<string, { key: string; postedDay: string }[]> };
 type CheckedLiveRows = LiveEvidence & { checkedAt: string; sourceCheckedAt: Date };
 let recent: { day: string; at: number; result: Promise<CheckedLiveRows | null> } | undefined;
 let lastChecked: CheckedLiveRows | undefined;
@@ -40,7 +40,12 @@ async function readPostedRetailPromo(day: string): Promise<LiveEvidence | null> 
     }
     result[row.employee].push({ product: row.product, quantity: row.quantity, revenue: row.revenue, document: row.document, postedDay, ...(originalPostedDay ? { originalPostedDay } : {}) });
   }
-  return { employees: result, salesByEmployee: sales };
+  const receiptPreview: LiveEvidence['receiptPreview'] = Object.fromEntries(names.map(name => [name, []]));
+  for (const { employee, key, ...row } of proven.receiptPreview) {
+    receiptPreview[employee].push(row);
+    sales[employee].push({ key, postedDay: row.postedDay });
+  }
+  return { employees: result, receiptPreview, salesByEmployee: sales };
 }
 
 export function readCheckedLiveRetailPromo(now = new Date()) {
@@ -89,7 +94,7 @@ export async function readEmployeeLiveRetailPromo({ now = new Date(), persist = 
     if (current) return current;
     const stored = await readRetailPromoLiveCheckpoint(new Date()).catch(() => null);
     const fallback = stored && (!lastChecked || stored.sourceCheckedAt > lastChecked.sourceCheckedAt) ? stored : lastChecked;
-    return fallback ? { employees: fallback.employees, checkedAt: fallback.checkedAt, salesByEmployee: undefined, sourceFallback: true } : await refresh;
+    return fallback ? { employees: fallback.employees, receiptPreview: fallback.receiptPreview, checkedAt: fallback.checkedAt, salesByEmployee: undefined, sourceFallback: true } : await refresh;
   } finally {
     clearTimeout(deadline);
   }

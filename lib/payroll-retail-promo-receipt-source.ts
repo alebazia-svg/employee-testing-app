@@ -1,11 +1,11 @@
 import { readOneCRuntimeEnv } from './one-c-env';
-import { readRetailCheckReport, type RetailCheckKey, type RetailCheckReport } from './payroll-retail-promo-receipts';
+import { readRetailCheckEvidence, type RetailCheckKey } from './payroll-retail-promo-receipts';
 
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 
 /** The already deployed diagnostics are read-only and scoped to one exact receipt. */
-export async function getRetailCheckReport(expected: RetailCheckKey, request: typeof fetch = fetch): Promise<RetailCheckReport | null> {
+export async function getRetailCheckEvidence(expected: RetailCheckKey, request: typeof fetch = fetch) {
   if (!uuid.test(expected.documentRef) || !uuid.test(expected.shiftRef) || !dayPattern.test(expected.day)) return null;
   const config = readOneCRuntimeEnv();
   if (!config.baseUrl || !config.user || !config.password) return null;
@@ -19,7 +19,7 @@ export async function getRetailCheckReport(expected: RetailCheckKey, request: ty
       cache: 'no-store',
       signal: AbortSignal.timeout(15_000),
     });
-    return response.ok ? readRetailCheckReport(await response.json(), expected) : null;
+    return response.ok ? readRetailCheckEvidence(await response.json(), expected) : null;
   } catch {
     return null;
   }

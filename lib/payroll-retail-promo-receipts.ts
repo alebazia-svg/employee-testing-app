@@ -15,7 +15,7 @@ function sourceDay(value: unknown) {
   return date ? moscowDateKey(date) : null;
 }
 
-export function readRetailCheckReport(value: unknown, expected: RetailCheckKey): RetailCheckReport | null {
+export function readRetailCheckEvidence(value: unknown, expected: RetailCheckKey) {
   const root = record(value);
   if (root?.ok !== true || root.mode !== 'read-only-diagnostics' || root.partial !== false || root.truncated !== false
     || root.document_type_filter !== expected.documentType || root.document_ref_filter !== expected.documentRef
@@ -25,16 +25,20 @@ export function readRetailCheckReport(value: unknown, expected: RetailCheckKey):
   const check = record(root.documents[0]);
   if (check?.document_ref !== expected.documentRef || check.document_type !== expected.documentType
     || sourceDay(check.document_datetime) !== expected.day || check.cash_shift_ref !== expected.shiftRef
-    || check.posted !== true || check.deletion_mark !== false || check.shift_posted !== true
+    || check.posted !== true || check.deletion_mark !== false
     || check.cash_register_matches_shift !== true || check.check_status !== 'Чек пробит'
     || !Array.isArray(check.reports) || check.report_count !== check.reports.length) return null;
 
   const active = check.reports.map(record).filter(report => report?.report_posted === true && report.report_deletion_mark === false);
-  if (active.length !== 1) return null;
   const reportRef = active[0]?.report_ref;
   const reportDay = sourceDay(active[0]?.report_datetime);
-  if (typeof reportRef !== 'string' || !uuid.test(reportRef) || !reportDay) return null;
-  return { ...expected, reportRef, reportDay };
+  const report = check.shift_posted === true && active.length === 1 && typeof reportRef === 'string' && uuid.test(reportRef) && reportDay
+    ? { ...expected, reportRef, reportDay } : null;
+  return { report, noReport: check.report_count === 0, cashRegisterRef: check.cash_register_ref, organizationRef: check.organization_ref };
+}
+
+export function readRetailCheckReport(value: unknown, expected: RetailCheckKey): RetailCheckReport | null {
+  return readRetailCheckEvidence(value, expected)?.report ?? null;
 }
 
 type ProductBalance = {

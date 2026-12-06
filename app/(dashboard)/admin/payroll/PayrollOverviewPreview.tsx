@@ -12,7 +12,7 @@ import type { PayrollReviewDecision } from '@/lib/payroll-review-save';
 type Row = { employeeName: string; shadowGrossPay: number; shadowNetPay: number; advance: number; requiresReview: boolean; detailDifferences: string[] };
 type Props = {
   layoutReview?: boolean; mobileSummaryAbove?: boolean; period: string; periodKey?: string; individualAttendanceNote?: string; date: string; updatedAt?: string; costVerified?: boolean; preliminary: boolean; stale: boolean;
-  saveReasons?: string[]; exportReasons?: string[];
+  saveReasons?: string[]; exportReasons?: string[]; accrualLabel?: string;
   periodPicker?: ReactNode;
   columns: { name: string; rows: Row[] }[][];
   issues: string[]; employeeIssues: { employeeName: string; reasons: string[] }[];
@@ -58,7 +58,7 @@ export default function PayrollOverviewPreview(p: Props) {
   const reviewLabel = count ? `К проверке: ${count}` : blocked ? 'Условия сохранения' : 'Сведения о расчёте';
   const totals = (
     <div className={p.layoutReview ? "grid grid-cols-2 gap-x-4 gap-y-2 bg-slate-50 px-4 py-2 sm:grid-cols-3" : "grid gap-3 px-4 py-3 sm:grid-cols-3"}>
-      {[['Начислено', money(total('shadowGrossPay'))], ['Авансы', p.advancesValid ? money(total('advance')) : 'Не проверены'], ['После авансов и удержаний', p.advancesValid ? money(total('shadowNetPay')) : 'Не подтверждено']].map(([label,value],i)=><div key={label} className={p.mobileSummaryAbove && i === 0 ? 'hidden md:block' : undefined}><p className="text-xs text-slate-500">{label}</p><p className={'mt-0.5 tabular-nums font-bold '+(i===0?'text-xl text-slate-950':'text-lg text-slate-800')}>{value}</p></div>)}
+      {[[p.accrualLabel ?? 'Начислено', money(total('shadowGrossPay'))], ['Авансы', p.advancesValid ? money(total('advance')) : 'Не проверены'], ['После авансов и удержаний', p.advancesValid ? money(total('shadowNetPay')) : 'Не подтверждено']].map(([label,value],i)=><div key={label} className={p.mobileSummaryAbove && i === 0 ? 'hidden md:block' : undefined}><p className="text-xs text-slate-500">{label}</p><p className={'mt-0.5 tabular-nums font-bold '+(i===0?'text-xl text-slate-950':'text-lg text-slate-800')}>{value}</p></div>)}
     </div>
   );
 

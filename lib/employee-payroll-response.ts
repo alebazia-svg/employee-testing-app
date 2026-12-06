@@ -100,7 +100,7 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
     const sales = new Map((source.salesByEmployee?.[name] ?? []).map(({ key, postedDay }) => [
       createHash('sha256').update(`retail-promo-sale-v1:${viewer.id}:${key}`).digest('base64url'), postedDay,
     ]));
-    return Response.json({ postings, sales: Array.from(sales, ([key, postedDay]) => ({ key, postedDay })),
+    return Response.json({ postings, receiptPreview: source.receiptPreview?.[name], sales: Array.from(sales, ([key, postedDay]) => ({ key, postedDay })),
       checkedAt: source.checkedAt, sourceFallback: source.sourceFallback }, { headers });
   }
   if (viewer && hasMuhamedPaidPayroll(viewer)) return readMuhamedPayoutHistory(viewer, query, storedOnly, headers);

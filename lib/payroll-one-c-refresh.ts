@@ -234,15 +234,15 @@ async function earlierAdminPromoSource(response: ControlResponse, request: Reque
     const full = asStoredResponse(saved);
     const previous = isFullView(request) ? full : Array.isArray(value?.compact?.sales.payroll?.managerSummaries)
       ? { ...full, sales: value.compact.sales } : buildCompactControlResponse(full, rules);
-    return { ...previous, ...(value?.promo ? { retailPromo: value.promo } : {}) };
+    return { calculation: { ...previous, ...(value?.promo ? { retailPromo: value.promo } : {}) }, proof };
   }
-  if (!earlier.length) return null;
+  if (!earlier.length) return { calculation: null, proof };
   const days = listDates(period.dateFrom, earlier.at(-1)!.dateTo);
   if (days.length !== earlier.length || earlier.some((row, i) => row.dateFrom !== days[i] || row.dateTo !== days[i]
-    || !isPayrollOneCControlSlice(row.payload) || !row.payload.close.ready)) return null;
+    || !isPayrollOneCControlSlice(row.payload) || !row.payload.close.ready)) return { calculation: null, proof };
   const previous = buildControlResponse(period, earlier, supplierRules, { servedFrom: 'stored' });
-  if (previous.sales.summary.costCalculationPendingRows || !previous.close.ready) return null;
-  return { ...(isFullView(request) ? previous : buildCompactControlResponse(previous, rules)), ...(proof ? { retailPromo: proof } : {}) };
+  if (previous.sales.summary.costCalculationPendingRows || !previous.close.ready) return { calculation: null, proof };
+  return { calculation: { ...(isFullView(request) ? previous : buildCompactControlResponse(previous, rules)), ...(proof ? { retailPromo: proof } : {}) }, proof };
 }
 
 async function presentControlResponse(
@@ -259,34 +259,51 @@ async function presentControlResponse(
     periodKey: response.period.periodKey, verifiedThrough: response.period.verifiedThrough, salesFingerprint: response.salesFingerprint,
   };
   const sourceKind = response.snapshot.kind === 'FINAL' ? 'FINAL' : 'DAILY';
-  let retailPromo = await readStoredRetailPromo(prisma, promoScope, classificationRules, sourceKind);
-  if (retailPromo?.state === 'review' && refreshPromo && retailPromoAutomaticEnabled() && response.close.ready) {
+  let promoState = await readStoredRetailPromo(prisma, promoScope, classificationRules, sourceKind);
+  if (promoState?.state === 'review' && refreshPromo && retailPromoAutomaticEnabled() && response.close.ready) {
     const rulesFingerprint = getRetailPromoRulesFingerprint(classificationRules);
     const key = `${promoScope.salesFingerprint}:${rulesFingerprint}`;
     if (lastPromoRefreshAttempt?.key !== key || Date.now() - lastPromoRefreshAttempt.at > 5 * 60 * 1000) {
       lastPromoRefreshAttempt = { key, at: Date.now() };
       try {
-        const proof = await refreshRetailPromoProof({ ...promoScope, rulesFingerprint }, response.sales.rows, classificationRules, sourceKind);
-        if (proof && await saveRefreshedRetailPromoProof(prisma, proof, sourceKind)) {
-          retailPromo = await readStoredRetailPromo(prisma, promoScope, classificationRules, sourceKind);
+        const period = readPeriod(request);
+        if (period && sourceKind === 'DAILY' && promoScope.verifiedThrough === period.today) {
+          // 1C exposes today's sales for estimates but only certifies completed days.
+          const rows = await loadStored(period, sourceKind);
+          const closed = rows.filter(row => row.dateTo < period.today);
+          const lastClosed = closed.at(-1)?.dateTo;
+          const saved = await readEarlierRetailPromo(prisma, period.periodKey, rows, classificationRules);
+          if (lastClosed && lastClosed >= retailPromo.from && saved?.verifiedThrough !== lastClosed) {
+            const previous = buildControlResponse(period, closed, supplierRules, { servedFrom: 'stored' });
+            const proof = await refreshRetailPromoProof({ ...promoScope, verifiedThrough: lastClosed,
+              salesFingerprint: previous.salesFingerprint, rulesFingerprint }, previous.sales.rows, classificationRules, sourceKind);
+            if (proof) await saveRefreshedRetailPromoProof(prisma, proof, sourceKind, true);
+          }
+        } else {
+          const proof = await refreshRetailPromoProof({ ...promoScope, rulesFingerprint }, response.sales.rows, classificationRules, sourceKind);
+          if (proof && await saveRefreshedRetailPromoProof(prisma, proof, sourceKind)) {
+            promoState = await readStoredRetailPromo(prisma, promoScope, classificationRules, sourceKind);
+          }
         }
       } catch (error) {
         console.error('Failed to refresh verified retail promo proof', error instanceof Error ? error.name : 'unknown');
       }
     }
   }
-  if (retailPromo?.state === 'review') {
+  if (promoState?.state === 'review') {
     const earlier = await earlierAdminPromoSource(response, request, classificationRules, supplierRules).catch(error => {
       console.error('Failed to read verified ADMIN payroll for campaign', error instanceof Error ? error.name : 'unknown');
       return null;
     });
+    const calculation = earlier?.calculation;
     return {
-      ...(earlier ?? projected), readyForControl: false,
-      blockingIssues: [...new Set([...(earlier?.blockingIssues ?? []), ...projected.blockingIssues, 'Нужно подтвердить продажи и возвраты по акции.'])],
-      retailPromoNeedsReview: true, ...(earlier ? { retailPromoFallback: true } : {}),
+      ...(calculation ?? projected), readyForControl: false,
+      blockingIssues: [...new Set([...(calculation?.blockingIssues ?? []), ...projected.blockingIssues, 'Нужно подтвердить продажи и возвраты по акции.'])],
+      retailPromoNeedsReview: true, ...(calculation ? { retailPromoFallback: true } : {}),
+      ...(!calculation?.retailPromo && earlier?.proof ? { retailPromoVerified: earlier.proof } : {}),
     };
   }
-  const promo = retailPromo?.state === 'ready' ? retailPromo.snapshot : undefined;
+  const promo = promoState?.state === 'ready' ? promoState.snapshot : undefined;
   await rememberAdminPromoSource(response, promo, classificationRules).catch(error => {
     console.error('Failed to retain verified ADMIN payroll for campaign', error instanceof Error ? error.name : 'unknown');
   });
