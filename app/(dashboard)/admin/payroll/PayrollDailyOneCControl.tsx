@@ -196,7 +196,7 @@ export function PayrollDailyOneCControl({
   month: string;
   year: string;
   compactWhenUnavailable?: boolean;
-  onDataChange?: (data: DailyControlResponse | null, state: { isStale: boolean }) => void;
+  onDataChange?: (data: DailyControlResponse | null, state: { isStale: boolean; completedPeriod: string | null }) => void;
   replacement?: DailyControlResponse | null;
   hasFinalPayroll: boolean;
 }) {
@@ -208,6 +208,7 @@ export function PayrollDailyOneCControl({
   const [isLoading, setIsLoading] = useState(true);
   const [actionSupplier, setActionSupplier] = useState('');
   const requestVersion = useRef(0);
+  const [completedPeriod, setCompletedPeriod] = useState<string | null>(null);
   const activeRequest = useRef<number | null>(null);
   useEffect(() => {
     if (!replacement || replacement.period.periodKey !== periodKey) return;
@@ -287,7 +288,10 @@ export function PayrollDailyOneCControl({
       setError(getFriendlyLoadError(loadError));
     } finally {
       if (activeRequest.current === version) activeRequest.current = null;
-      if (requestVersion.current === version) setIsLoading(false);
+      if (requestVersion.current === version) {
+        setCompletedPeriod(periodKey);
+        setIsLoading(false);
+      }
     }
   }, [belongsToSelectedPeriod, month, periodKey, year]);
 
@@ -320,8 +324,8 @@ export function PayrollDailyOneCControl({
   }, [recheckIncomplete]);
 
   useEffect(() => {
-    onDataChange?.(data && (Array.isArray(data.sales.rows) || data.sales.payroll) ? data : null, { isStale });
-  }, [data, isStale, onDataChange]);
+    onDataChange?.(data && (Array.isArray(data.sales.rows) || data.sales.payroll) ? data : null, { isStale, completedPeriod });
+  }, [data, isStale, completedPeriod, onDataChange]);
 
   const activePurchaseRows = useMemo(() => data?.purchases.rows.filter((row) => row.status !== 'EXCLUDED') ?? [], [data]);
   const excludedPurchaseRows = useMemo(() => data?.purchases.rows.filter((row) => row.status === 'EXCLUDED') ?? [], [data]);

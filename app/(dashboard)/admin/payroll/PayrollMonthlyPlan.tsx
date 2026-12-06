@@ -42,12 +42,14 @@ export function remainingMonthlyPayment(row: ReturnType<typeof buildMonthlyPayme
   return { amount: amount === null ? null : amount / 100, reason: '' };
 }
 
-export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, toDate, accrualsOutdated, through, onEmployee, layoutReview, reconciliation }: {
+export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, awaitingAccruals, loading, toDate, accrualsOutdated, through, onEmployee, layoutReview, reconciliation }: {
   period: string;
   reconciliation?: PayrollReconciliationPanel;
   layoutReview?: boolean;
   accruals: Accrual[];
   sourceError?: string;
+  awaitingAccruals?: boolean;
+  loading?: boolean;
   plans: ReturnType<typeof buildMonthlyPaymentPlans>;
   evidence: Pick<PlanEvidence, 'asOf' | 'cashCheckedAt'> | null;
   approved: boolean;
@@ -57,7 +59,8 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
   onEmployee: (name: string) => void;
 }) {
   const hasMonthlyAccruals = accruals.some(row => !row.midMonthOnly);
-  const status = !hasMonthlyAccruals ? 'Ведомость пока недоступна'
+  const waiting = Boolean(layoutReview && (loading || awaitingAccruals && !hasMonthlyAccruals));
+  const status = waiting && !hasMonthlyAccruals ? 'Загружаем данные…' : !hasMonthlyAccruals ? 'Ведомость пока недоступна'
     : approved ? 'Ведомость утверждена' : accrualsOutdated ? 'Показан предыдущий расчёт'
       : toDate ? 'Начислено' : 'Рабочий расчёт';
   const dateLabel = through && Number.isFinite(Date.parse(through))
@@ -72,7 +75,8 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     status, approved, toDate, accrualThrough: dateLabel, cashReadLabel, sourceUnavailable: Boolean(sourceError), accrualsOutdated,
   };
   if (!accruals.length || !evidence) return <PayrollUpcomingPayments layoutReview={layoutReview} source={source} dates={[]} reconciliation={reconciliation}
-    message={sourceError || (!evidence ? 'Сверяем расходники из 1С.' : 'Загружаем начисления за выбранный месяц.')} />;
+    loading={waiting} message={sourceError || (waiting ? undefined : !evidence ? 'Сверяем расходники из 1С.'
+      : layoutReview ? 'За выбранный месяц пока нет данных для плана выплат.' : 'Загружаем начисления за выбранный месяц.')} />;
 
   const humanDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString('ru-RU', {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',

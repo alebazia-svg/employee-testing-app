@@ -28,9 +28,10 @@ function paymentBalance(name: string, value: ReturnType<typeof paymentCardSummar
   return { amount, kind: 'balance', reason: amount === null ? 'Общий остаток 1С не разбит по месяцам' : '' };
 }
 
-export default function PayrollLivePayments({enabled,read,names,periodPicker,onEmployee,children,plan,isSnapshot=false,compactReconciliation=true,onTabChange,entryPeriods,currentAccrualThrough,hasPromoDetails,layoutReview=false,automaticCloseEnabled=false,rolloverScenario,closedPaymentPeriod,closedPaymentAutomatically,paymentReview,initialTab="accruals"}:{initialTab?:"accruals"|"payments";onTabChange?:(from:"accruals"|"payments",to:"accruals"|"payments",period?:string)=>void;entryPeriods?:Record<"accruals"|"payments",string>;currentAccrualThrough?:string;hasPromoDetails?:boolean;layoutReview?:boolean;automaticCloseEnabled?:boolean;rolloverScenario?:PayrollRolloverScenario;closedPaymentPeriod?:string;closedPaymentAutomatically?:boolean;paymentReview?:{period:string;status:'changed'|'audit-unavailable'};enabled:boolean;read:Pick<PayrollPaymentRead, 'data' | 'error' | 'retry'> & Partial<Pick<PayrollPaymentRead, 'archivePayments' | 'archiveAction'>>;names:string[];periodPicker:ReactNode;onEmployee:(name:string)=>void;children:ReactNode;isSnapshot?:boolean;compactReconciliation?:boolean;plan?:{
+export default function PayrollLivePayments({enabled,read,names,periodPicker,onEmployee,children,plan,isSnapshot=false,compactReconciliation=true,onTabChange,entryPeriods,currentAccrualThrough,hasPromoDetails,layoutReview=false,automaticCloseEnabled=false,rolloverScenario,closedPaymentPeriod,closedPaymentAutomatically,paymentReview,initialTab="accruals"}:{initialTab?:"accruals"|"payments";onTabChange?:(from:"accruals"|"payments",to:"accruals"|"payments",period?:string)=>void;entryPeriods?:Record<"accruals"|"payments",string>;currentAccrualThrough?:string;hasPromoDetails?:boolean;layoutReview?:boolean;automaticCloseEnabled?:boolean;rolloverScenario?:PayrollRolloverScenario;closedPaymentPeriod?:string;closedPaymentAutomatically?:boolean;paymentReview?:{period:string;status:'changed'|'audit-unavailable'};enabled:boolean;read:Pick<PayrollPaymentRead, 'data' | 'error' | 'retry'> & Partial<Pick<PayrollPaymentRead, 'archivePayments' | 'archiveAction' | 'loading'>>;names:string[];periodPicker:ReactNode;onEmployee:(name:string)=>void;children:ReactNode;isSnapshot?:boolean;compactReconciliation?:boolean;plan?:{
   period: string;
   approved: boolean;
+  awaitingAccruals?: boolean;
   toDate?: boolean;
   accrualsOutdated: boolean;
   through?: string;
@@ -202,7 +203,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       : `Уточнить расходники · ${receiptReview.clarify.length}`
     : receiptReview?.source.length ? `Проверить расходники в 1С · ${receiptReview.source.length}` : undefined;
   const showPaymentPlan = showPlan ? <PayrollMonthlyPlan key={plan.period} {...plan}
-    layoutReview={layoutReview} plans={plans} onEmployee={onEmployee} sourceError={read.error} evidence={planEvidence}
+    layoutReview={layoutReview} plans={plans} onEmployee={onEmployee} sourceError={read.error} evidence={planEvidence} loading={Boolean(read.loading && !planEvidence)}
     reconciliation={inlineReconciliation ? { notice: reconciliationNotice, content: <>
       {receiptReviewPanel}
       {settlementDetails && <PayrollSettlementTolerance rows={settlementDetails} period={period} section='details' />}
@@ -232,6 +233,8 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     }] } : undefined);
   const hold = read.data?.automaticCloseHold;
   const showAutomaticCloseHold = (automaticCloseEnabled || historicalReview) && !archive && !activePaymentReview && Boolean(hold || read.error);
+  const showPeriodLoading = layoutReview && Boolean(read.loading && !read.data && (automaticCloseEnabled || historicalReview))
+    && !activePaymentReview;
   const holdText = read.error ? '1С недоступна. Портал повторит проверку.'
     : hold?.reason === 'remaining' ? `К выдаче ${money(hold.amountMinor / 100)}${settlementDetails ? ' по плану и проведённым данным 1С' : ' по данным 1С'}.`
       : hold?.reason === 'no-final' ? 'Сначала нужно утвердить ведомость за этот месяц.'
@@ -274,10 +277,10 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
             className={`min-h-11 rounded-lg border px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8b5d3c] md:px-4 md:py-3 ${tab === item
               ? 'border-[#c8a58a] bg-[#faf3ed] text-[#754725] shadow-sm' : 'border-transparent text-slate-600 hover:bg-slate-50'}`}>
             <strong className='block text-sm md:text-base'>{item === 'payments' ? 'Выплаты' : 'Начисления'}</strong>
-            <span className={`mt-1 text-slate-700 md:block md:text-sm ${item === 'accruals' && tab === item ? 'block text-xs' : 'hidden'}`}>{item === 'payments' ? visiblePaymentCaption : accrualCaption}</span>
+            <span className={`mt-1 text-slate-700 md:block md:min-h-5 md:truncate md:text-sm ${item === 'accruals' && tab === item ? 'block text-xs' : 'hidden'}`}>{item === 'payments' ? visiblePaymentCaption : accrualCaption}</span>
           </button>)}
       </div>
-      {tab === 'payments' && <p className='mt-2 rounded-lg border border-[#eadbcf] bg-[#faf3ed] px-3 py-2 text-sm font-semibold text-[#754725] md:hidden'>{visiblePaymentCaption}</p>}
+      {tab === 'payments' && <p className='mt-2 rounded-lg min-h-10 border border-[#eadbcf] bg-[#faf3ed] px-3 py-2 text-sm font-semibold text-[#754725] md:hidden'>{visiblePaymentCaption}</p>}
     </section>}
     {layoutReview && activePaymentReview && <div role='status'
       className='mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950'>
@@ -362,6 +365,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       {settlementDetails && !showHypotheticalIssues && <PayrollSettlementTolerance rows={settlementDetails} period={period}
         section={inlineReconciliation ? 'warnings' : 'all'} />}
       {!inlineReconciliation && receiptReviewPanel}
+      {showPeriodLoading && <div aria-hidden='true' className='mt-3 h-[38px] rounded-lg border border-slate-100 bg-slate-50' />}
       {layoutReview && showAutomaticCloseHold && !settlementDetails?.some(row => row.needsReview) && <div role='status' className='mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800'>
         <p><strong>Почему месяц открыт.</strong> {holdText}</p>
         {Boolean(read.data?.settlementBlocked?.length) && <ul aria-label='Строки к сверке' className='mt-2 flex flex-wrap gap-x-4 gap-y-1'>

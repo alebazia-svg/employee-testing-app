@@ -71,6 +71,17 @@ import { isPayrollEmployeeRuleActive } from '@/lib/payroll-employee-rules';
 import { classifyPayrollSalesRows, getPayrollSalesManagerNameForPeriod } from '@/lib/payroll-sales-classification';
 import { FILM_TRAINEE_NAME, FILM_TRAINEE_PERIOD, isFilmTrainee, getPayrollServicePercent } from '@/lib/payroll-trainee';
 
+type AdminRetailPromoLive = {
+  employees: Record<string, RetailPromoLiveSalesPosting[]> | null;
+  receiptPreview?: Record<string, RetailPromoLivePosting[]>;
+  includedThrough?: string;
+  salesThrough?: string;
+};
+
+function hasCurrentRetailPromoSales(value: AdminRetailPromoLive) {
+  return Boolean(value?.employees && value.salesThrough);
+}
+
 type Row = CellValue[];
 
 type SheetRow = {
@@ -3242,7 +3253,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
       ? [{ period, run }] : [];
   });
   const openApprovalFromAttention = useRef(false);
-  const [isSavedPeriodsLoading, setIsSavedPeriodsLoading] = useState(false);
+  const [isSavedPeriodsLoading, setIsSavedPeriodsLoading] = useState(true);
   const [saveStatus, setSaveStatus] = useState('');
   const [saveError, setSaveError] = useState('');
   const [isSavingPayroll, setIsSavingPayroll] = useState(false);
@@ -3270,6 +3281,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const [isSavedRunLoading, setIsSavedRunLoading] = useState(false);
   const [isSavedRunExporting, setIsSavedRunExporting] = useState(false);
   const [oneCShadowSource, setOneCShadowSource] = useState<DailyControlResponse | null>(null);
+  const [oneCShadowCompletedPeriod, setOneCShadowCompletedPeriod] = useState<string | null>(null);
   const [oneCShadowSourceIsStale, setOneCShadowSourceIsStale] = useState(false);
   const promoReviewWithoutVerifiedCalculation = Boolean(oneCShadowSource?.retailPromoNeedsReview && !oneCShadowSource.retailPromoFallback);
   const [oneCDetailClassification, setOneCDetailClassification] = useState<ClassificationResult | null>(null);
@@ -3353,8 +3365,9 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   }, [isSelectedPayrollPeriodAvailable, selectedPayrollPeriodKey, advancesRefresh]);
   const bonusesReady = bonusState.periodKey === selectedPayrollPeriodKey;
   const bonusDrafts = bonusesReady ? bonusState.drafts : [];
-  const handleOneCShadowDataChange = useCallback((data: DailyControlResponse | null, state: { isStale: boolean }) => {
+  const handleOneCShadowDataChange = useCallback((data: DailyControlResponse | null, state: { isStale: boolean; completedPeriod: string | null }) => {
     const belongsToSelectedPeriod = data?.period.verifiedThrough.startsWith(`${selectedPayrollPeriodKey}-`) ?? false;
+    setOneCShadowCompletedPeriod(state.completedPeriod);
     setOneCShadowSource(belongsToSelectedPeriod ? data : null);
     setOneCShadowSourceIsStale(belongsToSelectedPeriod && (state.isStale || data?.retailPromoFallback === true));
   }, [selectedPayrollPeriodKey]);
@@ -3797,17 +3810,18 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   );
 
   const currentFinalRun = correctingPayroll ? null : actualFinalRun;
+  const currentFinalRunId = currentFinalRun?.id;
 
   useEffect(() => {
     let cancelled = false;
     setOneCShadowBaseline(null);
     setOneCShadowBaselineError('');
-    if (!currentFinalRun) {
+    if (!currentFinalRunId) {
       setIsOneCShadowBaselineLoading(false);
       return () => { cancelled = true; };
     }
     setIsOneCShadowBaselineLoading(true);
-    void fetch(`/api/admin/payroll/runs/${currentFinalRun.id}`, { cache: 'no-store' })
+    void fetch(`/api/admin/payroll/runs/${currentFinalRunId}`, { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('Не удалось открыть финальный расчёт для сопоставления.');
         const body = await response.json() as SavedPayrollRunDetail;
@@ -3820,7 +3834,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         if (!cancelled) setIsOneCShadowBaselineLoading(false);
       });
     return () => { cancelled = true; };
-  }, [currentFinalRun]);
+  }, [currentFinalRunId]);
 
   const oneCShadowCalculation = useMemo(() => {
     if (!isSelectedPayrollPeriodAvailable || (!oneCShadowSource?.sales.payroll && !oneCShadowSource?.sales.rows)) return null;
@@ -4085,9 +4099,15 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     };
   }, [attendancePreview, attendancePreviewError, bonusValidation.bonuses, classificationRules, fixedPayroll, isSelectedPayrollPeriodAvailable, currentFinalRun, isOneCShadowBaselineLoading, oneCShadowBaselineError, manualPayroll, month, oneCShadowBaseline, oneCShadowSource, oneCShadowSourceIsStale, payrollDirectoryUsers, purchasePayroll, selectedPayrollPeriodKey, year, oneCAdvances, oneCAdvancesError, finboxRead.data, finboxRead.error]);
   const workspaceFinalRun = liveWorkspace ? matchingFinalPayrollRun(oneCShadowBaseline, selectedPayrollPeriodKey, currentFinalRun?.id) : null;
-  const livePromo = useRetailPromoLive<{ employees: Record<string, RetailPromoLiveSalesPosting[]> | null; receiptPreview?: Record<string, RetailPromoLivePosting[]>; includedThrough?: string; salesThrough?: string }>(
-    liveWorkspace && isSelectedPayrollPeriodCurrent && selectedPayrollPeriodKey === retailPromoPeriodDates.from.slice(0, 7) && !workspaceFinalRun
-      ? '/api/admin/payroll/daily-control?promoLive=1' : null,
+  const awaitingAccruals = !workspaceFinalRun && !oneCShadowCalculation && isSelectedPayrollPeriodAvailable && (
+    isSavedPeriodsLoading || (currentFinalRunId ? !oneCShadowBaselineError && oneCShadowBaseline?.id !== currentFinalRunId
+      : oneCShadowCompletedPeriod !== selectedPayrollPeriodKey)
+  );
+  const currentCampaign = liveWorkspace && isSelectedPayrollPeriodCurrent
+    && selectedPayrollPeriodKey === retailPromoPeriodDates.from.slice(0, 7) && !workspaceFinalRun;
+  const { value: livePromo, status: livePromoStatus } = useRetailPromoLive<AdminRetailPromoLive>(
+    currentCampaign ? '/api/admin/payroll/daily-control?promoLive=1' : null,
+    { isComplete: hasCurrentRetailPromoSales, keepLastOnFailure: true },
   );
   const promoSnapshot = oneCShadowSource?.retailPromo ?? oneCShadowSource?.retailPromoVerified;
   const promoIncludedThrough = promoSnapshot?.verifiedThrough ?? livePromo?.includedThrough;
@@ -4105,7 +4125,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const savedCardRun = settlementEvidence?.run.period.periodKey === selectedPayrollPeriodKey ? settlementEvidence.run : selectedManagerSource === 'saved' ? workspaceFinalRun : null;
   const savedCardEmployee = savedCardRun?.employeeResults.find(row => row.employeeName === selectedManager);
   const entryAccrualPeriod = entryPeriods?.accruals;
-  const entryAccrualRead = useRetailPromoLive<Pick<DailyControlResponse, 'period'>>(entryAccrualPeriod
+  const { value: entryAccrualRead } = useRetailPromoLive<Pick<DailyControlResponse, 'period'>>(entryAccrualPeriod
     ? `/api/admin/payroll/daily-control?year=${entryAccrualPeriod.slice(0, 4)}&month=${Number(entryAccrualPeriod.slice(5)) - 1}`
     : null);
   const entryAccrualThrough = oneCShadowSource?.period.periodKey === entryAccrualPeriod
@@ -4130,6 +4150,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const paymentPlan = {
     period: selectedPayrollPeriodKey,
     approved: Boolean(workspaceFinalRun),
+    awaitingAccruals,
     toDate,
     accrualsOutdated: !workspaceFinalRun && (promoReviewWithoutVerifiedCalculation || oneCShadowSourceIsStale || Boolean(
       !isSelectedPayrollPeriodCurrent && oneCShadowSource
@@ -6342,10 +6363,14 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
           {draftSync.ready && <PayrollDraftStatus sync={draftSync} compact layoutReview={layoutReview} />}
         </div>
   );
-  const retailPromoCard = hasPromoDetails && (
+  const showCampaignCard = hasPromoDetails || Boolean(layoutReview && currentCampaign);
+  const retailPromoCard = showCampaignCard && (
     <PayrollRetailPromo snapshot={promoSnapshot} bonusInPayroll={Boolean(oneCShadowSource?.retailPromo)} pending={pendingPromo}
-      liveSales={livePromo?.employees ?? undefined} salesThrough={livePromo?.salesThrough}
+      liveSales={livePromo?.employees ?? undefined} salesThrough={livePromo?.salesThrough} receiptPreview={livePromo?.receiptPreview}
       compactOnMobile={layoutReview}
+      loading={currentCampaign && !livePromo && livePromoStatus === 'loading'}
+      refreshing={currentCampaign && Boolean(livePromo) && livePromoStatus === 'loading'}
+      salesUnavailable={currentCampaign && livePromoStatus === 'unavailable'}
       today={new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date())}
       onEmployee={name => { void openOneCManagerDetails(name); }} />
   );
@@ -6361,7 +6386,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   return (
     <AdminShell pageTitle="Зарплата" pageDescription={settlementRows || liveWorkspace ? 'Начисления и выплаты сотрудникам' : 'Начисления за выбранный месяц'}>
       {testEnvironment && <p className={layoutReview ? 'mb-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900' : 'mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900'}>{automaticCloseEnabled ? 'Тест 1С · условные документы за октябрь и ноябрь' : rolloverScenario ? 'Сценарий на 17 декабря · исходные данные 1С и условные выдачи для показа' : layoutReview ? 'Локальный просмотр · суммы для проверки' : 'Локальная проверка подключения · изолированная тестовая база. Эти суммы не предназначены для выдачи зарплаты.'}</p>}
-      {!draftSync.ready && <PayrollDraftStatus sync={draftSync} />}
+      {!draftSync.ready && (!layoutReview || draftSync.state.phase !== 'loading') && <PayrollDraftStatus sync={draftSync} />}
       <PayrollDraftGuard sync={draftSync}>
       {approvalEntries.length > 0 && !payrollFinalApproval && !automaticDraft && !correctingPayroll &&
         <section aria-label='Ведомости на утверждение' className='mb-4 flex flex-wrap items-center gap-2 text-sm'>
@@ -6388,13 +6413,13 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         void openOneCManagerDetails(match.manager);
         return true;
       }}>
-      {(openSettlementCard) => <PayrollLivePayments layoutReview={layoutReview} automaticCloseEnabled={automaticCloseEnabled} rolloverScenario={rolloverScenario} closedPaymentPeriod={closedPaymentPeriod} closedPaymentAutomatically={closedPaymentAutomatically} paymentReview={paymentReview} initialTab={initialPaymentsTab ? "payments" : "accruals"} enabled={liveWorkspace} onTabChange={switchWorkspaceTab} entryPeriods={entryPeriods} currentAccrualThrough={entryAccrualThrough} hasPromoDetails={hasPromoDetails} read={paymentRead} names={paymentNames} plan={paymentPlan} periodPicker={periodPicker} onEmployee={name=>{
+      {(openSettlementCard) => <PayrollLivePayments layoutReview={layoutReview} automaticCloseEnabled={automaticCloseEnabled} rolloverScenario={rolloverScenario} closedPaymentPeriod={closedPaymentPeriod} closedPaymentAutomatically={closedPaymentAutomatically} paymentReview={paymentReview} initialTab={initialPaymentsTab ? "payments" : "accruals"} enabled={liveWorkspace} onTabChange={switchWorkspaceTab} entryPeriods={entryPeriods} currentAccrualThrough={entryAccrualThrough} hasPromoDetails={showCampaignCard} read={paymentRead} names={paymentNames} plan={paymentPlan} periodPicker={periodPicker} onEmployee={name=>{
         requestedManagerCardTab.current = 'payments';
         if(workspaceFinalRun){setSelectedManagerSource('saved');setSelectedManager(name);}else{void openOneCManagerDetails(name);}
         setManagerCardTab('payments');
       }}>
       <div className='max-w-full overflow-x-hidden'>
-      {!settlementRows && !workspaceFinalRun && (!visualPreview || !oneCShadowCalculation) && <div className="mb-4">{periodPicker}</div>}
+      {!settlementRows && !workspaceFinalRun && (!visualPreview || !oneCShadowCalculation) && !(layoutReview && awaitingAccruals) && <div className="mb-4">{periodPicker}</div>}
 
       <div className='grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4'>
         {oneCShadowSource?.retailPromoNeedsReview && <p role='status' className='rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950'>
@@ -6402,6 +6427,8 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
           {oneCShadowSource.retailPromoFallback && ' Показан последний проверенный расчёт.'}
           {promoReviewWithoutVerifiedCalculation && oneCShadowCalculation && ' Показаны предварительные начисления без бонуса по акции.'}
         </p>}
+        {layoutReview && currentCampaign && awaitingAccruals && !oneCShadowSource && <div aria-hidden='true' className='h-[106px] rounded-xl border border-slate-100 bg-slate-50 md:h-[46px]' />}
+        {layoutReview && awaitingAccruals && !showMobileAccrualSummary && <div aria-hidden='true' className={`rounded-xl border border-slate-100 bg-slate-50 md:hidden ${currentCampaign ? 'h-[98px]' : 'h-[70px]'}`} />}
         {showMobileAccrualSummary && oneCShadowCalculation && <section aria-label='Начисления на дату' className='rounded-xl border border-slate-200 bg-white px-4 py-3 md:hidden'>
           <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
             <span className='text-sm font-semibold text-slate-700'>{promoReviewWithoutVerifiedCalculation ? 'Предварительно, без бонуса по акции' : 'Начислено'}</span>
@@ -6417,6 +6444,13 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         {workspaceFinalRun && <PayrollFinalOverview periodKey={workspaceFinalRun.period.periodKey} individualAttendanceNote={individualAttendanceNote} employees={workspaceEmployees!} periodPicker={periodPicker} runNumber={workspaceFinalRun.runNumber} savedAt={workspaceFinalRun.createdAt} verifiedThrough={getSavedPayrollVerifiedThrough(workspaceFinalRun.sourceSummary)} onEmployee={name => { setSelectedManagerSource('saved'); setSelectedManager(name); }} onExport={() => void exportSavedPayrollWorkbookData(workspaceFinalRun)} exporting={isSavedRunExporting} comparing={showCurrentComparison} onCompare={() => setShowCurrentComparison(value => !value)} onCorrect={() => void beginPayrollCorrection()} correcting={payrollHistoryActionId === 'correction'} />}
         {workspaceFinalRun && showCurrentComparison && !oneCShadowCalculation && <p role='status' className='rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-600'>Текущие данные для сверки ещё недоступны. Утверждённые суммы выше сохранены и не изменяются. Состояние загрузки можно посмотреть в «Источниках и настройках».</p>}
         {retailPromoCard}
+        {layoutReview && awaitingAccruals && <section id='payroll-overview' aria-label='Обзор зарплаты' aria-busy='true' className='rounded-xl border border-slate-200 bg-white'>
+          <div className='flex min-h-[76px] flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3'>
+            {periodPicker}
+            <p role='status' className='text-sm text-slate-600'>Загружаем начисления…</p>
+          </div>
+          <div aria-hidden='true' className='m-4 h-10 rounded-lg bg-slate-50' />
+        </section>}
         {showAccrualOverview && <PayrollOverviewPreview
           layoutReview={layoutReview}
           mobileSummaryAbove={showMobileAccrualSummary}
@@ -6507,7 +6541,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
             const response = await fetch(`/api/admin/payroll/daily-control?year=${year}&month=${month}&view=full`, { cache: 'no-store' });
             const body = await response.json() as DailyControlResponse;
             if (!response.ok || !body.ok || body.period.periodKey !== selectedPayrollPeriodKey || !Array.isArray(body.sales.rows)) throw new Error('Правила сохранены. Не удалось обновить расчёт: перезагрузите страницу перед утверждением.');
-            handleOneCShadowDataChange(body, { isStale: oneCShadowSourceIsStale });
+            handleOneCShadowDataChange(body, { isStale: oneCShadowSourceIsStale, completedPeriod: body.period.periodKey });
             setReviewSourceReplacement(body);
             const sourceRows: SalesRow[] = body.sales.rows.map(row => ({ ...row, registrar: '', registrars: [], profitability: row.revenue ? row.grossProfit / row.revenue * 100 : 0 }));
             if (partialError) throw partialError;
@@ -6570,7 +6604,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
           </fieldset>}
           <div className='mt-4 flex flex-wrap gap-3'><button type='button' disabled={isSavingPayroll || automaticDraft.sourceSummary.periodKey !== selectedPayrollPeriodKey || payrollApprovalReview(automaticDraft.sourceSummary, automaticDraft.totals.reviewCount, approvalAccepted, approvalComment).pending.length > 0} onClick={() => void confirmAutomaticSave(true)} className='min-h-11 rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50'>{isSavingPayroll ? 'Сохраняю…' : correctingPayroll ? 'Сохранить новую финальную' : 'Сохранить финальную ведомость'}</button><button type='button' disabled={isSavingPayroll || automaticDraft.sourceSummary.periodKey !== selectedPayrollPeriodKey} onClick={() => void confirmAutomaticSave()} className='min-h-11 rounded-lg border px-4 py-2 font-semibold disabled:opacity-50'>{isSavingPayroll ? 'Сохраняю…' : 'Сохранить черновик'}</button><button type='button' disabled={isSavingPayroll} onClick={() => setAutomaticDraft(null)} className='min-h-11 rounded-lg border px-4 py-2'>Отмена</button></div>
         </section>}
-        {(!visualPreview || !oneCShadowCalculation) && !workspaceFinalRun && (
+        {(!visualPreview || !oneCShadowCalculation) && !workspaceFinalRun && !(layoutReview && awaitingAccruals) && (
         <Card className='min-w-0 w-full max-w-full overflow-hidden border border-slate-200 bg-white p-0'>
           <div className='flex flex-col gap-3 border-b border-slate-100 px-4 py-4 sm:flex-row sm:items-start sm:justify-between'>
             <div className='flex min-w-0 items-start gap-3'>
@@ -6608,7 +6642,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
             {isOneCShadowBaselineLoading && <p className='text-sm font-medium text-slate-500'>Открываю финальный расчёт для сопоставления…</p>}
             {!isOneCShadowBaselineLoading && oneCShadowBaselineError && <p role='alert' className='rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950'>{oneCShadowBaselineError}</p>}
             {!isSelectedPayrollPeriodAvailable && <p className='rounded-xl bg-slate-50 p-3 text-sm text-slate-600'>За будущий месяц данных ещё нет.</p>}
-            {!isOneCShadowBaselineLoading && !oneCShadowCalculation && !oneCShadowBaselineError && (currentFinalRun || isSelectedPayrollPeriodAvailable) && (
+            {!isOneCShadowBaselineLoading && !oneCShadowCalculation && !oneCShadowBaselineError && !(layoutReview && awaitingAccruals) && (currentFinalRun || isSelectedPayrollPeriodAvailable) && (
               isSelectedPayrollPeriodAvailable && !currentFinalRun ? (
                 <div className='rounded-xl border border-[#cfdbea] bg-[#f4f7fb] px-4 py-3 text-sm text-[#263b5c]'>
                   <p className='font-extrabold'>Расчёт за {months[Number(month)].toLowerCase()} пока недоступен</p>
