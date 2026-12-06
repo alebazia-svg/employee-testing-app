@@ -6370,7 +6370,6 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     <PayrollRetailPromo snapshot={promoSnapshot} bonusInPayroll={Boolean(promoSource?.retailPromo)} pending={pendingPromo}
       liveSales={livePromo?.employees} salesThrough={livePromo?.salesThrough} receiptPreview={livePromo?.receiptPreview}
       checkedAt={livePromo && `${formatPayrollSourceTimestamp(livePromo.checkedAt, 'Europe/Moscow')} МСК`}
-      compactOnMobile={layoutReview}
       loading={currentCampaign && !livePromo && livePromoStatus === 'loading'}
       refreshing={currentCampaign && Boolean(livePromo) && livePromoStatus === 'loading'}
       salesUnavailable={currentCampaign && livePromoStatus === 'unavailable'}

@@ -196,9 +196,14 @@ function adminPromoCheckpointKey(periodKey: string) {
   return { periodKey, kind: adminVerifiedPromoSourceKind, dateFrom: `${periodKey}-01`, dateTo: `${periodKey}-01` };
 }
 
-async function rememberAdminPromoSource(response: ControlResponse, promo: RetailPromoSnapshot | undefined, rules: PayrollSalesClassificationRule[]) {
-  if (response.period.periodKey !== retailPromoPeriod || response.snapshot.kind !== 'DAILY' || !response.readyForControl
-    || !response.close.ready || response.sales.summary.costCalculationPendingRows || (!promo && response.period.verifiedThrough >= retailPromo.from)) return;
+async function rememberAdminPromoSource(
+  response: ControlResponse,
+  promo: RetailPromoSnapshot | undefined,
+  rules: PayrollSalesClassificationRule[],
+  compact = buildCompactControlResponse(response, rules),
+) {
+  if (response.period.periodKey !== retailPromoPeriod || response.snapshot.kind !== 'DAILY'
+    || !response.close.ready || compact.sales.payroll.costPendingRows || (!promo && response.period.verifiedThrough >= retailPromo.from)) return;
   const key = adminPromoCheckpointKey(response.period.periodKey);
   const updatedAt = new Date(response.snapshot.storedAt);
   const contentHash = createHash('sha256').update(JSON.stringify([response.salesFingerprint, getRetailPromoRulesFingerprint(rules), promo])).digest('hex');
@@ -206,7 +211,7 @@ async function rememberAdminPromoSource(response: ControlResponse, promo: Retail
     where: { periodKey_kind_dateFrom_dateTo: key }, select: { contentHash: true, sourceCheckedAt: true },
   });
   if (current?.contentHash === contentHash || current && current.sourceCheckedAt > updatedAt) return;
-  const payload = JSON.parse(JSON.stringify({ response, compact: buildCompactControlResponse(response, rules), promo })) as Prisma.InputJsonValue;
+  const payload = JSON.parse(JSON.stringify({ response, compact, promo })) as Prisma.InputJsonValue;
   const data = { contentHash, sourceCheckedAt: updatedAt, payload };
   if (current) {
     await prisma.payrollOneCControlSnapshot.updateMany({ where: { ...key, contentHash: current.contentHash }, data });
@@ -230,19 +235,36 @@ async function earlierAdminPromoSource(response: ControlResponse, request: Reque
   const proof = await readEarlierRetailPromo(prisma, period.periodKey, rows, rules);
   const earlierThrough = proof?.verifiedThrough ?? retailPromo.from;
   const earlier = rows.filter(row => proof ? row.dateTo <= earlierThrough : row.dateTo < earlierThrough);
-  if (validSaved && (earlier.at(-1)?.dateTo ?? '') <= saved.period.verifiedThrough) {
+  const earlierDate = earlier.at(-1)?.dateTo;
+  if ((!validSaved || (earlierDate ?? '') > saved.period.verifiedThrough) && earlierDate) {
+    const days = listDates(period.dateFrom, earlierDate);
+    if (days.length === earlier.length && earlier.every((row, i) => row.dateFrom === days[i] && row.dateTo === days[i]
+      && isPayrollOneCControlSlice(row.payload) && row.payload.close.ready)) {
+      try {
+        const previous = buildControlResponse(period, earlier, supplierRules, { servedFrom: 'stored' });
+        const compact = buildCompactControlResponse(previous, rules);
+        if (previous.close.ready && !compact.sales.payroll.costPendingRows) {
+          // Keep the display snapshot, including its review issues. Approval still requires a fresh ready source.
+          if (proof || previous.readyForControl) {
+            await rememberAdminPromoSource(previous, proof ?? undefined, rules, compact).catch(error => {
+              console.error('Failed to retain verified ADMIN payroll for campaign', error instanceof Error ? error.name : 'unknown');
+            });
+          }
+          return { calculation: { ...(isFullView(request) ? previous : compact), ...(proof ? { retailPromo: proof } : {}) }, proof };
+        }
+      } catch (error) {
+        console.error('Failed to rebuild verified ADMIN payroll for campaign', error instanceof Error ? error.name : 'unknown');
+      }
+    }
+  }
+  // A new campaign proof can exist before a matching payroll calculation is usable.
+  if (validSaved) {
     const full = asStoredResponse(saved);
     const previous = isFullView(request) ? full : Array.isArray(value?.compact?.sales.payroll?.managerSummaries)
       ? { ...full, sales: value.compact.sales } : buildCompactControlResponse(full, rules);
     return { calculation: { ...previous, ...(value?.promo ? { retailPromo: value.promo } : {}) }, proof };
   }
-  if (!earlier.length) return { calculation: null, proof };
-  const days = listDates(period.dateFrom, earlier.at(-1)!.dateTo);
-  if (days.length !== earlier.length || earlier.some((row, i) => row.dateFrom !== days[i] || row.dateTo !== days[i]
-    || !isPayrollOneCControlSlice(row.payload) || !row.payload.close.ready)) return { calculation: null, proof };
-  const previous = buildControlResponse(period, earlier, supplierRules, { servedFrom: 'stored' });
-  if (previous.sales.summary.costCalculationPendingRows || !previous.close.ready) return { calculation: null, proof };
-  return { calculation: { ...(isFullView(request) ? previous : buildCompactControlResponse(previous, rules)), ...(proof ? { retailPromo: proof } : {}) }, proof };
+  return { calculation: null, proof };
 }
 
 async function presentControlResponse(
@@ -254,7 +276,8 @@ async function presentControlResponse(
 ) {
   const employeeName = getEmployeeView(request);
   if (employeeName) return buildEmployeeControlResponse(response, employeeName);
-  const projected = isFullView(request) ? response : buildCompactControlResponse(response, classificationRules);
+  const compact = buildCompactControlResponse(response, classificationRules);
+  const projected = isFullView(request) ? response : compact;
   const promoScope = {
     periodKey: response.period.periodKey, verifiedThrough: response.period.verifiedThrough, salesFingerprint: response.salesFingerprint,
   };
@@ -304,9 +327,12 @@ async function presentControlResponse(
     };
   }
   const promo = promoState?.state === 'ready' ? promoState.snapshot : undefined;
-  await rememberAdminPromoSource(response, promo, classificationRules).catch(error => {
-    console.error('Failed to retain verified ADMIN payroll for campaign', error instanceof Error ? error.name : 'unknown');
-  });
+  // A verified campaign can be displayed while unrelated payroll checks still prevent approval.
+  if (promo || response.readyForControl) {
+    await rememberAdminPromoSource(response, promo, classificationRules, compact).catch(error => {
+      console.error('Failed to retain verified ADMIN payroll for campaign', error instanceof Error ? error.name : 'unknown');
+    });
+  }
   return promo ? { ...projected, retailPromo: promo } : projected;
 }
 
