@@ -1,7 +1,9 @@
 import { retailPromo, type VerifiedRetailPromoPayroll } from './payroll-retail-promo';
+import { isRetailPromoProduct, retailPromoUnitBonus } from './payroll-retail-promo-breakdown';
 
 export const retailPromoPeriod = retailPromo.from.slice(0, 7);
-export const retailPromoSnapshotKind = 'RETAIL_PROMO';
+export const legacyRetailPromoSnapshotKind = 'RETAIL_PROMO';
+export const retailPromoSnapshotKind = 'RETAIL_PROMO_V2';
 export const retailPromoSnapshotVersion = 1;
 
 type Result = VerifiedRetailPromoPayroll['result'];
@@ -43,10 +45,10 @@ export function readRetailPromoSnapshot(value: unknown, scope: RetailPromoSnapsh
   const validPosting = (posting: Result['sales'][number]) => posting && typeof posting.key === 'string' && posting.key.length > 0
     && !keys.has(posting.key) && typeof posting.document === 'string' && posting.document.length > 0
     && employees.has(posting.employee) && validDate(posting.date) && posting.date <= scope.verifiedThrough
-    && (posting.product === 'supglass' || posting.product === 'samsung60') && typeof posting.productRef === 'string' && posting.productRef
+    && isRetailPromoProduct(posting.product) && typeof posting.productRef === 'string' && posting.productRef
     && (posting.product !== 'samsung60' || posting.productRef === retailPromo.samsungRef)
     && typeof posting.characteristicRef === 'string' && Number.isSafeInteger(posting.quantity)
-    && Number.isFinite(posting.revenue) && posting.bonus === posting.quantity * (posting.product === 'supglass' ? 100 : 500);
+    && Number.isFinite(posting.revenue) && posting.bonus === posting.quantity * retailPromoUnitBonus[posting.product];
 
   for (const posting of snapshot.result.sales) {
     if (!validPosting(posting) || posting.date < retailPromo.from || posting.date > retailPromo.through

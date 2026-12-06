@@ -36,6 +36,18 @@ test('saved proof uses the same monthly classifier without moving out-of-window 
   assert.equal(prepareRetailPromoSnapshot(scope, result, [facts[0], facts[2]], monthlyRows, []), null);
 });
 
+test('a Supglass lens carries its fixed bonus and the exact accessory basis through the closed proof', () => {
+  const lens = { ...glass, productRef: 'supglass-lens', productCode: 'OF-00077216',
+    productName: 'Защитные линзы iPhone 17 Pro / 17 Pro Max на камеру ТРФТ Supglass Sg-31 серебристый' };
+  const result = calculateRetailPromo([lens], scope.verifiedThrough);
+  const snapshot = prepareRetailPromoSnapshot(scope, result, [lens], buildPayrollOneCPreview([lens]).rows, []);
+  assert.ok(snapshot);
+  assert.equal(snapshot.result.sales[0]?.product, 'supglassLens');
+  assert.equal(snapshot.result.sales[0]?.bonus, 100);
+  assert.equal(snapshot.accessory[0]?.amount, lens.revenue);
+  assert.deepEqual(readRetailPromoSnapshot(JSON.parse(JSON.stringify(snapshot)), scope), snapshot);
+});
+
 test('a changed source, classification rule, cutoff or corrupted posting invalidates the shared snapshot', () => {
   const result = calculateRetailPromo(facts, scope.verifiedThrough);
   const snapshot = prepareRetailPromoSnapshot(scope, result, facts, monthlyRows, []);

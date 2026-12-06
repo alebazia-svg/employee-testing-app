@@ -28,7 +28,7 @@ export function retailPromoSalesSummary(
   live: readonly RetailPromoLiveSalesPosting[],
   bookedThrough = '',
 ) {
-  const totals = { supglass: 0, samsung60: 0, units: 0, revenue: 0 };
+  const totals = { supglass: 0, supglassLens: 0, samsung60: 0, units: 0, revenue: 0 };
   for (const row of [...booked, ...live.filter(row => row.postedDay > bookedThrough)]) {
     // The sales figures are gross. Returns still reduce the separate bonus.
     if (row.quantity <= 0) continue;

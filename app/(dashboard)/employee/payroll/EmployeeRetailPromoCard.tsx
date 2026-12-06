@@ -115,7 +115,7 @@ export function EmployeeRetailPromoCard({ participant, month, booked, total, fin
       </div>
       <dl className='mt-0.5 space-y-0.5 text-[13px] text-[#514941]'>
         {(['supglass', 'samsung60'] as const).map(product => <div key={product} className='flex justify-between gap-2'>
-          <dt>{retailPromoProductLabels[product]}</dt>
+          <dt>{product === 'supglass' ? 'Стёкла и линзы Supglass' : retailPromoProductLabels[product]}</dt>
           <dd className='shrink-0 tabular-nums'>{money.format(retailPromoUnitBonus[product])} ₽ за шт.</dd>
         </div>)}
       </dl>

@@ -3,13 +3,15 @@ import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { moscowDateKey, parseOneCDateTime } from './one-c-date';
 import { retailPromo } from './payroll-retail-promo';
+import { isRetailPromoProduct } from './payroll-retail-promo-breakdown';
 import { retailPromoPeriod } from './payroll-retail-promo-snapshot';
 import type { RetailPromoLivePosting } from './payroll-retail-promo-live-view';
 import { prisma } from './prisma';
 
 const version = 1;
 const names = Object.values(retailPromo.employees);
-const slot = { periodKey: retailPromoPeriod, kind: 'RETAIL_PROMO_LIVE', dateFrom: retailPromo.from, dateTo: retailPromo.from };
+const legacySlot = { periodKey: retailPromoPeriod, kind: 'RETAIL_PROMO_LIVE', dateFrom: retailPromo.from, dateTo: retailPromo.from };
+const slot = { ...legacySlot, kind: 'RETAIL_PROMO_LIVE_V2' };
 
 type Checkpoint = { employees: Record<string, RetailPromoLivePosting[]>; checkedAt: string };
 
@@ -21,7 +23,7 @@ function isPromoDay(value: unknown, through: string): value is string {
 function isPosting(value: unknown, through: string): value is RetailPromoLivePosting {
   if (!value || typeof value !== 'object') return false;
   const row = value as Partial<RetailPromoLivePosting>;
-  if ((row.product !== 'supglass' && row.product !== 'samsung60') || !isPromoDay(row.postedDay, through)
+  if (!isRetailPromoProduct(row.product) || !isPromoDay(row.postedDay, through)
     || typeof row.quantity !== 'number' || !Number.isSafeInteger(row.quantity) || row.quantity === 0) return false;
   return row.quantity > 0 ? row.originalPostedDay === undefined : isPromoDay(row.originalPostedDay, row.postedDay);
 }
@@ -46,8 +48,9 @@ export async function saveRetailPromoLiveCheckpoint(value: Checkpoint, sourceChe
 }
 
 export async function readRetailPromoLiveCheckpoint(now: Date) {
-  const stored = await prisma.payrollOneCControlSnapshot.findUnique({
-    where: { periodKey_kind_dateFrom_dateTo: slot },
+  const stored = await prisma.payrollOneCControlSnapshot.findFirst({
+    where: { ...slot, kind: { in: [slot.kind, legacySlot.kind] } },
+    orderBy: { kind: 'desc' },
     select: { payload: true, payloadVersion: true, sourceCheckedAt: true },
   });
   if (!stored || stored.payloadVersion !== version || !stored.payload || typeof stored.payload !== 'object') return null;
