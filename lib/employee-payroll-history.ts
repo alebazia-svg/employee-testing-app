@@ -10,9 +10,10 @@ import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, FIRST_PLANNED_PERIOD
 import { paymentCardSummary, payrollPlanSource } from './payroll-payment-summary';
 import type { ArchivedPayrollRow, PayrollSettlementEvidence } from './payroll-settlement-archive';
 import { readZalinaAgreement, ZALINA_AGREEMENT_NAME } from './payroll-zalina-agreement';
-import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, isApprovedFilmRecipientPair, isConfirmedFilmLegacyRecipient,
-  isFilmPersonalName, roundFilmNovemberAdvanceMinor } from './payroll-trainee';
+import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_PERSONAL_RECIPIENT_REF, FILM_TRAINEE_NAME, isApprovedFilmRecipientPair,
+  isConfirmedFilmLegacyRecipient, isFilmPersonalName, isTimurEarlyNovemberAdvance, roundFilmNovemberAdvanceMinor, timurNovemberAdvanceSplit } from './payroll-trainee';
 import { resolveTimurNovemberPosting, timurNovemberPostedDebt } from './payroll-timur-settlement';
+import { payrollSettlementDetail, verifiedPostedPayrollRemainingMinor } from './payroll-settlement-tolerance';
 
 // Legacy FINAL rows lack userId. An explicit, unique ADMIN payrollName owns a
 // named person's history; shared/reused trainee labels never grant access.
@@ -71,6 +72,7 @@ function earlierPayrollCreditMinor(period: string, name: string, ref: string, ca
 }
 
 export type PersonalSettlement = { accrued: number; paid: number | null; remaining: number | null;
+  reconciledAccrued?: number;
   paymentBasis?: 'statement'; creditedFromEarlier?: number; creditedToNextMonth?: number; confirmedAdvanceDebt?: number;
   remainingAdvanceDebt?: number; sourceFallback?: boolean; checkedAt?: string };
 
@@ -143,33 +145,68 @@ function samePersonalPayrollName(value: string, name: string) {
 
 /** Project just the authenticated employee's cash figures from the ADMIN calculation. */
 export function projectPersonalPayrollStatement(evidence: PayrollSettlementEvidence, approved: ApprovedDebtPlan,
-  names: string[], accrued: number, archivedRows?: ArchivedPayrollRow[]): PersonalSettlement | null {
+  names: string[], accrued: number, archivedRows?: ArchivedPayrollRow[], settlementRulesEnabled = false): PersonalSettlement | null {
   const { name } = approved;
   const { cash, ledger, balance, periodKey: period, previousMonth } = evidence;
-  if (!ledger || period < FIRST_PLANNED_PERIOD || name === FILM_TRAINEE_NAME || names.filter(candidate => candidate === name).length !== 1) return null;
+  const timurNovember = name === FILM_TRAINEE_NAME && period === FILM_PERSONAL_FROM && settlementRulesEnabled;
+  if (!ledger || period < FIRST_PLANNED_PERIOD || name === FILM_TRAINEE_NAME && !timurNovember
+    || names.filter(candidate => candidate === name).length !== 1) return null;
   const priorIdentities = previousMonth ? [...previousMonth.ledger.employees, ...previousMonth.cash.documents] : [];
   const refs = resolvePayrollSettlementIdentities(name, names, period, cash, balance, ledger.employees, priorIdentities);
   const identities = [...ledger.employees, ...cash.documents, ...balance.rows, ...priorIdentities];
   // 1C still records the verified fixed-salary recipient under her first name.
   const confirmedTatyana = name === 'Даудова Татьяна' && refs?.[0] === 'b1f3de63-a3cd-11e9-b160-0025901e48ee';
-  if (refs?.length !== 1 || identities.some(row => row.employeeRef.toLowerCase() === refs[0]
-    && ((!samePersonalPayrollName(row.employeeName, name) && !(confirmedTatyana && row.employeeName.trim() === 'Татьяна'))
-      || ('identityConfirmed' in row && !row.identityConfirmed)))) return null;
+  if (!refs?.length || !timurNovember && refs.length !== 1 || identities.some(row => {
+    const ref = row.employeeRef.toLowerCase();
+    if (!refs.includes(ref)) return false;
+    const matches = timurNovember ? isConfirmedFilmLegacyRecipient(row) || ref === FILM_PERSONAL_RECIPIENT_REF && isFilmPersonalName(row.employeeName)
+      : samePersonalPayrollName(row.employeeName, name) || confirmedTatyana && row.employeeName.trim() === 'Татьяна';
+    return !matches || ('identityConfirmed' in row && !row.identityConfirmed);
+  })) return null;
 
-  const debt = confirmedAdvanceDebt(period, refs[0], cash, ledger, approved);
+  const debt = timurNovember ? 0 : confirmedAdvanceDebt(period, refs[0], cash, ledger, approved);
   if (debt > 0) return { accrued, paid: null, remaining: null, confirmedAdvanceDebt: debt };
+  let archived: PersonalSettlement | null = null;
   if (archivedRows) {
     const rows = archivedRows.filter(row => row.name === name);
     const row = rows[0];
     if (rows.length !== 1 || !Number.isSafeInteger(row.paidMinor) || row.paidMinor < 0 || row.remainingMinor !== 0) return null;
-    return { accrued, paid: row.paidMinor / 100, remaining: 0, paymentBasis: 'statement' };
+    archived = { accrued, paid: row.paidMinor / 100, remaining: 0, paymentBasis: 'statement' };
   }
+  const possibleSalaryCorrection = settlementRulesEnabled && period === '2026-11' && name === 'Атабиева Марианна';
+  if (archived && !timurNovember && !possibleSalaryCorrection) return archived;
   const planInput = { ...approved, approvedAccrual: true };
   const summary = paymentCardSummary(evidence, name, names, planInput);
-  if (!summary || summary.unassigned || summary.reconciliationIssue || (!summary.monthly && !summary.reconciliationComplete)) return null;
+  if (!summary || summary.unassigned || summary.reconciliationIssue || (!summary.monthly && !summary.reconciliationComplete)) {
+    return timurNovember ? null : archived;
+  }
   const plan = buildEmployeePaymentPlan({ ...planInput, ...payrollPlanSource(summary) }, period, evidence.agreement ?? null, cash.dateTo);
-  const remaining = monthlyPayrollRemainingMinor(plan);
-  return remaining === null ? null : { accrued, paid: summary.periodPaid, remaining: remaining / 100, paymentBasis: 'statement' };
+  const detail = settlementRulesEnabled ? payrollSettlementDetail(planInput, summary, plan, period) : null;
+  const settledRemaining = verifiedPostedPayrollRemainingMinor(detail, summary.priorCreditMinor);
+  if (timurNovember) {
+    let decemberCredit = 0;
+    for (const document of summary.documents) {
+      const split = timurNovemberAdvanceSplit(document);
+      const assignment = summary.assignments.get(document.key);
+      if (split && assignment?.period === period && assignment.allocatedAmount === split.november) {
+        decemberCredit = split.december;
+        break;
+      }
+    }
+    const earlierAdvance = summary.documents.some(document =>
+      isTimurEarlyNovemberAdvance(document) && summary.assignments.get(document.key)?.period === period
+      && summary.assignments.get(document.key)?.advance === document.amount);
+    if (!detail || settledRemaining !== 0 || detail.paidMinor !== detail.postedMinor || !decemberCredit || !earlierAdvance
+      || archived && archived.paid !== summary.periodPaid) return null;
+    return { accrued, reconciledAccrued: detail.postedMinor / 100, paid: summary.periodPaid, remaining: 0,
+      paymentBasis: 'statement', creditedToNextMonth: decemberCredit };
+  }
+  const reconciledAccrued = detail?.savedApprovedMinor !== undefined && settledRemaining === 0
+    && (!archived || archived.paid === summary.periodPaid) ? detail.approvedMinor / 100 : undefined;
+  if (archived) return { ...archived, ...(reconciledAccrued !== undefined ? { reconciledAccrued } : {}) };
+  const remaining = settledRemaining ?? monthlyPayrollRemainingMinor(plan);
+  return remaining === null ? null : { accrued, ...(reconciledAccrued !== undefined ? { reconciledAccrued } : {}),
+    paid: summary.periodPaid, remaining: remaining / 100, paymentBasis: 'statement' };
 }
 
 export function projectPersonalSettlement(period: string, name: string, cash: PayrollCashRead, ledger: PayrollLedgerRead,

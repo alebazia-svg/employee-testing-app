@@ -65,3 +65,27 @@ test('the real payment component shows both October documents without an unassig
  assert.match(html,/7\s500/);assert.match(html,/16\s500/);
  assert.doesNotMatch(html,/Уточнить месяц выплаты|Не удалось однозначно сопоставить|пока не подтверждены документами/);
 });
+
+test('the matched October carryover does not block the fully posted November salary', () => {
+ const old = cash.documents[1];
+ const documents = [old,
+   {...old,key:'advance:1',documentNumber:'00OF-002109',documentDate:'2026-11-16',amount:24000,comment:'аванс 11.2026',advancePeriod:'2026-11'},
+   {...old,key:'remainder:1',documentNumber:'00OF-002236',documentDate:'2026-12-01',amount:30000},
+ ];
+ const movements = [
+   {...accrual,key:'85cfa7fa-e199-11f1-95c1-002590803daf:7',date:'2026-11-16',comment:'Проценты за окт'},
+   {...accrual,key:'posted-dec:1',date:'2026-12-01',amountMinor:3000000,comment:'выплата на 1е число'},
+   ...documents.map(d=>({...accrual,key:d.key.replace(/:[0-9]+$/, ':3'),date:d.documentDate,amountMinor:Math.round(d.amount*100),
+     sign:1,kind:'cash_expense',comment:''})),
+ ];
+ const november={periodKey:'2026-11',cash:{...cash,dateFrom:'2026-11-01',dateTo:'2026-12-04',documents},
+   balance:{...balance,asOf:'2026-12-04'},ledger:{...ledger,dateFrom:'2026-11-01',dateTo:'2026-12-04',
+     allocationEvidence:{opening:[{employeeRef:ref,organizationRef:accrual.organizationRef,signedMinor:-1650000}],movements}}};
+ const summary=paymentCardSummary(november,employee,names);
+ assert.equal(summary?.reconciliationComplete,true);
+ assert.equal(summary?.accruedInOneC,54000);
+ assert.equal(summary?.periodPaid,54000);
+ assert.equal(summary?.advances,24000);
+ const changed={...november,cash:{...november.cash,documents:[{...old,documentNumber:'changed'},...documents.slice(1)]}};
+ assert.equal(paymentCardSummary(changed,employee,names)?.reconciliationComplete,false);
+});

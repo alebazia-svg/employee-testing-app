@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePayrollLedgerResponse, payrollPostedAccrual } from '../lib/payroll-one-c-ledger';
+import { isFullSalaryLedgerPosting, parsePayrollLedgerResponse, payrollPostedAccrual, payrollLedgerAccrualPeriod, payrollPostedComponents, payrollPostedFirstPayout, payrollPostedMuhamedNovember } from '../lib/payroll-one-c-ledger';
 const row = {organization_ref:'org', employee_ref:'person', employee_name:'Сотрудник'};
 const fixture = () => ({ok:true, complete:true, mode:'read-only',write_operations:false,contract_version:'payroll-ledger-v1',
   source:'РегистрНакопления.ПрочиеАктивыПассивы',article:'Заработная плата',payroll_month_assignment:'not_inferred',
@@ -43,4 +43,38 @@ test('owner-confirmed August premiums never inflate September; changed facts nee
    assert.equal(payrollPostedAccrual(ledger,ref,'2026-09'),null);
   }
  }
+});
+
+
+test('the confirmed Muhamed November advance posting does not duplicate October', () => {
+  const row = { employeeRef: 'e046e927-d449-11f1-95c1-002590803daf', organizationRef: '1c2d6c5c-251f-11ec-ac9f-0025901e48ee',
+    key: '85cfa7fa-e199-11f1-95c2-002590803daf:7', date: '2026-11-16', sign: -1, amountMinor: 2400000,
+    kind: 'asset_liability_movement', comment: 'Проценты за окт' };
+  const confirmed = { ...row, key: '85cfa7fa-e199-11f1-95c1-002590803daf:7' };
+  assert.equal(payrollLedgerAccrualPeriod(confirmed), '2026-11');
+  assert.equal(payrollLedgerAccrualPeriod(row), '2026-10');
+  assert.equal(payrollLedgerAccrualPeriod({ ...confirmed, amountMinor: 2500000 }), '2026-10');
+  const remainder = { ...confirmed, key: 'bebd4408-ed7b-11f1-95c2-002590803daf:5', date: '2026-12-01', amountMinor: 3000000, comment: 'ноябрь' };
+  const ledger = { ...parse(fixture()), dateFrom: '2026-11-01', dateTo: '2026-12-01', allocationEvidence: { opening: [], movements: [confirmed, remainder] } };
+  assert.equal(payrollPostedFirstPayout(ledger, [confirmed.employeeRef], '2026-11').amount, 30000);
+  assert.equal(payrollPostedMuhamedNovember(ledger), 54000);
+});
+
+test('the same November document has full salaries and workdays that require a second posting', () => {
+  const movement = { organizationRef: '1c2d6c5c-251f-11ec-ac9f-0025901e48ee', date: '2026-12-01', sign: -1,
+    kind: 'asset_liability_movement', comment: 'ноябрь\n\n' };
+  const marat = { ...movement, employeeRef: '830a355a-aeab-11df-8fe6-00241d5a8bc3', key: 'bebd4408-ed7b-11f1-95c2-002590803daf:4', amountMinor: 1000000 };
+  const zalina = { ...movement, employeeRef: '55161477-dada-11ea-971d-0025901e48ee', key: 'bebd4408-ed7b-11f1-95c2-002590803daf:7', amountMinor: 1050000 };
+  const commissions = { ...zalina, key: 'second:1', date: '2026-12-16', amountMinor: 10650000, comment: 'Проценты за ноябрь' };
+  const ledger = { ...parse(fixture()), dateFrom: '2026-11-01', dateTo: '2026-12-17', allocationEvidence: { opening: [], movements: [marat, zalina] } };
+  assert.equal(payrollPostedAccrual(ledger, marat.employeeRef, '2026-11'), 10000);
+  assert.equal(payrollPostedAccrual(ledger, marat.employeeRef, '2026-10'), null);
+  assert.equal(isFullSalaryLedgerPosting(marat), true);
+  assert.equal(isFullSalaryLedgerPosting(zalina), false);
+  assert.deepEqual(payrollPostedComponents(ledger, [zalina.employeeRef], '2026-11')?.single, { kind: 'workdays', date: movement.date, amountMinor: 1050000 });
+  ledger.allocationEvidence.movements.push(commissions);
+  assert.equal(payrollPostedComponents(ledger, [zalina.employeeRef], '2026-11')?.amountMinor, 11700000);
+  for (const change of [{ amountMinor: 1000100 }, { employeeRef: zalina.employeeRef }, { date: '2026-12-02' }, { sign: 1 }, { key: 'other:4' }]) {
+    assert.equal(payrollLedgerAccrualPeriod({ ...marat, ...change }), null);
+  }
 });

@@ -28,9 +28,20 @@ export async function getPayrollOneCCashPayments(dateFrom: string, dateTo: strin
 }
 
 export async function getPayrollOneCAdvances(periodKey: string, dateFrom: string, dateTo: string, infer = false) {
-  const result = await requestOneC('/payroll-cash-payments', new URLSearchParams({ date_from: dateFrom, date_to: dateTo, limit: '5000' }));
-  if (!result.ok) throw new Error(result.error || 'Не удалось проверить авансы в 1С.');
+  const timurCarry = periodKey === '2026-11' ? { date: '2026-10-25', key: '257197e1-e204-11f1-95c1-002590803daf:1' }
+    : periodKey === '2026-12' ? { date: '2026-11-11', key: 'ac3af8cd-ddcf-11f1-95c1-002590803daf:1' } : null;
+  const [result, carry] = await Promise.all([
+    requestOneC('/payroll-cash-payments', new URLSearchParams({ date_from: dateFrom, date_to: dateTo, limit: '5000' })),
+    timurCarry && timurCarry.date < dateFrom
+      ? requestOneC('/payroll-cash-payments', new URLSearchParams({ date_from: timurCarry.date, date_to: timurCarry.date, limit: '5000' }))
+      : null,
+  ]);
+  if (!result.ok || carry && !carry.ok) throw new Error('Не удалось проверить авансы в 1С.');
   const read = parsePayrollAdvanceResponse(result.data, { periodKey, dateFrom, dateTo, checkedAt: result.checkedAt });
+  if (carry && timurCarry) {
+    const earlier = parsePayrollAdvanceResponse(carry.data, { periodKey, dateFrom: timurCarry.date, dateTo: timurCarry.date, checkedAt: carry.checkedAt });
+    read.documents.push(...earlier.documents.filter(row => row.key === timurCarry.key));
+  }
   if (!infer || periodKey < FIRST_INFERRED_PAYROLL_PERIOD) return read;
   const cash = parsePayrollCashResponse(result.data, dateFrom, dateTo, result.checkedAt);
   const nameFor = (document: typeof cash.documents[number]) => document.employeeName.trim().toLowerCase() === 'татьяна'

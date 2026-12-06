@@ -1,4 +1,5 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { ChevronDown } from 'lucide-react';
 
 const money = (minor: number) => new Intl.NumberFormat('ru-RU', {
   style: 'currency', currency: 'RUB', minimumFractionDigits: minor % 100 ? 2 : 0,
@@ -10,6 +11,7 @@ export type UpcomingPaymentRow = {
   basis: string;
   overpaid?: number;
   paidAmount?: number;
+  settled?: boolean;
   fromOneC?: boolean;
   byAgreement?: boolean;
   forecast?: boolean;
@@ -19,6 +21,7 @@ export type UpcomingPaymentRow = {
 
 type PaymentDate = { label: string; past?: boolean; next?: boolean; separateSchedule?: boolean; caption?: string; wide?: boolean; totalLabel?: string; issued?: number; rows: UpcomingPaymentRow[] };
 type EmployeeLink = Pick<UpcomingPaymentRow, 'name' | 'onOpen'> & { note?: string };
+export type PayrollReconciliationPanel = { content: ReactNode; notice?: string };
 
 function MonthlyPaymentTable({ dates, employees, toDate }: { dates: PaymentDate[]; employees: EmployeeLink[]; toDate?: boolean }) {
   const perDate = dates.map(date => new Map(date.rows.map(row => [row.name, row])));
@@ -47,8 +50,8 @@ function MonthlyPaymentTable({ dates, employees, toDate }: { dates: PaymentDate[
           {entries.map((row, i) => <td key={dates[i].label} className="px-3 py-1.5 text-right tabular-nums" title={row?.amount === null ? undefined : row?.basis || undefined}>
             {!row ? <span className="sr-only">Нет выплаты по графику</span>
               : row.amount === null ? <span aria-label="Сумма недоступна" className="text-slate-500">—</span>
-                : <>{row.amount > 0 || row.forecast
-                    ? <strong className={dates[i].past ? "whitespace-nowrap text-amber-900" : "whitespace-nowrap"}>{money(row.amount)}</strong>
+                : <>{row.amount > 0 || row.forecast || row.settled
+                    ? <strong className={dates[i].past && !row.settled ? "whitespace-nowrap text-amber-900" : "whitespace-nowrap"}>{money(row.amount)}</strong>
                     : row.paidAmount === undefined && !row.overpaid && !row.scheduledSalary && <span className="sr-only">Нет суммы к выдаче</span>}
                   {row.paidAmount !== undefined && <span className="block text-xs text-slate-600">Выдано {money(row.paidAmount)}</span>}
                   {row.overpaid !== undefined && row.overpaid > 0 && <span className="inline-block whitespace-nowrap text-xs font-medium text-amber-900">Сверх расчёта {money(row.overpaid)}</span>}
@@ -81,8 +84,9 @@ function MonthlyPaymentTable({ dates, employees, toDate }: { dates: PaymentDate[
   </div>;
 }
 
-export function PayrollUpcomingPayments({ dates, mainDates, employees, source, message }: {
+export function PayrollUpcomingPayments({ dates, mainDates, employees, source, message, layoutReview, reconciliation }: {
   dates: PaymentDate[];
+  layoutReview?: boolean;
   mainDates?: PaymentDate[];
   employees?: EmployeeLink[];
   source: {
@@ -95,16 +99,44 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
     accrualsOutdated: boolean;
   };
   message?: string;
+  reconciliation?: PayrollReconciliationPanel;
 }) {
+  const next = layoutReview ? mainDates?.find(date => date.next) : undefined;
+  const [reconciliationOpen, setReconciliationOpen] = useState(false);
+  useEffect(() => {
+    if (['#payroll-receipt-review', '#payroll-reconciliation-details'].includes(window.location.hash)) setReconciliationOpen(true);
+  }, []);
   return <section aria-labelledby="upcoming-payments" className="mb-5">
     <div className="mb-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h2 id="upcoming-payments" tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-slate-950">Предстоящие выплаты</h2>
-        <a data-payroll-read-action href="#payroll-actual-payments" className="payroll-payment-jump inline-flex min-h-8 items-center gap-1 text-sm font-semibold text-slate-700">
+        {layoutReview && <a data-payroll-read-action href="#payroll-paid-details"
+          onClick={() => {
+            const details = document.getElementById('payroll-paid-details');
+            if (details instanceof HTMLDetailsElement) details.open = true;
+          }} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-slate-700 no-underline hover:border-slate-300 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500">
+          Фактические выплаты <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+        </a>}
+        {!layoutReview && <a data-payroll-read-action href="#payroll-actual-payments" className="payroll-payment-jump inline-flex min-h-8 items-center gap-1 text-sm font-semibold text-slate-700">
           К фактическим выплатам <span aria-hidden="true">↓</span>
-        </a>
+        </a>}
       </div>
-      <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+      {layoutReview ? <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600" aria-label="Данные плана выплат">
+        <span className={source.accrualsOutdated ? 'font-semibold text-amber-900' : 'font-medium text-slate-700'}>
+          {source.toDate && !source.accrualsOutdated && source.accrualThrough
+            ? `Начислено по ${source.accrualThrough} включительно`
+            : <>{source.status}{source.accrualThrough && !source.approved && ` · по ${source.accrualThrough} включительно`}</>}
+        </span>
+        {reconciliation && !source.sourceUnavailable ? <button data-payroll-read-action type='button'
+          aria-expanded={reconciliationOpen} aria-controls='payroll-reconciliation-panel' onClick={() => setReconciliationOpen(open => !open)}
+          className='inline-flex min-h-9 items-center gap-1 rounded text-sm font-medium text-[#754725] hover:text-[#4c2b17] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2'>
+          Сверка с 1С{source.cashReadLabel ? ` · ${source.cashReadLabel}` : ''}
+          <ChevronDown aria-hidden='true' className={`size-3.5 ${reconciliationOpen ? 'rotate-180' : ''}`} />
+        </button> : <span className={source.sourceUnavailable ? 'text-amber-900' : undefined}>
+          {source.sourceUnavailable ? 'Расходники 1С: сверка недоступна'
+            : source.cashReadLabel ? `Расходники 1С · ${source.cashReadLabel}` : 'Проверяем расходники 1С'}
+        </span>}
+      </div> : <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           {source.toDate && !source.accrualsOutdated && source.accrualThrough ? <>
             <dt className="text-slate-600">Начислено по</dt>
@@ -121,12 +153,42 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
             {source.cashReadLabel ?? (source.sourceUnavailable ? 'Пока не сверены' : 'Проверяются')}
           </dd>
         </div>
-      </dl>
+      </dl>}
+      {reconciliation?.notice && <button data-payroll-read-action type='button'
+        aria-expanded={reconciliationOpen} aria-controls='payroll-reconciliation-panel' onClick={() => setReconciliationOpen(open => !open)}
+        className='mt-1 inline-flex min-h-10 items-center gap-2 rounded-lg bg-amber-50 px-3 text-left text-sm font-semibold text-amber-950 hover:bg-amber-100'>
+        {reconciliation.notice}<ChevronDown aria-hidden='true' className={`size-4 shrink-0 ${reconciliationOpen ? 'rotate-180' : ''}`} />
+      </button>}
+      {reconciliation && <div id='payroll-reconciliation-panel' hidden={!reconciliationOpen}
+        className='mt-2 space-y-3 rounded-lg border border-slate-200 p-3 text-sm text-slate-700'>
+        {reconciliation.content}
+      </div>}
       {message && <p role={source.sourceUnavailable ? "alert" : "status"} className={source.sourceUnavailable
         ? "mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"
         : "mt-2 text-sm text-slate-700"}>{message}</p>}
     </div>
-    {employees && employees.length > 0 && mainDates && <MonthlyPaymentTable dates={mainDates} employees={employees} toDate={source.toDate} />}
+    {employees && employees.length > 0 && mainDates && <>
+      <div className={next ? 'hidden md:block' : undefined}>
+        <MonthlyPaymentTable dates={mainDates} employees={employees} toDate={source.toDate} />
+      </div>
+      {next && <div className="md:hidden">
+        <h3 className="mb-2 text-sm font-semibold text-[#754725]">К выдаче сотрудникам</h3>
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {next.rows.filter(row => row.amount === null || row.amount > 0).map(row => <li key={row.name}>
+            <button data-payroll-read-action type="button" onClick={row.onOpen}
+              className="flex min-h-12 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-semibold hover:bg-slate-50">
+              <span>{row.name}</span><span className={row.amount === null ? 'text-xs text-amber-900' : 'whitespace-nowrap tabular-nums'}>
+                {row.amount === null ? 'К сверке' : money(row.amount)}
+              </span>
+            </button>
+          </li>)}
+        </ul>
+        <details className="mt-2 rounded-lg border border-slate-200">
+          <summary className="min-h-11 cursor-pointer px-3 py-2.5 text-sm font-semibold">Все даты выплат</summary>
+          <MonthlyPaymentTable dates={mainDates} employees={employees} toDate={source.toDate} />
+        </details>
+      </div>}
+    </>}
     <div className="grid gap-3 lg:grid-cols-2">
       {dates.map(({ label, caption, wide, totalLabel, rows }) => {
         const ready = rows.filter(row => row.amount !== null);

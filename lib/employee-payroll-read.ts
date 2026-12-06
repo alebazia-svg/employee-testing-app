@@ -1,9 +1,9 @@
 import { readRetailPromoBreakdown, type RetailPromoBreakdown } from './payroll-retail-promo-breakdown';
 import type { PayrollRequiredAction } from './employee-payroll-access';
 /** Private response boundary. Never serialize a payroll database row directly. */
-import type { PersonalCurrentResult } from './payroll-current-store';
+import type { PersonalCurrentResult, PersonalMonthlySalary } from './payroll-current-store';
 import type { PersonalSettlement } from './employee-payroll-history';
-import { employeeRetailPromoLabel, roundEmployeeAccrued, roundEmployeeEarnings } from './employee-payroll-estimate';
+import { employeeMonthlySalaryLabel, employeeRetailPromoLabel, roundEmployeeAccrued, roundEmployeeEarnings } from './employee-payroll-estimate';
 import { validConfirmedPayrollPayments } from './employee-payroll-view';
 export type PayrollViewer = { id: number; role: string; isActive: boolean; portalArea: string; payrollName?: string | null };
 export type PersonalPayrollRow = {
@@ -27,7 +27,7 @@ export type EmployeePayrollDependencies = {
   currentPeriod: () => string;
   findFinal: (period: string, userId: number) => Promise<PersonalPayrollRun | null>;
   findAccess?: (userId:number) => Promise<PayrollRequiredAction|null>;
-  findCurrent?: (period: string, userId: number) => Promise<PersonalCurrentResult>;
+  findCurrent?: (period: string, userId: number) => Promise<PersonalCurrentResult | PersonalMonthlySalary>;
   findSettlement?: (period: string, userId: number, accrued: number, row: PersonalPayrollRow) => Promise<PersonalSettlement | null>;
 };
 
@@ -58,7 +58,14 @@ export async function readEmployeePayroll(
       if(action)return {status:200,body:{month:period,state:'requires_action' as const,action}};
       const daily = await dependencies.findCurrent(period, viewer.id);
       if (daily && 'awaitingFirstEstimate' in daily) return { status: 200, body: { ...unavailable.body, awaitingFirstEstimate: true as const } };
-      if (!daily || daily.userId !== viewer.id || daily.periodKey !== period || !Number.isFinite(daily.grossPay)
+      if (!daily || daily.userId !== viewer.id || daily.periodKey !== period) return unavailable;
+      if ('monthlySalary' in daily) {
+        const amount = daily.monthlySalary;
+        if (amount <= 0 || !Number.isSafeInteger(Math.round(amount * 100))) return unavailable;
+        return { status: 200, body: { month: period, state: 'current_estimate' as const, estimatedAccrued: amount,
+          earnings: [{ label: employeeMonthlySalaryLabel, amount }], savedAdvance: null } };
+      }
+      if (!Number.isFinite(daily.grossPay)
         || !/^\d{4}-\d{2}-\d{2}$/.test(daily.verifiedThrough) || !daily.verifiedThrough.startsWith(period + '-')) return unavailable;
       const estimate = roundEmployeeEarnings(daily.earnings);
       if (!estimate) return unavailable;
@@ -98,10 +105,12 @@ export async function readEmployeePayroll(
       && Number.isFinite(settlement.confirmedAdvanceDebt) && (settlement.confirmedAdvanceDebt ?? 0) > 0
       ? settlement.confirmedAdvanceDebt : undefined;
     const verifiedPayments = settlement?.accrued === accrued && validConfirmedPayrollPayments(settlement);
+    const reconciledAccrued = verifiedPayments && settlement?.paymentBasis === 'statement' ? settlement.reconciledAccrued : undefined;
     return { status: 200, body: {
       month: period,
       state: 'confirmed' as const,
-      accrued,
+      accrued: typeof reconciledAccrued === 'number' && Number.isFinite(reconciledAccrued) && reconciledAccrued >= 0
+        ? reconciledAccrued : accrued,
       ...(retailPromoBonus !== undefined ? { retailPromoBonus } : {}),
       ...(retailPromoBreakdown ? { retailPromoBreakdown } : {}),
       paid: verifiedPayments ? settlement!.paid : null,

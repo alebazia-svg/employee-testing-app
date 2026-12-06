@@ -26,7 +26,9 @@ export async function GET(request: Request) {
   const end = new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10);
   const dateTo = end < today ? end : today;
   const infer = periodKey >= FIRST_INFERRED_PAYROLL_PERIOD;
-  const where = { periodKey_kind_dateFrom_dateTo: { periodKey, kind: infer ? 'ADVANCES_RECONCILED_V1' : 'ADVANCES_V1', dateFrom, dateTo: end } };
+  const kind = periodKey === '2026-11' || periodKey === '2026-12' ? 'ADVANCES_RECONCILED_V2'
+    : infer ? 'ADVANCES_RECONCILED_V1' : 'ADVANCES_V1';
+  const where = { periodKey_kind_dateFrom_dateTo: { periodKey, kind, dateFrom, dateTo: end } };
   try {
     const saved = await prisma.payrollOneCControlSnapshot.findUnique({ where });
     const cached = saved?.payload as PayrollAdvanceRead | undefined;

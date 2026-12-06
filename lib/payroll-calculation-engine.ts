@@ -96,6 +96,7 @@ export type PayrollEmployee = {
   position: string;
   salaryType: ConfiguredSalaryType;
   salary?: number;
+  salaryChange?: { from: string; amount: number };
   dayRate?: number;
   agreedDays?: number;
   qrDaysRequired?: boolean;
@@ -258,6 +259,7 @@ export const payrollEmployees: Record<string, PayrollEmployee> = {
     position: 'Специалист по учёту брака',
     salaryType: 'fixed_salary',
     salary: 30000,
+    salaryChange: { from: '2026-09', amount: 50000 },
   },
   'Жамбекова Саида': {
     name: 'Жамбекова Саида',
@@ -796,7 +798,8 @@ export function buildFixedPayrollRows(inputs: Record<string, FixedPayrollInput>,
     .filter((employee) => employee.salaryType === 'fixed_salary' && isPayrollEmployeeActiveForPeriod(employee, periodKey))
     .map((employee) => {
       const input = inputs[employee.name];
-      const fixedSalary = employee.salary ?? 0;
+      const fixedSalary = employee.salaryChange && periodKey >= employee.salaryChange.from
+        ? employee.salaryChange.amount : employee.salary ?? 0;
       const fixedBonus = parseManualNumber(input?.bonus ?? '') ?? 0;
       const advance = parseManualNumber(input?.advance ?? '') ?? 0;
       const fixedDeduction = parseManualNumber(input?.deduction ?? '') ?? 0;

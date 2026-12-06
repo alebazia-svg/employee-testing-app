@@ -1,5 +1,7 @@
-import { getRetailPromoRulesFingerprint, readStoredRetailPromo, retailPromoAutomaticEnabled, saveRefreshedRetailPromoProof } from '@/lib/payroll-retail-promo-store';
+import { getRetailPromoRulesFingerprint, readEarlierRetailPromo, readStoredRetailPromo, retailPromoAutomaticEnabled, saveRefreshedRetailPromoProof } from '@/lib/payroll-retail-promo-store';
 import { refreshRetailPromoProof } from '@/lib/payroll-retail-promo-automation';
+import { retailPromo } from '@/lib/payroll-retail-promo';
+import { retailPromoPeriod, type RetailPromoSnapshot } from '@/lib/payroll-retail-promo-snapshot';
 import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { getPayrollSalesReport } from '@/lib/one-c';
@@ -187,10 +189,67 @@ function buildEmployeeControlResponse(response: ControlResponse, employeeName: s
 
 let lastPromoRefreshAttempt: { key: string; at: number } | undefined;
 
+const adminVerifiedPromoSourceKind = 'ADMIN_VERIFIED_PROMO_SOURCE';
+type SupplierRules = Awaited<ReturnType<typeof prisma.payrollPurchaseSupplierRule.findMany>>;
+
+function adminPromoCheckpointKey(periodKey: string) {
+  return { periodKey, kind: adminVerifiedPromoSourceKind, dateFrom: `${periodKey}-01`, dateTo: `${periodKey}-01` };
+}
+
+async function rememberAdminPromoSource(response: ControlResponse, promo: RetailPromoSnapshot | undefined, rules: PayrollSalesClassificationRule[]) {
+  if (response.period.periodKey !== retailPromoPeriod || response.snapshot.kind !== 'DAILY' || !response.readyForControl
+    || !response.close.ready || response.sales.summary.costCalculationPendingRows || (!promo && response.period.verifiedThrough >= retailPromo.from)) return;
+  const key = adminPromoCheckpointKey(response.period.periodKey);
+  const updatedAt = new Date(response.snapshot.storedAt);
+  const contentHash = createHash('sha256').update(JSON.stringify([response.salesFingerprint, getRetailPromoRulesFingerprint(rules), promo])).digest('hex');
+  const current = await prisma.payrollOneCControlSnapshot.findUnique({
+    where: { periodKey_kind_dateFrom_dateTo: key }, select: { contentHash: true, sourceCheckedAt: true },
+  });
+  if (current?.contentHash === contentHash || current && current.sourceCheckedAt > updatedAt) return;
+  const payload = JSON.parse(JSON.stringify({ response, compact: buildCompactControlResponse(response, rules), promo })) as Prisma.InputJsonValue;
+  const data = { contentHash, sourceCheckedAt: updatedAt, payload };
+  if (current) {
+    await prisma.payrollOneCControlSnapshot.updateMany({ where: { ...key, contentHash: current.contentHash }, data });
+  } else {
+    await prisma.payrollOneCControlSnapshot.createMany({ data: [{ ...key, payloadVersion: 1, ...data }], skipDuplicates: true });
+  }
+}
+
+async function earlierAdminPromoSource(response: ControlResponse, request: Request,
+  rules: PayrollSalesClassificationRule[], supplierRules: SupplierRules) {
+  const period = readPeriod(request);
+  if (!period || period.periodKey !== retailPromoPeriod || response.snapshot.kind !== 'DAILY') return null;
+  const stored = await prisma.payrollOneCControlSnapshot.findUnique({
+    where: { periodKey_kind_dateFrom_dateTo: adminPromoCheckpointKey(period.periodKey) }, select: { payload: true },
+  });
+  const value = stored?.payload as { response?: unknown; compact?: ReturnType<typeof buildCompactControlResponse>; promo?: RetailPromoSnapshot } | null;
+  const saved = value?.response;
+  const validSaved = isControlResponse(saved) && saved.period.periodKey === period.periodKey && saved.snapshot.kind === 'DAILY'
+    && saved.period.verifiedThrough <= response.period.verifiedThrough;
+  const rows = await loadStored(period, 'DAILY');
+  const proof = await readEarlierRetailPromo(prisma, period.periodKey, rows, rules);
+  const earlierThrough = proof?.verifiedThrough ?? retailPromo.from;
+  const earlier = rows.filter(row => proof ? row.dateTo <= earlierThrough : row.dateTo < earlierThrough);
+  if (validSaved && (earlier.at(-1)?.dateTo ?? '') <= saved.period.verifiedThrough) {
+    const full = asStoredResponse(saved);
+    const previous = isFullView(request) ? full : Array.isArray(value?.compact?.sales.payroll?.managerSummaries)
+      ? { ...full, sales: value.compact.sales } : buildCompactControlResponse(full, rules);
+    return { ...previous, ...(value?.promo ? { retailPromo: value.promo } : {}) };
+  }
+  if (!earlier.length) return null;
+  const days = listDates(period.dateFrom, earlier.at(-1)!.dateTo);
+  if (days.length !== earlier.length || earlier.some((row, i) => row.dateFrom !== days[i] || row.dateTo !== days[i]
+    || !isPayrollOneCControlSlice(row.payload) || !row.payload.close.ready)) return null;
+  const previous = buildControlResponse(period, earlier, supplierRules, { servedFrom: 'stored' });
+  if (previous.sales.summary.costCalculationPendingRows || !previous.close.ready) return null;
+  return { ...(isFullView(request) ? previous : buildCompactControlResponse(previous, rules)), ...(proof ? { retailPromo: proof } : {}) };
+}
+
 async function presentControlResponse(
   response: ControlResponse,
   request: Request,
   classificationRules: PayrollSalesClassificationRule[],
+  supplierRules: SupplierRules,
   refreshPromo = false,
 ) {
   const employeeName = getEmployeeView(request);
@@ -216,13 +275,22 @@ async function presentControlResponse(
       }
     }
   }
-  if (retailPromo?.state === 'ready') return { ...projected, retailPromo: retailPromo.snapshot };
-  if (retailPromo?.state === 'review') return {
-    ...projected, readyForControl: false,
-    blockingIssues: [...projected.blockingIssues, 'Нужно подтвердить продажи и возвраты по акции.'],
-    retailPromoNeedsReview: true,
-  };
-  return projected;
+  if (retailPromo?.state === 'review') {
+    const earlier = await earlierAdminPromoSource(response, request, classificationRules, supplierRules).catch(error => {
+      console.error('Failed to read verified ADMIN payroll for campaign', error instanceof Error ? error.name : 'unknown');
+      return null;
+    });
+    return {
+      ...(earlier ?? projected), readyForControl: false,
+      blockingIssues: [...new Set([...(earlier?.blockingIssues ?? []), ...projected.blockingIssues, 'Нужно подтвердить продажи и возвраты по акции.'])],
+      retailPromoNeedsReview: true, ...(earlier ? { retailPromoFallback: true } : {}),
+    };
+  }
+  const promo = retailPromo?.state === 'ready' ? retailPromo.snapshot : undefined;
+  await rememberAdminPromoSource(response, promo, classificationRules).catch(error => {
+    console.error('Failed to retain verified ADMIN payroll for campaign', error instanceof Error ? error.name : 'unknown');
+  });
+  return promo ? { ...projected, retailPromo: promo } : projected;
 }
 
 function buildCompactControlResponse(
@@ -434,7 +502,7 @@ export async function readPayrollOneCControl(request: Request) {
     prisma.payrollClassificationRule.findMany({ orderBy: [{ priority: 'asc' }, { id: 'asc' }] }),
   ]);
   const aggregate = await loadAggregateResponse(period, supplierRules);
-  if (aggregate) return Response.json(await presentControlResponse(aggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+  if (aggregate) return Response.json(await presentControlResponse(aggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[], supplierRules));
   let sourceKind = getSourceKind(period);
   let rows = await loadStored(period);
   // Month rollover must not hide the last daily source while a final source
@@ -442,7 +510,7 @@ export async function readPayrollOneCControl(request: Request) {
   if (!rows.length && !period.currentPeriod) {
     sourceKind = 'DAILY';
     const dailyAggregate = await loadAggregateResponse(period, supplierRules, sourceKind);
-    if (dailyAggregate) return Response.json(await presentControlResponse(dailyAggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+    if (dailyAggregate) return Response.json(await presentControlResponse(dailyAggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[], supplierRules));
     rows = await loadStored(period, sourceKind);
   }
   if (!rows.length) return Response.json({ ok: false, error: 'Серверный снимок ещё не создан.' }, { status: 404 });
@@ -458,7 +526,7 @@ export async function readPayrollOneCControl(request: Request) {
     } catch (cacheError) {
       console.error('Failed to warm payroll 1C aggregate snapshot', cacheError);
     }
-    return Response.json(await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[]));
+    return Response.json(await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], supplierRules));
   } catch (error) {
     return Response.json({ ok: false, error: error instanceof Error ? error.message : 'Снимок 1С не читается.' }, { status: 503 });
   }
@@ -474,7 +542,7 @@ export async function refreshPayrollOneCControl(request: Request) {
   ]);
   if (!period.currentPeriod && !period.force) {
     const aggregate = await loadAggregateResponse(period, supplierRulesBefore);
-    if (aggregate) return Response.json(await presentControlResponse(aggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[], true));
+    if (aggregate) return Response.json(await presentControlResponse(aggregate, request, classificationRules as unknown as PayrollSalesClassificationRule[], supplierRulesBefore, true));
   }
   const storedBefore = await loadStored(period);
   if (!period.currentPeriod && storedBefore.length && !period.force) {
@@ -490,7 +558,7 @@ export async function refreshPayrollOneCControl(request: Request) {
       } catch (cacheError) {
         console.error('Failed to warm payroll 1C aggregate snapshot', cacheError);
       }
-      return Response.json(await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], true));
+      return Response.json(await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], supplierRulesBefore, true));
     } catch {
       // A malformed or obsolete final snapshot must be rebuilt from 1C rather
       // than returned as a zero/partial control result.
@@ -572,7 +640,7 @@ export async function refreshPayrollOneCControl(request: Request) {
       ...snapshotWrites,
       buildAggregateWrite(period, rows, supplierRulesBefore, response, existingAggregate),
     ]);
-    const presented = await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], true);
+    const presented = await presentControlResponse(response, request, classificationRules as unknown as PayrollSalesClassificationRule[], supplierRulesBefore, true);
     if (period.currentPeriod && !('retailPromoNeedsReview' in presented)) await checkpointVerifiedPersonalAccruals(period.periodKey);
     return Response.json(presented);
   } catch (error) {

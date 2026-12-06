@@ -1,9 +1,9 @@
 import { payrollPaymentDateColumn, payrollPaymentMonth, type PaymentMonth } from './payroll-settlement-month';
-import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME } from './payroll-trainee';
+import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, isTimurEarlyNovemberAdvance, timurNovemberAdvanceSplit } from './payroll-trainee';
 import { MUHAMED_SPLIT_FROM, muhamedDayRate, muhamedMidMonthAttendance } from './payroll-muhamed-schedule';
 import { MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 import { ZALINA_AGREEMENT_NAME, ZALINA_ADVANCE_MINOR, ZALINA_ISSUE_LIMIT, zalinaAgreementPart, type ZalinaAgreementRead } from './payroll-zalina-agreement';
-import { payrollLedgerAccrualPeriod, type PayrollLedgerRead } from './payroll-one-c-ledger';
+import { payrollLedgerAccrualPeriod, payrollSecondPayoutPeriod, type PayrollLedgerRead } from './payroll-one-c-ledger';
 import type { PayrollCashRead } from './payroll-one-c-payments';
 
 export const FIRST_PLANNED_PERIOD = '2026-11';
@@ -115,7 +115,7 @@ export function inferPayrollPlanInstallments(input: PlanAccrual, period: string,
       || Boolean(credit[slot] && restoreCreditToPosting(amount, rule[slot], credit[slot], false) !== amount);
     const rows = eligible.filter(row => row.date === date);
     const candidates = rows.filter(row => row.sign === -1 && (!row.comment.trim()
-      || (slot === 'second' && /^выплата\s+на\s+16(?:\s*[-‑–]?\s*е)?\s+число\s*[.]?$/iu.test(row.comment.trim()))));
+      || (slot === 'second' && payrollSecondPayoutPeriod(row) === period)));
     if (!candidates.length) continue;
     const [row] = candidates;
     const duplicateMonth = sameMonth || (postedFirst.amount !== null && (slot === 'first' || monthlyFirst));
@@ -206,12 +206,14 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   let firstPaid = 0;
   let secondPaid = 0;
   let midDatePaid = 0;
+  let timurDocumentedAdvance = 0;
+  let timurEarlierAdvance = false;
   const unidentified = new Set<string>();
   const seen = new Set<string>();
   for (const document of input.documents ?? []) {
     if (seen.has(document.key)) continue;
     seen.add(document.key);
-    const part = input.assignments?.get(document.key) ?? payrollPaymentMonth(input.name, document);
+    const part = input.assignments?.has(document.key) ? input.assignments.get(document.key) : payrollPaymentMonth(input.name, document);
     const allocatedAmount = input.allocatedAmounts?.get(document.key);
     if (input.allocatedAmounts && allocatedAmount === undefined) continue;
     if (!part && allocatedAmount === undefined) {
@@ -225,7 +227,7 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
     }
     if (allocatedAmount === undefined && part?.period !== period) continue;
     const column = payrollPaymentDateColumn(period, document.documentDate);
-    const amount = minor(allocatedAmount ?? document.amount);
+    const amount = minor(allocatedAmount ?? part?.allocatedAmount ?? document.amount);
     if (column === 'first') firstPaid += amount;
     if (column === 'second') secondPaid += amount;
     if (splitMuhamed && document.documentDate === `${period}-16`) midDatePaid += amount;
@@ -236,6 +238,11 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
       continue;
     }
     const advance = Math.min(amount, minor(part?.advance ?? 0));
+    if (input.approvedAccrual && input.name === FILM_TRAINEE_NAME && period === FILM_PERSONAL_FROM && part?.period === period) {
+      const split = timurNovemberAdvanceSplit(document);
+      if (split && advance === minor(split.november)) timurDocumentedAdvance = minor(document.amount);
+      if (isTimurEarlyNovemberAdvance(document) && advance === minor(document.amount)) timurEarlierAdvance = true;
+    }
     advances += advance;
     const issued = amount - advance;
     if (display.other) otherPaid += issued;
@@ -249,7 +256,9 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
       ? `Расходник № ${document.documentNumber} · ${reason ?? 'Уточнить месяц выдачи в 1С'}`
       : `Уточнить месяц выдачи в 1С · документов: ${unidentified.size}`);
   }
-  if (minor(input.advance) > advances + agreementPaid) reasons.push('Аванс в расчёте ещё не совпал с расходниками 1С');
+  // The original FINAL saved the gross receipt, before the approved split into two months.
+  const timurOriginalAdvanceMatched = timurEarlierAdvance && timurDocumentedAdvance === minor(input.advance);
+  if (minor(input.advance) > advances + agreementPaid && !timurOriginalAdvanceMatched) reasons.push('Аванс в расчёте ещё не совпал с расходниками 1С');
 
   let agreementAdvance = 0;
   let issueNumber = 0;
@@ -342,7 +351,8 @@ export function buildEmployeePaymentPlan(input: PayrollPlanInput, period: string
   const fromOneC = { first: usePostedFirst || usePostedMonthly || installmentFirst !== undefined,
     second: usePostedMonthly || installmentSecond !== undefined && !carriedFirst, other: usePostedMonthly };
   const secondBasis = carriedFirst || !rule.secondBasis && display.second ? 'Остаток зарплаты за месяц' : rule.secondBasis;
-  return { display, remaining, reasons, firstBasis, firstPaid, secondPaid, secondBasis, otherBasis, otherPaid, otherDatePaid, overpaid,
+  const firstPaysFullSalary = draftRule.firstBasis === 'Полная зарплата' && !belaPartialPosting;
+  return { display, remaining, reasons, firstPaysFullSalary, firstBasis, firstPaid, secondPaid, secondBasis, otherBasis, otherPaid, otherDatePaid, overpaid,
     transferableOverpayment, priorCreditMinor,
     midMonth, fromOneC, exactPayout: splitMuhamed, firstIsForecast: projectedMidIssue > 0 && !usePostedFirst,
     firstByAgreement: Boolean(input.earnedToDate && input.name === 'Тохов Астемир' && !fromOneC.first && remaining.first > 0) };

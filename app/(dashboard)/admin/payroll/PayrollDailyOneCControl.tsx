@@ -27,6 +27,7 @@ export type DailyControlResponse = {
   readyForControl: boolean;
   retailPromo?: RetailPromoSnapshot;
   retailPromoNeedsReview?: boolean;
+  retailPromoFallback?: boolean;
   period: {
     periodKey: string;
     dateFrom: string;

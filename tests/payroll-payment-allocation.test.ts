@@ -9,6 +9,7 @@ import { FILM_TRAINEE_NAME } from '../lib/payroll-trainee';
 import { inspectPayrollSettlement } from '../lib/payroll-settlement-archive';
 import { projectPersonalSettlement } from '../lib/employee-payroll-history';
 import { validEmployeePayrollView } from '../lib/employee-payroll-view';
+import { payrollReceiptReview } from '../lib/payroll-receipt-review';
 
 type Payment = PayrollCashRead['documents'][number];
 type Movement = NonNullable<PayrollLedgerRead['allocationEvidence']>['movements'][number];
@@ -76,13 +77,65 @@ test('does not guess between two outstanding months or with a broken source join
   const ambiguous = reconcile([document], [...movements, withdrawal(document)]);
   assert.equal(ambiguous.parts.get(document.key), null);
   assert.match(ambiguous.issues.get(document.key) ?? '', /разным месяцам/);
+  assert.equal(ambiguous.clarifications?.get(document.key)?.reason, 'period');
+  assert.deepEqual(ambiguous.clarifications?.get(document.key)?.periods, ['2026-10', '2026-11']);
   const mismatched = reconcile([document], [...movements, { ...withdrawal(document), amountMinor: 400000 }]);
   assert.equal(mismatched.complete, false);
   assert.match(mismatched.issues.get(document.key) ?? '', /не совпали/);
   assert.match(mismatched.sourceIssue ?? '', /не совпали/);
+  assert.equal(mismatched.clarifications?.size ?? 0, 0);
   const plan = buildEmployeePaymentPlan({ name, grossPay: 25000, dayPay: 0, fixedDeduction: 0,
     advance: 0, documents: [document], assignments: mismatched.parts, allocationIssues: mismatched.issues }, '2026-11', null, '2026-12-01');
   assert.match(plan.reasons[0], /не совпали/);
+});
+
+test('a payout date resolves one payable month and asks when the same receipt fits two posted months', () => {
+  const employee = 'Чеченова Милана';
+  const doc = payment('regular', '2026-12-01', 5000);
+  const november = accrual('nov', '2026-11-30', 5000, 'зарплата за ноябрь');
+  const december = accrual('dec', '2026-12-01', 6000, 'зарплата за декабрь');
+  const single = reconcile([doc], [november, withdrawal(doc)], 0, '2026-12-01', undefined, employee);
+  assert.equal(single.parts.get(doc.key)?.period, '2026-11');
+  assert.equal(single.clarifications?.size, 0);
+  const competing = reconcile([doc], [november, december, withdrawal(doc)], 0, '2026-12-01', undefined, employee);
+  assert.equal(competing.parts.get(doc.key), null);
+  assert.equal(competing.clarifications?.get(doc.key)?.reason, 'period');
+  assert.deepEqual(competing.clarifications?.get(doc.key)?.periods, ['2026-11', '2026-12']);
+  const plan = buildEmployeePaymentPlan({ name: employee, grossPay: 5000, dayPay: 5000, advance: 0, fixedDeduction: 0,
+    documents: [doc], assignments: competing.parts, allocationIssues: competing.issues }, '2026-11', null, '2026-12-01');
+  assert.equal(plan.firstPaid, 0);
+  assert.match(plan.reasons.join(' '), /разным месяцам/);
+  const explicit = { ...doc, comment: 'зарплата за 2026-11' };
+  const known = reconcile([explicit], [november, december, withdrawal(explicit)], 0, '2026-12-01', undefined, employee);
+  assert.equal(known.parts.get(doc.key)?.period, '2026-11');
+  assert.equal(known.clarifications?.size, 0);
+
+  const person = { employeeName: employee, employeeRef: '22222222-2222-4222-8222-222222222222' };
+  const evidence: Evidence = { periodKey: '2026-11', cash: { dateFrom: '2026-11-01', dateTo: '2026-12-01', checkedAt, documents: [{ ...doc, ...person }] },
+    balance: { version: 1, asOf: '2026-12-01', checkedAt, rows: [{ ...person, organizationRef: 'organization', signedMinor: -600000 }] },
+    ledger: { dateFrom: '2026-11-01', dateTo: '2026-12-01', checkedAt, employees: [person], movementCount: 3,
+      allocationEvidence: { opening: [], movements: [november, december, withdrawal(doc)].map(row => ({ ...row, ...person })) } } };
+  const review = (input: Evidence) => payrollReceiptReview(input, [{ name: employee, value: paymentCardSummary(input, employee, [employee]) }]);
+  const clarification = review(evidence).clarify[0];
+  assert.equal(clarification.receipt.key, doc.key);
+  assert.equal(review(evidence).automatic.length, 0);
+  const sourceVersion = clarification.clarification?.selection?.sourceVersion;
+  assert.ok(sourceVersion);
+  const confirmed = { ...evidence, receiptMonthChoices: [{ receiptKey: doc.key, sourceVersion, month: '2026-11', advance: false }] };
+  const summary = paymentCardSummary(confirmed, employee, [employee]);
+  assert.equal(summary?.assignments.get(doc.key)?.basis, 'confirmed-month');
+  assert.equal(summary?.periodPaid, 5000);
+  assert.equal(review(confirmed).recorded[0].basis, 'Месяц подтверждён в портале');
+  assert.equal(review(confirmed).clarify.length, 0);
+  assert.equal(paymentCardSummary({ ...confirmed, periodKey: '2026-12' }, employee, [employee])?.periodPaid, 0);
+  const changedRegister = { ...confirmed, ledger: { ...confirmed.ledger!, allocationEvidence: { opening: [],
+    movements: confirmed.ledger!.allocationEvidence!.movements.map(row => row.sign === 1 ? { ...row, key: 'regular:3' } : row) } } };
+  assert.equal(review(changedRegister).clarify.length, 1);
+  assert.equal(review(changedRegister).recorded.length, 0);
+  const ledger = evidence.ledger!;
+  const sourceMissing = { ...evidence, ledger: { ...ledger, allocationEvidence: { opening: [], movements: ledger.allocationEvidence!.movements.slice(0, 2) } } };
+  assert.equal(review(sourceMissing).clarify.length, 0);
+  assert.equal(review(sourceMissing).source[0].receipt.key, doc.key);
 });
 
 test('reads the posted first-day amount separately from the whole month across year rollover', () => {

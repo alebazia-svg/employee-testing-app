@@ -8,8 +8,24 @@ Future earning months still require an explicit ADMIN draft confirmation.
 
 The one-shot runner reuses the same source refresh services as the authenticated
 ADMIN routes. It is not a public endpoint and needs no new bearer token. It
-reads 1C and Google/PWA attendance; writes only existing source snapshot tables.
+reads 1C and Google/PWA attendance and persists existing source snapshots.
 It never creates a draft, salary run, rule or 1C document.
+
+## Scheduled settlement
+
+The existing production timer also checks payroll settlement when server drafts
+and settlement review are enabled. The settlement check runs in a separate
+process with a two-minute deadline. It only archives a completed payroll month
+after the 16th, using the approved statement and a fresh 1C reconciliation.
+The first scheduled run after the 16th can close the month if the evidence
+matches. Subsequent runs detect late receipts and audit archived amounts.
+`PAYROLL_SETTLEMENT_AUTOCLOSE_ENABLED=0` disables the check explicitly.
+
+No separate timer, Compose change or migration is needed. After an approved
+installation, verify the existing timer's next run and its
+`payrollSettlement` journal result. Never simulate a future date on the
+production service. A rollback to a version without this integration restores
+source-only scheduling and retains any archived settlement evidence.
 
 Only current and previous Moscow-calendar months with an existing saved draft,
 an existing non-CLOSED period and no FINAL payroll run are eligible. Source FINAL

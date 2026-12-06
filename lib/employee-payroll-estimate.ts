@@ -1,5 +1,6 @@
 export const employeeRetailPromoLabel = 'Бонус за продажи по акции';
-export const employeeEarningLabels = ['Выходы', 'Телефоны и техника', 'Аксессуары', 'Поклейка и услуги', 'Оптовые продажи', 'Финбокс', employeeRetailPromoLabel] as const;
+export const employeeMonthlySalaryLabel = 'Оклад';
+export const employeeEarningLabels = ['Выходы', 'Телефоны и техника', 'Аксессуары', 'Поклейка и услуги', 'Оптовые продажи', 'Финбокс', employeeRetailPromoLabel, employeeMonthlySalaryLabel] as const;
 export type EmployeeEarning = { label: typeof employeeEarningLabels[number]; amount: number };
 
 /** Existing employee display precision; never changes a saved ADMIN amount. */
