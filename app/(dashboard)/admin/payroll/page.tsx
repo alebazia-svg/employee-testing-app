@@ -11,7 +11,7 @@ import type { DailyControlResponse } from './PayrollDailyOneCControl';
 import { retailPromoAutomaticEnabled } from '@/lib/payroll-retail-promo-store';
 import { retailPromoPeriod } from '@/lib/payroll-retail-promo-snapshot';
 import { payrollFeatureState } from '@/lib/payroll-features';
-import { localPayrollSettlementPeriods, payrollSettlementEntryStatus } from '@/lib/payroll-settlement-archive-store';
+import { localPayrollSettlementPeriods, payrollSettlementEntryStatus, readSavedAdminPayrollPayments } from '@/lib/payroll-settlement-archive-store';
 import { payrollCalendarMonth } from '@/lib/payroll-settlement-archive';
 import './payroll-settlement-preview.css';
 
@@ -44,7 +44,8 @@ export default async function PayrollPage({searchParams}:{searchParams?:Promise<
   const explicitEntry = Boolean(explicitPeriod || query?.tab === 'payments' || query?.tab === 'accruals');
   const automaticCloseEnabled = payrollAutomaticClosureEnabled();
   if (!layoutReview && !automaticCloseEnabled) {
-    return <AdminPayrollPage initialAccrual={await savedAccrualRead} initialRetailPromo={(await savedPromoRead) ?? undefined} individualAttendanceNote={dianaAttendanceNote} initialPeriod={explicitPeriod} initialPaymentsTab={query?.tab==='payments'}
+    const savedPayments = await readSavedAdminPayrollPayments(explicitPeriod ?? current).catch(() => undefined);
+    return <AdminPayrollPage initialPayments={savedPayments} initialAccrual={await savedAccrualRead} initialRetailPromo={(await savedPromoRead) ?? undefined} individualAttendanceNote={dianaAttendanceNote} initialPeriod={explicitPeriod} initialPaymentsTab={query?.tab==='payments'}
       liveWorkspace dayReviewEnabled={payrollDayReviewEnabled()} serverDraftsEnabled={payrollFeatureState().draftsEnabled} testEnvironment={testEnvironment} />;
   }
   const older = automaticCloseEnabled && !scenario ? await localPayrollSettlementPeriods(previous).catch(() => undefined) : undefined;
@@ -56,5 +57,6 @@ export default async function PayrollPage({searchParams}:{searchParams?:Promise<
   const previousSettlementNeedsReview = previousStatus === 'changed' || previousStatus === 'audit-unavailable';
   const initialPaymentsTab = !explicitEntry || query?.tab === 'payments';
   const initialPeriod = explicitPeriod ?? (!explicitEntry && !previousClosed ? paymentPeriod : current);
-  return <AdminPayrollPage initialAccrual={await savedAccrualRead} initialRetailPromo={(await savedPromoRead) ?? undefined} layoutReview={layoutReview} automaticCloseEnabled={automaticCloseEnabled} rolloverScenario={scenario} closedPaymentPeriod={previousClosed ? previous : undefined} closedPaymentAutomatically={previousStatus === 'closed-automatically'} paymentReview={previousSettlementNeedsReview ? { period: paymentPeriod, status: previousStatus } : undefined} individualAttendanceNote={dianaAttendanceNote} initialPeriod={initialPeriod} initialPaymentsTab={initialPaymentsTab} entryPeriods={{ accruals: current, payments: previousClosed ? current : paymentPeriod }} liveWorkspace dayReviewEnabled={payrollDayReviewEnabled()} serverDraftsEnabled={payrollFeatureState().draftsEnabled} testEnvironment={testEnvironment} />;
+  const savedPayments = !scenario ? await readSavedAdminPayrollPayments(initialPeriod).catch(() => undefined) : undefined;
+  return <AdminPayrollPage initialPayments={savedPayments} initialAccrual={await savedAccrualRead} initialRetailPromo={(await savedPromoRead) ?? undefined} layoutReview={layoutReview} automaticCloseEnabled={automaticCloseEnabled} rolloverScenario={scenario} closedPaymentPeriod={previousClosed ? previous : undefined} closedPaymentAutomatically={previousStatus === 'closed-automatically'} paymentReview={previousSettlementNeedsReview ? { period: paymentPeriod, status: previousStatus } : undefined} individualAttendanceNote={dianaAttendanceNote} initialPeriod={initialPeriod} initialPaymentsTab={initialPaymentsTab} entryPeriods={{ accruals: current, payments: previousClosed ? current : paymentPeriod }} liveWorkspace dayReviewEnabled={payrollDayReviewEnabled()} serverDraftsEnabled={payrollFeatureState().draftsEnabled} testEnvironment={testEnvironment} />;
 }

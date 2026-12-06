@@ -42,7 +42,7 @@ export function remainingMonthlyPayment(row: ReturnType<typeof buildMonthlyPayme
   return { amount: amount === null ? null : amount / 100, reason: '' };
 }
 
-export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, awaitingAccruals, loading, toDate, accrualsOutdated, through, onEmployee, layoutReview, reconciliation }: {
+export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, awaitingAccruals, loading, refreshing, toDate, accrualsOutdated, through, onEmployee, layoutReview, reconciliation }: {
   period: string;
   reconciliation?: PayrollReconciliationPanel;
   layoutReview?: boolean;
@@ -50,6 +50,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
   sourceError?: string;
   awaitingAccruals?: boolean;
   loading?: boolean;
+  refreshing?: boolean;
   plans: ReturnType<typeof buildMonthlyPaymentPlans>;
   evidence: Pick<PlanEvidence, 'asOf' | 'cashCheckedAt'> | null;
   approved: boolean;
@@ -68,11 +69,11 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     : undefined;
   const cashReadLabel = evidence && Number.isFinite(Date.parse(evidence.cashCheckedAt))
     ? new Intl.DateTimeFormat('ru-RU', {
-      day: 'numeric', month: layoutReview ? 'short' : 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
+      day: 'numeric', month: layoutReview ? 'short' : 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
     }).format(new Date(evidence.cashCheckedAt)) + ' МСК'
     : undefined;
   const source = {
-    status, approved, toDate, accrualThrough: dateLabel, cashReadLabel, sourceUnavailable: Boolean(sourceError), accrualsOutdated,
+    status, approved, toDate, accrualThrough: dateLabel, cashReadLabel, sourceUnavailable: Boolean(sourceError), refreshing, accrualsOutdated,
   };
   if (!accruals.length || !evidence) return <PayrollUpcomingPayments layoutReview={layoutReview} source={source} dates={[]} reconciliation={reconciliation}
     loading={waiting} message={sourceError || (waiting ? undefined : !evidence ? 'Сверяем расходники из 1С.'

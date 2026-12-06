@@ -5,7 +5,7 @@ import { payrollCalendarMonth } from '@/lib/payroll-settlement-archive';
 import { payrollSettlementWindow } from '@/lib/payroll-settlement-window';
 import { PayrollSettlementReadError } from '@/lib/payroll-settlement-source';
 import { auditOneArchivedPayrollMonth, closeAdminPayrollSettlement,
-  flagLateArchivedPayments, localPayrollSettlementPeriods, readAdminPayrollSettlement } from '@/lib/payroll-settlement-archive-store';
+  flagLateArchivedPayments, localPayrollSettlementPeriods, readAdminPayrollSettlement, readSavedAdminPayrollPayments } from '@/lib/payroll-settlement-archive-store';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -29,6 +29,9 @@ export async function GET(request: Request) {
   const { period, today, refresh, valid } = periodOf(request);
   if (!valid) return Response.json({ error: 'Выберите прошедший или текущий месяц.' }, { status: 400, headers });
   try {
+    if (new URL(request.url).searchParams.get('snapshot') === 'stored') {
+      return Response.json(await readSavedAdminPayrollPayments(period), { headers });
+    }
     const priorPeriod = payrollCalendarMonth(today.slice(0, 7)).previous;
     const backgroundClosing = payrollAutomaticClosureEnabled();
     const openCycle = backgroundClosing ? await localPayrollSettlementPeriods(priorPeriod) : undefined;

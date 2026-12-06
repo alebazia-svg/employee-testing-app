@@ -114,7 +114,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
   const detailsByEmployee = new Map(settlementDetails?.map(row => [row.name, row]));
   const basePlans = (tab === 'payments' || plan?.period === entryPeriods?.payments) && planEvidence && plan
     ? buildMonthlyPaymentPlans(plan.accruals, plan.period, planEvidence,
-      plan.approved && !plan.toDate && !plan.accrualsOutdated && !read.error ? detailsByEmployee : undefined) : [];
+      plan.approved && !plan.toDate && !plan.accrualsOutdated ? detailsByEmployee : undefined) : [];
   const showHypotheticalIssues = rolloverScenario === 'paid' && plan?.period === '2026-11';
   const projection = new Map(showHypotheticalIssues
     ? basePlans.filter(row => !row.midMonthOnly).map(row => [row.name, projectFullyPaidPlan(row.plan)])
@@ -125,7 +125,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
   const plans = basePlans.map(row => projection.has(row.name) ? { ...row, plan: projection.get(row.name)!.plan } : row);
   const overviewPeriod = entryPeriods?.payments;
   const overviewMatches = Boolean(overviewPeriod && plan?.period === overviewPeriod);
-  const overviewDates = overviewPeriod && overviewMatches && planEvidence && !read.error && !plan?.accrualsOutdated
+  const overviewDates = overviewPeriod && overviewMatches && planEvidence && !plan?.accrualsOutdated
     ? ([1, 16] as const).map(day => {
       const slot = day === 1 ? 'first' : 'second';
       const rows = plans.filter(row => !row.midMonthOnly && row.plan.display[slot])
@@ -192,18 +192,18 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     : showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
   const balanceShown = monthlyRemaining !== null ? money(monthlyRemaining) : 'Сумма недоступна';
   const archive = read.data?.archive;
-  const receiptReview = layoutReview && read.data && !read.error && !showHypotheticalIssues
+  const receiptReview = layoutReview && read.data && !showHypotheticalIssues
     ? payrollReceiptReview(read.data, summaries) : null;
   const inlineReconciliation = Boolean(showPlan && receiptReview && period);
   const receiptReviewPanel = receiptReview && period ? <PayrollReceiptReview key={period} period={period} review={receiptReview}
-    embedded={inlineReconciliation} onConfirmed={!isSnapshot && !archive && !rolloverScenario ? read.retry : undefined} /> : null;
+    embedded={inlineReconciliation} onConfirmed={!isSnapshot && !archive && !rolloverScenario && !read.loading && !read.error ? read.retry : undefined} /> : null;
   const reconciliationNotice = receiptReview?.clarify.length
     ? receiptReview.clarify.every(row => row.clarification?.reason === 'period')
       ? receiptReview.clarify.length === 1 ? 'Уточнить месяц по 1 расходнику' : `Уточнить месяц · расходников: ${receiptReview.clarify.length}`
       : `Уточнить расходники · ${receiptReview.clarify.length}`
     : receiptReview?.source.length ? `Проверить расходники в 1С · ${receiptReview.source.length}` : undefined;
   const showPaymentPlan = showPlan ? <PayrollMonthlyPlan key={plan.period} {...plan}
-    layoutReview={layoutReview} plans={plans} onEmployee={onEmployee} sourceError={read.error} evidence={planEvidence} loading={Boolean(read.loading && !planEvidence)}
+    layoutReview={layoutReview} plans={plans} onEmployee={onEmployee} sourceError={read.error} refreshing={Boolean(read.loading && planEvidence)} evidence={planEvidence} loading={Boolean(read.loading && !planEvidence)}
     reconciliation={inlineReconciliation ? { notice: reconciliationNotice, content: <>
       {receiptReviewPanel}
       {settlementDetails && <PayrollSettlementTolerance rows={settlementDetails} period={period} section='details' />}
@@ -232,10 +232,10 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       current: exampleCurrent, receipts: [],
     }] } : undefined);
   const hold = read.data?.automaticCloseHold;
-  const showAutomaticCloseHold = (automaticCloseEnabled || historicalReview) && !archive && !activePaymentReview && Boolean(hold || read.error);
+  const showAutomaticCloseHold = (automaticCloseEnabled || historicalReview) && !archive && !activePaymentReview && Boolean(hold || (read.error && !read.data));
   const showPeriodLoading = layoutReview && Boolean(read.loading && !read.data && (automaticCloseEnabled || historicalReview))
     && !activePaymentReview;
-  const holdText = read.error ? '1С недоступна. Портал повторит проверку.'
+  const holdText = read.error && !read.data ? '1С недоступна. Портал повторит проверку.'
     : hold?.reason === 'remaining' ? `К выдаче ${money(hold.amountMinor / 100)}${settlementDetails ? ' по плану и проведённым данным 1С' : ' по данным 1С'}.`
       : hold?.reason === 'no-final' ? 'Сначала нужно утвердить ведомость за этот месяц.'
         : hold?.reason === 'source-incomplete' ? 'Из 1С ещё нет полного списка движений за месяц.'
@@ -356,12 +356,19 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
             {layoutReview && <RefreshCw aria-hidden='true' className='size-4' />}
             <span className={layoutReview ? 'hidden md:inline' : undefined}>{archive || activePaymentReview?.period === plan?.period ? 'Пересверить с 1С' : 'Обновить выплаты'}</span>
           </button>}
-          {(canShowSeal || (showHypotheticalIssues && showPaidUnsealed)) && <button data-payroll-read-action type='button' onClick={read.archivePayments} disabled={Boolean(rolloverScenario) || read.archiveAction?.busy}
+          {(canShowSeal || (showHypotheticalIssues && showPaidUnsealed)) && <button data-payroll-read-action type='button' onClick={read.archivePayments} disabled={Boolean(rolloverScenario) || read.loading || read.archiveAction?.busy}
             className={layoutReview ? 'min-h-11 rounded-lg bg-slate-800 px-3 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50' : 'min-h-11 rounded-lg border border-[#dcc6b6] bg-[#faf3ed] px-4 text-sm font-semibold text-[#70472e] disabled:opacity-60'}>
             {read.archiveAction?.busy ? 'Сверяем и сохраняем…' : 'Зафиксировать выплаты'}
           </button>}
         </div>
       </div>
+      {!showPlan && read.data && <div className='mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600'>
+        <span>Сверено с 1С · {new Intl.DateTimeFormat('ru-RU', {
+          day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
+        }).format(new Date(read.data.cash.checkedAt))} МСК</span>
+        {read.error ? <span role='status' className='text-amber-900'>Не удалось обновить выплаты. Показаны последние данные.</span>
+          : read.loading && <span role='status'>Обновляем выплаты в 1С…</span>}
+      </div>}
       {settlementDetails && !showHypotheticalIssues && <PayrollSettlementTolerance rows={settlementDetails} period={period}
         section={inlineReconciliation ? 'warnings' : 'all'} />}
       {!inlineReconciliation && receiptReviewPanel}
@@ -386,7 +393,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       {read.archiveAction?.message && <p role='alert' className='my-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>{read.archiveAction.message}</p>}
       {layoutReview && activePaymentReview && activePaymentReview.period === plan?.period && <PayrollSettlementChanges
         period={activePaymentReview.period} comparison={comparison} example={Boolean(comparisonExample && comparison)}
-        unavailable={Boolean(read.error || read.data?.archiveSourceUnavailable || activePaymentReview.status === 'audit-unavailable')} />}
+        unavailable={Boolean((read.error && !comparison) || read.data?.archiveSourceUnavailable || activePaymentReview.status === 'audit-unavailable')} />}
       {archive && <div className={`mt-3 rounded-lg border px-3 py-2 text-sm ${archiveSaved ? 'border-slate-200 bg-slate-50 text-slate-700'
         : 'border-amber-200 bg-amber-50 text-amber-950'}`}>
         <p><strong>{layoutReview && activePaymentReview ? 'Прошлая фиксация' : archiveSaved ? archive.automatically ? 'Выплаты закрыты автоматически' : 'Выплаты зафиксированы' : 'Нужно пересверить выплаты'}</strong> · {reviewDate}</p>
@@ -406,7 +413,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       {layoutReview && showPaymentPlan && <div className='mt-3'>{showPaymentPlan}</div>}
       <ActualPayments id={layoutReview ? 'payroll-paid-details' : undefined} className={layoutReview ? 'mt-3 min-w-0 rounded-xl border border-slate-200' : 'contents'}>
       {layoutReview && <summary className='min-h-12 cursor-pointer px-4 py-3 font-semibold text-slate-900'>
-        {showHypotheticalIssues ? 'Выдано в сценарии' : 'Выдано по 1С'}{knownPaid && !read.error && <span className='ml-2 tabular-nums text-slate-600'>{money(summaryTotal('paid'))}</span>}
+        {showHypotheticalIssues ? 'Выдано в сценарии' : 'Выдано по 1С'}{knownPaid && <span className='ml-2 tabular-nums text-slate-600'>{money(summaryTotal('paid'))}</span>}
       </summary>}
       <div className={layoutReview ? 'min-w-0 border-t border-slate-100 p-3' : 'contents'}>
       {showPlan && <div className='mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-slate-200 pt-4'>
@@ -424,7 +431,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
         {!compactReconciliation && ' Авансы уже входят в выданную сумму. Остаток в таблице сверяется по начислениям 1С.'}
       </p>}
       {period && period >= '2026-12' && <p className='mb-3 text-xs text-slate-600'>Выдача Мухаммеду 16-го за выходы текущего месяца входит в авансы этого месяца.</p>}
-      {read.error && !read.data?.archive ? (!showPlan && <p role='alert'>{read.error}</p>)
+      {read.error && !read.data ? (!showPlan && <p role='alert'>{read.error}</p>)
       : !read.data ? <p role='status'>Проверяем выплаты в 1С…</p> : <>
         <div className='payroll-payment-totals mb-3 grid gap-3 sm:grid-cols-3'>
           {([['Выдано за месяц', 'paid'], ['В том числе авансы', 'advances'], [balanceLabel, 'remaining']] as const).map(([label, key]) => {

@@ -1,19 +1,17 @@
 'use client';
 import { FILM_TRAINEE_NAME, timurNovemberAdvanceSplit } from '@/lib/payroll-trainee';
 import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, monthlyPayrollRemainingMinor,
   nextPayrollDate, payrollPayoutForSlot, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import { isDianaPercentOnly } from '@/lib/payroll-calculation-engine';
 import { MUHAMED_PAYROLL_NAME, muhamedCurrentMonthIssue } from '@/lib/payroll-payment-breakdown';
 import { MUHAMED_SPLIT_FROM, muhamedDayRate } from '@/lib/payroll-muhamed-schedule';
-import type { ArchivedPayrollRow, PayrollAutomaticCloseHold, PayrollSettlementArchiveStatus, PayrollSettlementComparison } from '@/lib/payroll-settlement-archive';
-import type { PayrollSettlementDetail } from '@/lib/payroll-settlement-tolerance';
-import { paymentCardSummary, payrollPlanSource, type Evidence as PaymentEvidence } from '@/lib/payroll-payment-summary';
+import type { AdminPayrollSettlement, SavedAdminPayrollPayments } from '@/lib/payroll-settlement-archive';
+import { paymentCardSummary, payrollPlanSource } from '@/lib/payroll-payment-summary';
 export { paymentCardSummary } from '@/lib/payroll-payment-summary';
 
-export type Evidence = PaymentEvidence & { agreement?: ZalinaAgreementRead | null;
-  archive?: PayrollSettlementArchiveStatus | null; canArchive?: boolean; archivedRows?: ArchivedPayrollRow[]; settlementComparison?: PayrollSettlementComparison; settlementDetails?: PayrollSettlementDetail[]; settlementBlocked?: string[]; automaticCloseHold?: PayrollAutomaticCloseHold; archiveSourceUnavailable?: boolean };
+export type Evidence = AdminPayrollSettlement;
 export type PayrollPaymentRead = ReturnType<typeof usePayrollPaymentEvidence>;
 const money = (value: number) => new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' }).format(value);
 const date = (value: string) => value.split('-').reverse().join('.');
@@ -26,8 +24,10 @@ const settlementErrors = {
   accruals: 'Не удалось сверить начисления и выдачи в 1С.',
   balances: 'Не удалось загрузить остатки зарплаты из 1С.',
 };
-export function usePayrollPaymentEvidence(periodKey: string | null) {
-  const [data, setData] = useState<Evidence | null>(null);
+export function usePayrollPaymentEvidence(periodKey: string | null, initial?: SavedAdminPayrollPayments) {
+  const [data, setData] = useState<Evidence | null>(initial?.evidence ?? null);
+  const lastRead = useRef<Evidence | null>(initial?.evidence ?? null);
+  const [savedPlan, setSavedPlan] = useState(initial?.approvedPlan);
   const [result, setResult] = useState<{ period: string; revision: number; error: string } | null>(null);
   const [archiveAction, setArchiveAction] = useState<{ period: string; busy: boolean; message?: string } | null>(null);
   const [retry, setRetry] = useState({ revision: 0, forcePeriod: '' });
@@ -41,27 +41,49 @@ export function usePayrollPaymentEvidence(periodKey: string | null) {
   useEffect(() => {
     const controller = new AbortController();
     if (!periodKey) return () => controller.abort();
-    fetch(`/api/admin/payroll/settlement?period=${encodeURIComponent(periodKey)}${retry.forcePeriod === periodKey ? '&refresh=1' : ''}`, { signal: controller.signal, cache: 'no-store' })
-      .then(async response => { if (response.status === 401 || response.status === 403) throw new Error('SESSION_EXPIRED'); const value = await response.json(); if (!response.ok) throw new Error(value.source); return value as Evidence; })
-      .then(value => {
-        if (controller.signal.aborted) return;
-        if (value.periodKey !== periodKey) throw new Error('WRONG_PERIOD');
-        setData(value);
-        setResult({ period: periodKey, revision: retry.revision, error: '' });
-      })
-      .catch(error => {
-        if (controller.signal.aborted) return;
-        const code = error instanceof Error ? error.message : '';
-        const reason = Object.hasOwn(settlementErrors, code) ? settlementErrors[code as keyof typeof settlementErrors]
-          : 'Выплаты из 1С сейчас недоступны.';
-        if (code === 'SESSION_EXPIRED') setData(null);
-        setResult({ period: periodKey, revision: retry.revision, error: code === 'SESSION_EXPIRED'
-          ? 'Вход в портал истёк или нет доступа. Обновите страницу и войдите снова.'
-          : `${reason} Нажмите «Обновить выплаты», чтобы повторить проверку.` });
-        if (code !== 'SESSION_EXPIRED') {
-          setData(previous => previous?.periodKey === periodKey && (previous.archive || previous.settlementDetails) ? previous : null);
+    const endpoint = `/api/admin/payroll/settlement?period=${encodeURIComponent(periodKey)}`;
+    const request = async <T,>(url: string): Promise<T> => {
+      const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+      if (response.status === 401 || response.status === 403) throw new Error('SESSION_EXPIRED');
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.source);
+      return body as T;
+    };
+    const publish = (evidence: Evidence | null) => {
+      lastRead.current = evidence;
+      setData(evidence);
+    };
+    const load = async () => {
+      if (lastRead.current?.periodKey !== periodKey) {
+        try {
+          const saved = await request<SavedAdminPayrollPayments>(`${endpoint}&snapshot=stored`);
+          if (controller.signal.aborted) return;
+          setSavedPlan(saved.approvedPlan?.periodKey === periodKey ? saved.approvedPlan : undefined);
+          if (saved.evidence?.periodKey === periodKey) publish(saved.evidence);
+        } catch (caught) {
+          if (caught instanceof Error && caught.message === 'SESSION_EXPIRED') throw caught;
         }
-      });
+      }
+      if (controller.signal.aborted) return;
+      const evidence = await request<Evidence>(`${endpoint}${retry.forcePeriod === periodKey ? '&refresh=1' : ''}`);
+      if (controller.signal.aborted) return;
+      if (evidence.periodKey !== periodKey) throw new Error('WRONG_PERIOD');
+      publish(evidence);
+      setResult({ period: periodKey, revision: retry.revision, error: '' });
+    };
+    void load().catch(error => {
+      if (controller.signal.aborted) return;
+      const code = error instanceof Error ? error.message : '';
+      const reason = Object.hasOwn(settlementErrors, code) ? settlementErrors[code as keyof typeof settlementErrors]
+        : 'Выплаты из 1С сейчас недоступны.';
+      if (code === 'SESSION_EXPIRED') {
+        publish(null);
+        setSavedPlan(undefined);
+      }
+      setResult({ period: periodKey, revision: retry.revision, error: code === 'SESSION_EXPIRED'
+        ? 'Вход в портал истёк или нет доступа. Обновите страницу и войдите снова.'
+        : `${reason} Нажмите «Обновить выплаты», чтобы повторить проверку.` });
+    });
     return () => controller.abort();
   }, [periodKey, retry]);
   async function archivePayments() {
@@ -83,7 +105,8 @@ export function usePayrollPaymentEvidence(periodKey: string | null) {
 
   const error = result?.period === periodKey && result?.revision === retry.revision ? result.error : '';
   const loading = Boolean(periodKey && (result?.period !== periodKey || result.revision !== retry.revision));
-  return { data: data?.periodKey === periodKey ? data : null, error, loading,
+  return { data: data?.periodKey === periodKey ? data : null,
+    savedPlan: savedPlan?.periodKey === periodKey ? savedPlan : undefined, error, loading,
     retry: () => setRetry(x => ({ revision: x.revision + 1, forcePeriod: periodKey ?? '' })),
     archivePayments, archiveAction: archiveAction?.period === periodKey ? archiveAction : null };
 }
@@ -98,7 +121,7 @@ export function PayrollMuhamedMonth({ periodKey, plan, workedDays, through, read
 }) {
   const month = payrollMonth.format(new Date(`${periodKey}-01T12:00:00Z`));
   const cash = read.data?.periodKey === periodKey ? read.data.cash : undefined;
-  const paymentsComplete = Boolean(summary && !summary.unassigned && !summary.reconciliationIssue && !read.error);
+  const paymentsComplete = Boolean(summary && !summary.unassigned && !summary.reconciliationIssue && cash);
   const payout = plan && cash
     ? buildEmployeePaymentPlan({ ...plan, ...payrollPlanSource(summary) }, periodKey, read.data?.agreement ?? null, cash.dateTo)
     : null;
@@ -116,6 +139,7 @@ export function PayrollMuhamedMonth({ periodKey, plan, workedDays, through, read
       note: payout?.firstIsForecast ? `После выдачи ${dayLabel(midDate)}` : undefined },
   ];
   return <section aria-label={`Расчёт за ${month}`} className='mt-4 space-y-3'>
+    {read.error && cash && <p role='status' className='text-xs text-amber-900'>Не удалось обновить выплаты. Показаны последние данные.</p>}
     <dl className='grid grid-cols-2 gap-2 text-sm sm:grid-cols-3'>
       <div className='col-span-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 sm:col-span-1'>
         <dt className='text-xs font-semibold text-emerald-800'>Начислено за {month}</dt>
@@ -150,7 +174,7 @@ export function PayrollMuhamedMonth({ periodKey, plan, workedDays, through, read
 
 export default function PayrollPaymentEvidence({ periodKey, employee, names, read, plan }: { periodKey: string; employee: string; names: string[]; read: Pick<PayrollPaymentRead, 'data' | 'error' | 'retry'>; plan?: Omit<PayrollPlanInput, 'documents'> }) {
   const { data, error } = read;
-  if (error) return <section role='status' className='rounded-xl border border-amber-200 p-4'><p>{error}</p><button data-payroll-read-action type='button' className='mt-3 underline' onClick={read.retry}>Повторить проверку</button></section>;
+  if (error && !data) return <section role='status' className='rounded-xl border border-amber-200 p-4'><p>{error}</p><button data-payroll-read-action type='button' className='mt-3 underline' onClick={read.retry}>Повторить проверку</button></section>;
   if (!data || data.periodKey !== periodKey) return <p role='status' className='p-4'>Проверяем выплаты в 1С…</p>;
   const summary = paymentCardSummary(data, employee, names, plan);
   if (!summary) return <p className='rounded-xl border border-amber-200 p-4'>Не удалось однозначно сопоставить сотрудника с получателем в 1С. Остаток пока не подтверждён.</p>;
@@ -189,6 +213,7 @@ export default function PayrollPaymentEvidence({ periodKey, employee, names, rea
       </div><strong className='whitespace-nowrap'>{money(d.amount)}</strong></li>;
     })}</ul>;
   return <section className='space-y-4'>
+    {error && <p role='status' className='rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>Показаны последние данные. {error}</p>}
     {isDianaPercentOnly(employee, periodKey) && <p className='text-sm text-slate-600'>Только проценты · без оплаты выходов.</p>}
     {summary.reconciliationIssue && unresolved.length === 0 && <p className='rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>{summary.reconciliationIssue}. Обновите выплаты, чтобы повторить проверку.</p>}
     {employee === 'Тохов Астемир' && ['2026-09', '2026-10'].includes(periodKey) && <p className='rounded-lg bg-[#faf3ed] p-3 text-sm text-[#805b43]'>По договорённости: 1-го числа — 30 000 ₽ в счёт зарплаты за предыдущий месяц. Ниже показаны фактические выдачи.</p>}
