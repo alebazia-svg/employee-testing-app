@@ -43,7 +43,7 @@ import { PayrollFinboxEditor, useFinboxPeriod } from './PayrollFinboxEditor';
 import { applyPayrollOneCAdvances, type PayrollAdvanceRead, type PayrollAdvanceDocument } from '@/lib/payroll-one-c-advances';
 import { promoPayrollFromSnapshot } from '@/lib/payroll-retail-promo-snapshot';
 import { useRetailPromoLive } from '@/components/useRetailPromoLive';
-import { hasPendingRetailPromo, pendingRetailPromo, type RetailPromoLivePosting, type RetailPromoLiveSalesPosting } from '@/lib/payroll-retail-promo-live-view';
+import { hasPendingRetailPromo, pendingRetailPromo, type AdminRetailPromoLive } from '@/lib/payroll-retail-promo-live-view';
 import type { PayrollRolloverScenario } from '@/lib/payroll-rollover-preview';
 import { retailPromoPeriodDates } from '@/lib/payroll-retail-promo-period';
 import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
@@ -71,15 +71,8 @@ import { isPayrollEmployeeRuleActive } from '@/lib/payroll-employee-rules';
 import { classifyPayrollSalesRows, getPayrollSalesManagerNameForPeriod } from '@/lib/payroll-sales-classification';
 import { FILM_TRAINEE_NAME, FILM_TRAINEE_PERIOD, isFilmTrainee, getPayrollServicePercent } from '@/lib/payroll-trainee';
 
-type AdminRetailPromoLive = {
-  employees: Record<string, RetailPromoLiveSalesPosting[]> | null;
-  receiptPreview?: Record<string, RetailPromoLivePosting[]>;
-  includedThrough?: string;
-  salesThrough?: string;
-};
-
 function hasCurrentRetailPromoSales(value: AdminRetailPromoLive) {
-  return Boolean(value?.employees && value.salesThrough);
+  return Boolean(value?.employees && value.receiptPreview && value.salesThrough && Number.isFinite(Date.parse(value.checkedAt)));
 }
 
 type Row = CellValue[];
@@ -1172,11 +1165,11 @@ function formatPayrollControlDate(value: string) {
   return year && month && day ? `${day}.${month}.${year}` : value;
 }
 
-function formatPayrollSourceTimestamp(value: string) {
+function formatPayrollSourceTimestamp(value: string, timeZone?: string) {
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime())
     ? value
-    : parsed.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    : parsed.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone });
 }
 
 function getFileExtension(fileName: string) {
@@ -3179,7 +3172,7 @@ function getManagerStatus(summary: BonusManagerSummary, rows: ClassifiedSalesRow
   return { status: 'OK', reason: 'замечаний нет' };
 }
 
-export default function AdminPayrollPage({ visualPreview = true, liveWorkspace = false, testEnvironment = false, serverDraftsEnabled = false, dayReviewEnabled = false, settlementRows, settlementEvidence, initialPeriod, initialPaymentsTab=false, layoutReview=false, automaticCloseEnabled=false, rolloverScenario, closedPaymentPeriod, closedPaymentAutomatically, paymentReview, entryPeriods, individualAttendanceNote }: { individualAttendanceNote?: string; initialPeriod?: string; initialPaymentsTab?: boolean; layoutReview?: boolean; automaticCloseEnabled?: boolean; rolloverScenario?: PayrollRolloverScenario; closedPaymentPeriod?: string; closedPaymentAutomatically?: boolean; paymentReview?: {period: string; status: 'changed' | 'audit-unavailable'}; entryPeriods?: Record<'payments' | 'accruals', string>; visualPreview?: boolean; liveWorkspace?: boolean; testEnvironment?: boolean; serverDraftsEnabled?: boolean; dayReviewEnabled?: boolean; settlementRows?: SettlementExample[]; settlementEvidence?: { run: SavedPayrollRunDetail; source: DailyControlResponse; rules: PayrollClassificationRule[] } }) {
+export default function AdminPayrollPage({ visualPreview = true, liveWorkspace = false, testEnvironment = false, serverDraftsEnabled = false, dayReviewEnabled = false, settlementRows, settlementEvidence, initialPeriod, initialPaymentsTab=false, layoutReview=false, automaticCloseEnabled=false, rolloverScenario, closedPaymentPeriod, closedPaymentAutomatically, paymentReview, entryPeriods, individualAttendanceNote, initialRetailPromo, initialAccrual }: { initialAccrual?: DailyControlResponse; initialRetailPromo?: AdminRetailPromoLive; individualAttendanceNote?: string; initialPeriod?: string; initialPaymentsTab?: boolean; layoutReview?: boolean; automaticCloseEnabled?: boolean; rolloverScenario?: PayrollRolloverScenario; closedPaymentPeriod?: string; closedPaymentAutomatically?: boolean; paymentReview?: {period: string; status: 'changed' | 'audit-unavailable'}; entryPeriods?: Record<'payments' | 'accruals', string>; visualPreview?: boolean; liveWorkspace?: boolean; testEnvironment?: boolean; serverDraftsEnabled?: boolean; dayReviewEnabled?: boolean; settlementRows?: SettlementExample[]; settlementEvidence?: { run: SavedPayrollRunDetail; source: DailyControlResponse; rules: PayrollClassificationRule[] } }) {
   const defaultPayrollPeriod = initialPeriod ? {year:initialPeriod.slice(0,4),month:String(Number(initialPeriod.slice(5))-1)} : liveWorkspace ? currentPayrollWorkspacePeriod() : getDefaultPayrollPeriod();
   const modernManagerCard = liveWorkspace || Boolean(settlementRows);
   const [showCurrentComparison, setShowCurrentComparison] = useState(false);
@@ -4107,9 +4100,11 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
     && selectedPayrollPeriodKey === retailPromoPeriodDates.from.slice(0, 7) && !workspaceFinalRun;
   const { value: livePromo, status: livePromoStatus } = useRetailPromoLive<AdminRetailPromoLive>(
     currentCampaign ? '/api/admin/payroll/daily-control?promoLive=1' : null,
-    { isComplete: hasCurrentRetailPromoSales, keepLastOnFailure: true },
+    { initialValue: initialRetailPromo, isComplete: hasCurrentRetailPromoSales, keepLastOnFailure: true },
   );
-  const promoSnapshot = oneCShadowSource?.retailPromo ?? oneCShadowSource?.retailPromoVerified;
+  const promoSource = oneCShadowSource?.period.periodKey === selectedPayrollPeriodKey ? oneCShadowSource
+    : currentCampaign && initialAccrual?.period.periodKey === selectedPayrollPeriodKey ? initialAccrual : undefined;
+  const promoSnapshot = promoSource?.retailPromo ?? promoSource?.retailPromoVerified;
   const promoIncludedThrough = promoSnapshot?.verifiedThrough ?? livePromo?.includedThrough;
   const promoEmployees = new Set([...Object.keys(livePromo?.employees ?? {}), ...Object.keys(livePromo?.receiptPreview ?? {})]);
   const pendingPromo = new Map([...promoEmployees].map(employee => [employee, pendingRetailPromo([
@@ -6365,8 +6360,9 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   );
   const showCampaignCard = hasPromoDetails || Boolean(layoutReview && currentCampaign);
   const retailPromoCard = showCampaignCard && (
-    <PayrollRetailPromo snapshot={promoSnapshot} bonusInPayroll={Boolean(oneCShadowSource?.retailPromo)} pending={pendingPromo}
-      liveSales={livePromo?.employees ?? undefined} salesThrough={livePromo?.salesThrough} receiptPreview={livePromo?.receiptPreview}
+    <PayrollRetailPromo snapshot={promoSnapshot} bonusInPayroll={Boolean(promoSource?.retailPromo)} pending={pendingPromo}
+      liveSales={livePromo?.employees} salesThrough={livePromo?.salesThrough} receiptPreview={livePromo?.receiptPreview}
+      checkedAt={livePromo && `${formatPayrollSourceTimestamp(livePromo.checkedAt, 'Europe/Moscow')} МСК`}
       compactOnMobile={layoutReview}
       loading={currentCampaign && !livePromo && livePromoStatus === 'loading'}
       refreshing={currentCampaign && Boolean(livePromo) && livePromoStatus === 'loading'}
@@ -6377,6 +6373,8 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const showAccrualOverview = visualPreview && oneCShadowCalculation && (!workspaceFinalRun || showCurrentComparison);
   const showMobileAccrualSummary = Boolean(layoutReview && showAccrualOverview && !workspaceFinalRun);
   const accrualDate = oneCShadowSource ? formatPayrollControlDate(oneCShadowSource.period.verifiedThrough) : '—';
+  const accrualCheckedAt = oneCShadowSource?.source.checkedAt && Number.isFinite(Date.parse(oneCShadowSource.source.checkedAt))
+    ? `${formatPayrollSourceTimestamp(oneCShadowSource.source.checkedAt, 'Europe/Moscow')} МСК` : undefined;
   const promoReviewSaveReason = oneCShadowSource?.retailPromoNeedsReview ? 'Сначала подтвердите продажи и возвраты по акции.' : '';
   const SupportPanel = layoutReview ? 'details' : 'div';
   const revealSupport = () => {
@@ -6435,6 +6433,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
             <strong className='text-xl tabular-nums text-slate-950'>{formatMoney(automaticPayrollDisplayedTotal(oneCShadowCalculation.comparisons, 'shadowGrossPay'))}</strong>
           </div>
           <p className='mt-1 text-xs text-slate-600'>{accrualDate === '—' ? 'Дата расчёта недоступна' : `Данные по ${accrualDate} включительно`}</p>
+          {accrualCheckedAt && <p className='mt-0.5 text-xs text-slate-600'>Проверено {accrualCheckedAt}</p>}
         </section>}
 
         {correctingPayroll && correction && <div role='status' className='flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3 text-sm'>
@@ -6461,6 +6460,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
           periodKey={selectedPayrollPeriodKey}
           period={`${months[Number(month)]} ${year}`}
           date={accrualDate}
+          updatedAt={accrualCheckedAt}
           costVerified={Boolean(oneCShadowSource?.close.ready && !oneCShadowCalculation.payrollCostPendingRows && !oneCShadowSource.blockingIssues.some(issue => /себестоим/i.test(issue)))}
           advancesLoading={!oneCAdvances && !oneCAdvancesError}
           attendanceLoading={isAttendancePreviewRefreshing}
@@ -6798,6 +6798,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
             }}>← Вернуться к расчёту</button>}
             <PayrollDraftStatus sync={draftSync} historyOnly />
             <PayrollDailyOneCControl
+              initialSource={initialAccrual}
               replacement={reviewSourceReplacement}
               hasFinalPayroll={Boolean(workspaceFinalRun)}
               month={month}

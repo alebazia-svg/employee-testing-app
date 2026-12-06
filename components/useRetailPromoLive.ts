@@ -9,12 +9,13 @@ type LiveRead<T> = {
 };
 
 type ReadOptions<T> = {
+  initialValue?: T;
   isComplete?: (value: T) => boolean;
   keepLastOnFailure?: boolean;
 };
 
 export function useRetailPromoLive<T>(url: string | null, options?: ReadOptions<T>): LiveRead<T> {
-  const { isComplete, keepLastOnFailure = false } = options ?? {};
+  const { initialValue, isComplete, keepLastOnFailure = false } = options ?? {};
   const [result, setResult] = useState<(LiveRead<T> & { url: string })>();
   useEffect(() => {
     if (!url) return;
@@ -25,7 +26,7 @@ export function useRetailPromoLive<T>(url: string | null, options?: ReadOptions<
       flight = controller;
       setResult(previous => ({
         url,
-        value: previous?.url === url ? previous.value : undefined,
+        value: previous?.url === url ? previous.value : initialValue,
         status: 'loading',
       }));
       const timer = window.setTimeout(() => controller.abort(), 18000);
@@ -61,7 +62,7 @@ export function useRetailPromoLive<T>(url: string | null, options?: ReadOptions<
       stop();
       flight?.abort();
     };
-  }, [url, isComplete, keepLastOnFailure]);
+  }, [url, initialValue, isComplete, keepLastOnFailure]);
   if (!url) return { status: 'idle' };
-  return result?.url === url ? result : { status: 'loading' };
+  return result?.url === url ? result : { status: 'loading', value: initialValue };
 }
