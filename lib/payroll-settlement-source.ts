@@ -1,4 +1,5 @@
 import 'server-only';
+import { FILM_PERSONAL_RECIPIENT_REF, isTimurEarlyNovemberAdvance } from './payroll-trainee';
 import { readPayrollCashWindow } from './payroll-one-c-payments';
 import { payrollSettlementWindow } from './payroll-settlement-window';
 import { getPayrollOneCBalances, getPayrollOneCCashPayments, getPayrollOneCLedger, getPayrollOneCAdvances } from './payroll-one-c-control-source';
@@ -45,8 +46,10 @@ export async function readPayrollSettlementSource(periodKey: string, today: stri
     task = (async () => {
       // Private monthly projection does not need the all-period debt report.
       const balance = includeBalance ? await getPayrollOneCBalances(today).catch(() => { throw new PayrollSettlementReadError('balances'); }) : null;
+      const needsTimurRefresh = periodKey === '2026-11' && archivedPrevious?.value.cash.documents.some(document =>
+        isTimurEarlyNovemberAdvance(document) && document.employeeRef.toLowerCase() !== FILM_PERSONAL_RECIPIENT_REF);
       const previousMonthRead = includePreviousMonth && periodKey >= '2026-11'
-        ? archivedPrevious?.value ?? readPreviousSettlementMonth(periodKey) : undefined;
+        ? (!needsTimurRefresh ? archivedPrevious?.value : undefined) ?? readPreviousSettlementMonth(periodKey) : undefined;
       const [cash, ledger, previousMonth] = await Promise.all([
         readPayrollCashWindow(window.dateFrom, window.dateTo, getPayrollOneCCashPayments)
           .catch(() => { throw new PayrollSettlementReadError('cash'); }),

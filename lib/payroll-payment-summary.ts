@@ -1,16 +1,19 @@
+import { FILM_PERSONAL_RECIPIENT_REF, FILM_TRAINEE_NAME, isTimurOctoberPersonalReceipt, timurNovemberAdvanceSplit } from './payroll-trainee';
+import { MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, displayedPayrollPayout, inferPayrollPlanInstallments, nextPayrollDate, usesExactPayrollPayout, type PayrollPlanInput } from './payroll-upcoming-plan';
 import { employeeSalaryBalance, type PayrollBalanceRead } from './payroll-one-c-balances';
 import { resolvePayrollSettlementIdentities, type PayrollCashRead } from './payroll-one-c-payments';
-import { payrollPostedAccrual, payrollPostedFirstPayout, type PayrollLedgerRead } from './payroll-one-c-ledger';
+import { isFullSalaryLedgerPosting, isTimurOctoberPersonalPosting, payrollLedgerAccrualPeriod, payrollPostedAccrual, payrollPostedComponents, payrollPostedFirstPayout, payrollPostedMuhamedNovember, type PayrollLedgerRead } from './payroll-one-c-ledger';
 import { oldestPayrollDebt } from './payroll-oldest-debt';
-import { FIRST_INFERRED_PAYROLL_PERIOD, reconcilePayrollPayments } from './payroll-payment-allocation';
-import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, roundFilmNovemberAdvanceMinor } from './payroll-trainee';
+import { FIRST_INFERRED_PAYROLL_PERIOD, reconcilePayrollPayments, type PayrollReceiptMonthChoice } from './payroll-payment-allocation';
+import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, roundFilmNovemberAdvanceMinor } from './payroll-trainee';
 import { resolveTimurNovemberPosting, timurNovemberPostedDebt } from './payroll-timur-settlement';
 
 type Accrual = Omit<PayrollPlanInput, 'documents'>;
 export type Evidence = { periodKey: string; balance: PayrollBalanceRead; cash: PayrollCashRead; ledger?: PayrollLedgerRead;
   previousMonth?: { cash: PayrollCashRead; ledger: PayrollLedgerRead };
   timurNovemberAccrual?: Accrual;
+  receiptMonthChoices?: PayrollReceiptMonthChoice[];
 };
 
 function previousPayrollCredit(data: Evidence, employee: string, refs: readonly string[]) {
@@ -60,14 +63,20 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   const ledger = data.ledger && employee === FILM_TRAINEE_NAME && novemberPlan?.approvedAccrual
     ? resolveTimurNovemberPosting(data.ledger, refs, cashPayrollAccrualMinor(novemberPlan)) : data.ledger;
   const currentDocuments = data.cash.documents.filter(d => d.identityConfirmed && refs.includes(d.employeeRef.toLowerCase()));
-  const oldestDebt = refs.length === 1 ? oldestPayrollDebt(employee, refs[0], data.periodKey, data.ledger, data.cash, balance.remainingMinor) : null;
-  const postedFirstPayout = payrollPostedFirstPayout(ledger, refs, data.periodKey);
-  const priorCreditMinor = previousPayrollCredit(data, employee, refs);
-  const postedInstallments = plan ? inferPayrollPlanInstallments(plan, data.periodKey, ledger, refs, postedFirstPayout, priorCreditMinor) : undefined;
   const approvedAccrual = plan?.approvedAccrual ? { period: data.periodKey, amountMinor: cashPayrollAccrualMinor(plan) } : undefined;
+  const oldestDebt = refs.length === 1 ? oldestPayrollDebt(employee, refs[0], data.periodKey, data.ledger, data.cash, balance.remainingMinor, balance.creditMinor, approvedAccrual?.amountMinor) : null;
+  const postedFirstPayout = payrollPostedFirstPayout(ledger, refs, data.periodKey);
+  const receiptMonthChoices = data.receiptMonthChoices?.length ? new Map(data.receiptMonthChoices.map(choice => [choice.receiptKey, choice])) : undefined;
   const previous = data.previousMonth;
-  const previousParts = previous && reconcilePayrollPayments(employee, refs, previous.cash, previous.ledger,
-    undefined, { forwardTo: data.periodKey }).parts;
+  const previousReconciliation = previous && reconcilePayrollPayments(employee, refs, previous.cash, previous.ledger,
+    undefined, { forwardTo: data.periodKey, receiptMonthChoices });
+  const previousParts = new Map(previousReconciliation?.parts);
+  const transferredAdvance = employee === FILM_TRAINEE_NAME && data.periodKey === FILM_NOVEMBER_CREDIT_PERIOD
+    && previousReconciliation?.cashMatched ? previous?.cash.documents.find(doc => refs.includes(doc.employeeRef.toLowerCase())
+      && timurNovemberAdvanceSplit(doc)) : undefined;
+  const transferredAdvanceMinor = transferredAdvance ? Math.round(timurNovemberAdvanceSplit(transferredAdvance)!.december * 100) : 0;
+  const priorCreditMinor = transferredAdvanceMinor || previousPayrollCredit(data, employee, refs);
+  const postedInstallments = plan ? inferPayrollPlanInstallments(plan, data.periodKey, ledger, refs, postedFirstPayout, priorCreditMinor) : undefined;
   const previousAdvances = previous?.cash.documents.filter(document => {
     const part = previousParts?.get(document.key);
     return part?.period === data.periodKey && part.advance > 0;
@@ -75,28 +84,45 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   const previousAdvanceMinor = previousAdvances.reduce((sum, document) =>
     sum + Math.round((previousParts?.get(document.key)?.advance ?? 0) * 100), 0);
   const carriedAdvance = previousAdvanceMinor ? { period: data.periodKey, amountMinor: previousAdvanceMinor } : undefined;
-  const reconciliation = reconcilePayrollPayments(employee, refs, data.cash, ledger, postedInstallments?.matched,
-    { approvedAccrual, carriedAdvance });
-  const documents = [...previousAdvances, ...currentDocuments];
-  const assignments = new Map(reconciliation.parts);
+  const octoberReceipt = employee === FILM_TRAINEE_NAME && data.periodKey === '2026-10'
+    && refs.includes(FILM_PERSONAL_RECIPIENT_REF) ? currentDocuments.find(isTimurOctoberPersonalReceipt) : undefined;
+  const confirmedOctoberPosting = Boolean(octoberReceipt && data.ledger?.allocationEvidence?.movements.some(isTimurOctoberPersonalPosting));
+  const reconcile = (recipients: string[]) => reconcilePayrollPayments(employee, recipients, data.cash, ledger, postedInstallments?.matched,
+    { approvedAccrual, carriedAdvance, receiptMonthChoices });
+  // In the confirmed October transfer the old and personal 1C accounts must reconcile separately.
+  const [reconciliation, secondAccount] = confirmedOctoberPosting && refs.length === 2
+    ? refs.map(ref => reconcile([ref])) : [reconcile(refs)];
+  const allocationIssues = new Map([...reconciliation.issues, ...(secondAccount?.issues ?? [])]);
+  const clarifications = new Map([...(reconciliation.clarifications ?? []), ...(secondAccount?.clarifications ?? [])]);
+  const reconciliationComplete = reconciliation.complete && (secondAccount?.complete ?? true);
+  const documents = [...previousAdvances, ...(transferredAdvance ? [transferredAdvance] : []), ...currentDocuments];
+  const assignments = new Map([...reconciliation.parts, ...(secondAccount?.parts ?? [])]);
   for (const document of previousAdvances) assignments.set(document.key, previousParts?.get(document.key) ?? null);
   const allocations = documents.map(document => ({document, parts: assignments.get(document.key)}));
-  const hasReconciledAdvance = reconciliation.complete && allocations.some(({parts}) =>
+  const hasReconciledAdvance = reconciliationComplete && allocations.some(({parts}) =>
     parts?.period === data.periodKey && parts.basis === 'inferred' && parts.advance > 0);
   const monthly = carriedAdvance || hasReconciledAdvance && !oldestDebt?.olderDebt ? null : oldestDebt;
   const advances = allocations.reduce((sum, {parts}) => sum + (parts?.period === data.periodKey ? Math.round(parts.advance * 100) : 0), 0) / 100;
-  const periodPaid = allocations.reduce((sum, {document,parts}) => sum + (parts?.period === data.periodKey ? Math.round(document.amount * 100) : 0), 0) / 100;
+  const periodPaid = allocations.reduce((sum, {document,parts}) => sum + (parts?.period === data.periodKey ? Math.round((parts.allocatedAmount ?? document.amount) * 100) : 0), 0) / 100;
   // The November posting used the full month for these two employees.
   // Do not assume the same meaning for later first-day postings.
   const firstPayoutIsMonthly = data.periodKey === '2026-11' && refs.length === 1
     && (employee === 'Даудова Татьяна' || employee === 'Тохов Астемир');
-  const accruedInOneC = payrollPostedAccrual(ledger, identity, data.periodKey, firstPayoutIsMonthly);
-  const verifiedRemaining = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD && reconciliation.complete && accruedInOneC !== null
-    ? Math.max(0, Math.round((accruedInOneC - periodPaid) * 100) - priorCreditMinor) / 100 : null;
+  const muhamedNovemberPosting = data.periodKey === '2026-11' && employee === MUHAMED_PAYROLL_NAME && identity === MUHAMED_ONE_C_REF
+    ? payrollPostedMuhamedNovember(data.ledger) : null;
+  const accruedInOneC = muhamedNovemberPosting ?? payrollPostedAccrual(ledger, identity, data.periodKey, firstPayoutIsMonthly);
+  const postedComponents = payrollPostedComponents(data.ledger, refs, data.periodKey);
+  const hasMonthlyPosting = (confirmedOctoberPosting && accruedInOneC === octoberReceipt?.amount)
+    || muhamedNovemberPosting !== null || firstPayoutIsMonthly || Boolean(data.ledger?.allocationEvidence?.movements.some(row =>
+    row.sign === -1 && refs.includes(row.employeeRef) && payrollLedgerAccrualPeriod(row) === data.periodKey
+    && isFullSalaryLedgerPosting(row)));
+  const verifiedRemaining = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD && reconciliationComplete && accruedInOneC !== null
+    ? Math.max(0, Math.round((accruedInOneC - periodPaid) * 100) / 100) : null;
   const reconciliationIssue = data.periodKey >= FIRST_INFERRED_PAYROLL_PERIOD ? reconciliation.sourceIssue : undefined;
-  return { balance, documents, monthly, assignments, allocationIssues: reconciliation.issues, reconciliationIssue, verifiedRemaining,
-    accruedInOneC, postedFirstPayout, postedInstallments, reconciliationComplete: reconciliation.complete, priorCreditMinor,
-    advances: monthly?.advances ?? advances, periodPaid: monthly?.paid ?? periodPaid, unassigned: monthly ? 0 : reconciliation.issues.size,
+  return { balance, documents, monthly, assignments, allocationIssues, clarifications, reconciliationIssue, verifiedRemaining,
+    accruedInOneC, hasMonthlyPosting, postedComponents, postedFirstPayout, postedInstallments, reconciliationComplete: Boolean(monthly) || reconciliationComplete, priorCreditMinor,
+    carriedReceiptsMatched: previousAdvances.length === 0 || previousReconciliation?.cashMatched === true,
+    advances: monthly?.advances ?? advances, periodPaid: monthly?.paid ?? periodPaid, unassigned: monthly ? 0 : allocationIssues.size,
     paid: documents.reduce((s, d) => s + Math.round(d.amount * 100), 0) / 100 };
 }
 
@@ -108,7 +134,7 @@ export function payrollPlanSource(summary: ReturnType<typeof paymentCardSummary>
     allocationIssues: summary?.allocationIssues,
     reconciliationIssue: summary?.reconciliationIssue,
     postedFirstPayout: summary?.postedFirstPayout,
-    postedInstallments: summary?.postedInstallments,
+    postedInstallments: summary?.monthly && summary.postedInstallments?.issues.length ? undefined : summary?.postedInstallments,
     priorCreditMinor: summary?.priorCreditMinor,
     allocatedAmounts: summary?.monthly ? new Map(summary.monthly.currentDocuments.map(item => [item.key, item.amount])) : undefined,
   };

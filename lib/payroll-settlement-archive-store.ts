@@ -2,25 +2,32 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { agentCreditCommissionEmployee, isPayrollEmployeeActiveForPeriod, payrollEmployees } from './payroll-calculation-engine';
-import { calendarPayrollEvidence, inspectPayrollSettlement, payrollCalendarMonth, type ArchivedPayrollRow,
-  type PayrollSettlementArchiveStatus, type PayrollSettlementEvidence } from './payroll-settlement-archive';
+import { calendarPayrollEvidence, compareArchivedPayrollSettlement, inspectPayrollSettlement, payrollCalendarMonth, type ArchivedPayrollRow,
+  type PayrollAutomaticCloseHold, type PayrollSettlementArchiveStatus, type PayrollSettlementEvidence } from './payroll-settlement-archive';
 import { payrollPaymentMonth } from './payroll-settlement-month';
 import { matchPayrollAdvanceEmployee } from './payroll-one-c-advances';
 import { readPayrollSettlementSource } from './payroll-settlement-source';
 import { readZalinaAgreement } from './payroll-zalina-agreement';
-import type { PayrollPlanInput } from './payroll-upcoming-plan';
+import { payrollSettlementRulesEnabled } from './payroll-local-auto-close';
+import { FIRST_PLANNED_PERIOD, type PayrollPlanInput } from './payroll-upcoming-plan';
+import { paymentCardSummary } from './payroll-payment-summary';
+import type { PayrollReceiptMonthChoice } from './payroll-payment-allocation';
 import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_TRAINEE_NAME } from './payroll-trainee';
 import { createPersonalPayrollSourceCache } from './payroll-personal-source-cache';
 import { employeePayrollMonths } from './employee-payroll-view';
 
 const ARCHIVE_KIND = 'PAYOUT_RECONCILIATION';
 const AUDIT_KIND = 'PAYOUT_RECONCILIATION_AUDIT';
+const RECEIPT_MONTH_KIND = 'PAYOUT_RECEIPT_MONTH';
 const ARCHIVE_VERSION = 1;
 
 type Archive = {
   runId: number;
   sealedAt: string;
-  sealedBy: number;
+  sealedBy: number | null;
+  automatically?: boolean;
+  tolerance?: true;
+  recurring?: true;
   reviewedAt: string;
   changedAt?: string;
   auditFailedAt?: string;
@@ -52,7 +59,7 @@ type StoredArchive = NonNullable<Awaited<ReturnType<typeof readArchive>>>;
 
 function statusOf(archive: StoredArchive): PayrollSettlementArchiveStatus {
   const { row, data } = archive;
-  return { status: data.changedAt ? 'changed' : 'archived', revision: row.revision, sealedAt: data.sealedAt, reviewedAt: data.reviewedAt, auditFailedAt: data.auditFailedAt };
+  return { status: data.changedAt ? 'changed' : 'archived', revision: row.revision, sealedAt: data.sealedAt, reviewedAt: data.reviewedAt, auditFailedAt: data.auditFailedAt, automatically: data.automatically };
 }
 
 async function currentFinal(periodKey: string) {
@@ -61,6 +68,62 @@ async function currentFinal(periodKey: string) {
       employeeName: true, salaryType: true, grossPay: true, netPay: true, dayPay: true, fixedDeduction: true,
       advance: true, agentCreditCommission: true,
     } } } });
+}
+
+function settlementEntryStatus(archive: StoredArchive | null, finalId: number | undefined) {
+  if (!archive) return 'open';
+  if (archive.data.changedAt) return 'changed';
+  if (archive.data.auditFailedAt) return 'audit-unavailable';
+  if (finalId !== archive.data.runId) return 'changed';
+  return archive.data.totals.length && archive.data.totals.every(row => row.remainingMinor === 0)
+    ? archive.data.automatically ? 'closed-automatically' : 'closed' : 'open';
+}
+
+/** Only a valid settlement of the current final run can move the landing page on. */
+export async function payrollSettlementEntryStatus(period: string) {
+  const [archive, final] = await Promise.all([readArchive(period), prisma.payrollRun.findFirst({
+    where: { status: 'FINAL', period: { periodKey: period } },
+    orderBy: { id: 'desc' }, select: { id: true },
+  })]);
+  return settlementEntryStatus(archive, final?.id);
+}
+
+export async function localPayrollSettlementPeriods(previous: string) {
+  const range = { gte: FIRST_PLANNED_PERIOD < previous ? FIRST_PLANNED_PERIOD : previous, lte: previous };
+  const [periods, archives] = await Promise.all([
+    prisma.payrollPeriod.findMany({ where: { periodKey: range, runs: { some: { status: 'FINAL' } } },
+      orderBy: { periodKey: 'asc' }, select: { periodKey: true, runs: {
+        where: { status: 'FINAL' }, orderBy: { id: 'desc' }, take: 1, select: { id: true },
+      } } }),
+    prisma.payrollOneCControlSnapshot.findMany({ where: { periodKey: range, kind: ARCHIVE_KIND } }),
+  ]);
+  const snapshots = new Map(archives.map(row => [row.periodKey, archivedPayload(row)]));
+  const statuses = periods.map(({ periodKey, runs }) => ({
+    periodKey, status: settlementEntryStatus(snapshots.get(periodKey) ?? null, runs[0]?.id),
+  }));
+  return {
+    pending: statuses.find(row => row.status === 'open')?.periodKey,
+    review: statuses.find(row => row.status === 'changed' || row.status === 'audit-unavailable'),
+  };
+}
+
+export async function verifyArchivedPayrollPeriod(period: string) {
+  const archive = await readArchive(period);
+  if (!archive || archive.data.changedAt) return;
+  try {
+    const run = await currentFinal(period);
+    if (!run || run.id !== archive.data.runId) {
+      await flagChange(archive, true);
+      return;
+    }
+    // Verify the captured interval. New cash outside the interval is handled
+    // separately so ordinary next-month activity does not invalidate an archive.
+    const evidence = await loadFresh(period, archive.data.evidence.cash.dateTo, true, false);
+    const inspection = inspectPayrollSettlement(evidence, archiveAccruals(run, period), archive.data.tolerance === true, archive.data.recurring === true);
+    await flagChange(archive, !inspection.complete || inspection.hash !== archive.row.contentHash);
+  } catch {
+    await flagChange(archive, false, true);
+  }
 }
 
 type Final = NonNullable<Awaited<ReturnType<typeof currentFinal>>>;
@@ -86,7 +149,13 @@ async function loadFresh(period: string, today: string, refresh: boolean, useArc
     previousCalendar && previous ? { value: previousCalendar, revision: previous.row.revision } : undefined);
   if (!settlement.balance) throw Error('PAYROLL_BALANCE_MISSING');
   const agreement = period === '2026-11' ? readZalinaAgreement(settlement.cash) : null;
-  return { ...settlement, balance: settlement.balance, agreement,
+  const savedChoices = payrollSettlementRulesEnabled(period) ? await prisma.payrollOneCControlSnapshot.findMany({
+    where: { kind: RECEIPT_MONTH_KIND, dateFrom: { gte: settlement.previousMonth?.cash.dateFrom ?? settlement.cash.dateFrom, lte: settlement.cash.dateTo } },
+    select: { payload: true },
+  }) : [];
+  const receiptMonthChoices = savedChoices.map(({ payload }) => payload as unknown as PayrollReceiptMonthChoice)
+    .map(({ receiptKey, sourceVersion, month, advance }) => ({ receiptKey, sourceVersion, month, advance }));
+  return { ...settlement, balance: settlement.balance, agreement, receiptMonthChoices,
     timurNovemberAccrual: priorFinal ? archiveAccruals(priorFinal, previousPeriod).find(row => row.name === FILM_TRAINEE_NAME) : undefined };
 }
 
@@ -114,6 +183,71 @@ export async function readPersonalPayrollStatement(period: string, today: string
   return snapshot ? { ...snapshot, archivedRows: undefined } : null;
 }
 
+export async function confirmAdminPayrollReceiptMonth(period: string, today: string, userId: number,
+  { receiptKey, month, sourceVersion }: Pick<PayrollReceiptMonthChoice, 'receiptKey' | 'month' | 'sourceVersion'>) {
+  if (!payrollSettlementRulesEnabled(period)) return { error: 'Подтверждение месяца недоступно для этой ведомости.' };
+  const [run, evidence] = await Promise.all([currentFinal(period), loadFresh(period, today, true, true)]);
+  if (!run) return { error: 'Сначала утвердите ведомость за выбранный месяц.' };
+  const receipt = evidence.cash.documents.find(document => document.key === receiptKey);
+  if (!receipt) return { error: 'Расходник изменился или недоступен. Обновите выплаты.' };
+  const accruals = archiveAccruals(run, period);
+  const names = accruals.map(row => row.name);
+  const matches = accruals.map(row => paymentCardSummary(evidence, row.name, names, row))
+    .filter(summary => summary?.documents.some(document => document.key === receiptKey));
+  const summary = matches.length === 1 ? matches[0] : null;
+  const saved = evidence.receiptMonthChoices?.find(choice => choice.receiptKey === receiptKey);
+  if (saved && saved.sourceVersion === sourceVersion && saved.month === month && summary?.assignments.get(receiptKey)?.basis === 'confirmed-month') {
+    return { month };
+  }
+  const review = summary?.monthly ? undefined : summary?.clarifications.get(receiptKey);
+  if (!review || review.reason !== 'period' || !review.periods.includes(period) || !review.periods.includes(month)
+    || review.selection?.sourceVersion !== sourceVersion) return { error: 'Варианты сверки изменились. Обновите выплаты.' };
+
+  const calendarMonth = receipt.documentDate.slice(0, 7);
+  const choice = { receiptKey, sourceVersion, month, advance: review.selection.advance };
+  const key = { periodKey: calendarMonth, kind: RECEIPT_MONTH_KIND, dateFrom: receipt.documentDate, dateTo: receiptKey };
+  try {
+    return await prisma.$transaction(async tx => {
+      const periods = [...new Set([period, month])].sort();
+      await tx.$queryRaw`SELECT id FROM "PayrollPeriod" WHERE "periodKey" IN (${Prisma.join(periods)}) ORDER BY "periodKey" FOR UPDATE`;
+      const closed = await tx.payrollOneCControlSnapshot.findFirst({ where: { kind: ARCHIVE_KIND, periodKey: { in: periods } }, select: { id: true } });
+      if (closed) return { error: 'Один из месяцев уже закрыт. Сначала проверьте архив выплат.' };
+      const latest = await tx.payrollRun.findFirst({ where: { periodId: run.periodId, status: 'FINAL' }, orderBy: { id: 'desc' }, select: { id: true } });
+      if (latest?.id !== run.id) return { error: 'Ведомость изменилась. Обновите выплаты.' };
+      const current = await tx.payrollOneCControlSnapshot.findUnique({ where: { periodKey_kind_dateFrom_dateTo: key } });
+      if (current && (current.payload as unknown as PayrollReceiptMonthChoice).sourceVersion === sourceVersion) {
+        return (current.payload as unknown as PayrollReceiptMonthChoice).month === month ? { month }
+          : { error: 'Месяц уже подтверждён. Обновите выплаты.' };
+      }
+      const values = { payloadVersion: 1, payload: { ...choice, confirmedBy: userId, confirmedAt: new Date().toISOString() },
+        contentHash: sourceVersion, sourceCheckedAt: new Date(evidence.cash.checkedAt) };
+      if (current) {
+        // Retain the earlier decision when 1C changes the source of the same receipt.
+        await tx.payrollOneCControlSnapshot.create({ data: { ...key, kind: `${RECEIPT_MONTH_KIND}_REV_${current.revision}`,
+          payload: current.payload as Prisma.InputJsonValue, payloadVersion: current.payloadVersion, contentHash: current.contentHash,
+          sourceCheckedAt: current.sourceCheckedAt } });
+        await tx.payrollOneCControlSnapshot.update({ where: { id: current.id }, data: { ...values, revision: { increment: 1 } } });
+      } else await tx.payrollOneCControlSnapshot.create({ data: { ...key, ...values } });
+      return { month };
+    });
+  } catch (error) {
+    if (uniqueError(error)) return { error: 'Сверка обновилась. Повторите проверку выплат.' };
+    throw error;
+  }
+}
+
+/** A candidate check that never changes the current or archived payroll statements. */
+export async function inspectAdminPayrollSettlementForClose(period: string, today: string) {
+  const [archive, final] = await Promise.all([readArchive(period), currentFinal(period)]);
+  const status = settlementEntryStatus(archive, final?.id);
+  if (archive || !final) return { status: !final && !archive ? 'no-final' : status, ready: false };
+  const evidence = await loadFresh(period, today, true, true);
+  const review = inspectPayrollSettlement(evidence, archiveAccruals(final, period), true, true);
+  return { status: review.safeForAutomaticClose ? 'ready' : review.automaticCloseHold?.reason ?? 'open', ready: review.safeForAutomaticClose,
+    remainingMinor: review.rows.reduce((sum, row) => sum + (row.remainingMinor ?? 0), 0), employees: review.rows.length,
+    blocked: review.blocked.length, checkedAt: evidence.cash.checkedAt };
+}
+
 async function flagChange(archive: StoredArchive, changed: boolean, auditFailed = false) {
   const reviewedAt = new Date().toISOString();
   const data = { ...archive.data, reviewedAt: auditFailed ? archive.data.reviewedAt : reviewedAt,
@@ -126,14 +260,19 @@ async function flagChange(archive: StoredArchive, changed: boolean, auditFailed 
   return updated.count ? { ...archive, data } : await readArchive(archive.row.periodKey) ?? archive;
 }
 
-export async function readAdminPayrollSettlement(period: string, today: string, refresh: boolean) {
+export async function readAdminPayrollSettlement(period: string, today: string, refresh: boolean, autoClose = false, explainAutoClose = false) {
   const [stored, final] = await Promise.all([readArchive(period), currentFinal(period)]);
   const archive = stored && final?.id !== stored.data.runId && !stored.data.changedAt ? await flagChange(stored, true) : stored;
   const canArchive = Boolean(final && period < today.slice(0, 7));
+  const tolerance = archive ? archive.data.tolerance === true : payrollSettlementRulesEnabled(period);
+  const recurring = archive ? archive.data.recurring === true : tolerance;
+  const detailsFor = (evidence: PayrollSettlementEvidence) => final && tolerance
+    ? inspectPayrollSettlement(evidence, archiveAccruals(final, period), tolerance, recurring).settlementDetails : undefined;
   if (archive && !archive.data.changedAt && !refresh) {
-    return { ...archive.data.evidence, archive: statusOf(archive), canArchive, archivedRows: archive.data.totals };
+    return { ...archive.data.evidence, archive: statusOf(archive), canArchive, archivedRows: archive.data.totals,
+      settlementDetails: detailsFor(archive.data.evidence) };
   }
-  const live = await loadFresh(period, today, refresh, !archive).catch(error => {
+  const live = await loadFresh(period, today, refresh || Boolean(archive?.data.changedAt), !archive).catch(error => {
     if (!archive || refresh) throw error;
     return null;
   });
@@ -141,23 +280,58 @@ export async function readAdminPayrollSettlement(period: string, today: string, 
     archivedRows: archive.data.totals, canArchive: false, archiveSourceUnavailable: true };
   if (!live) throw Error('PAYROLL_SETTLEMENT_MISSING');
   let resultArchive = archive;
-  if (archive && refresh && !archive.data.changedAt && final) {
-    const inspection = inspectPayrollSettlement(live, archiveAccruals(final, period));
+  if (recurring && archive && refresh && !archive.data.changedAt && live.cash.dateTo > archive.data.evidence.cash.dateTo) {
+    if (hasLateReceipt(archive, live.cash.documents)) await flagChange(archive, true);
+    else await verifyArchivedPayrollPeriod(period);
+    resultArchive = await readArchive(period) ?? archive;
+    if (!resultArchive.data.changedAt) {
+      return { ...resultArchive.data.evidence, archive: statusOf(resultArchive), canArchive,
+        archivedRows: resultArchive.data.totals, settlementDetails: detailsFor(resultArchive.data.evidence) };
+    }
+  }
+  const inspection = final && ((archive && (archive.data.changedAt || refresh)) || (!archive && (autoClose || explainAutoClose || tolerance) && canArchive))
+    ? inspectPayrollSettlement(live, archiveAccruals(final, period), tolerance, recurring) : null;
+  if (archive && refresh && !resultArchive?.data.changedAt && inspection) {
     resultArchive = await flagChange(archive, !inspection.complete || inspection.hash !== archive.row.contentHash);
   }
-  return { ...live, archive: resultArchive ? statusOf(resultArchive) : null, canArchive, archivedRows: resultArchive?.data.totals };
+  if (autoClose && canArchive && !archive && inspection?.safeForAutomaticClose) {
+    // Verify a complete fresh read before persisting; the initial display can use cached sources.
+    const result = await closeAdminPayrollSettlement(period, today, null).catch(() => null);
+    if (result && 'archive' in result) {
+      const saved = await readArchive(period);
+      if (saved && !saved.data.changedAt && saved.data.runId === final?.id) {
+        return { ...saved.data.evidence, archive: statusOf(saved), canArchive, archivedRows: saved.data.totals,
+          settlementDetails: detailsFor(saved.data.evidence) };
+      }
+    }
+  }
+  const settlementComparison = resultArchive?.data.changedAt && inspection
+    ? compareArchivedPayrollSettlement(resultArchive.data.totals, resultArchive.data.evidence, inspection.rows, live)
+    : undefined;
+  const automaticCloseHold: PayrollAutomaticCloseHold | undefined = resultArchive ? undefined
+    : explainAutoClose ? !final ? { reason: 'no-final' } : inspection?.automaticCloseHold ?? { reason: 'awaiting-check' }
+      : tolerance ? inspection?.automaticCloseHold : undefined;
+  return { ...live, archive: resultArchive ? statusOf(resultArchive) : null, canArchive,
+    archivedRows: resultArchive?.data.totals, settlementComparison, automaticCloseHold,
+    settlementDetails: tolerance ? inspection?.settlementDetails : undefined,
+    settlementBlocked: tolerance && !resultArchive && period < FIRST_PLANNED_PERIOD ? inspection?.blocked : undefined };
 }
 
-export async function closeAdminPayrollSettlement(period: string, today: string, userId: number) {
+export async function closeAdminPayrollSettlement(period: string, today: string, userId: number | null) {
+  const automatically = userId === null;
   const [archive, run] = await Promise.all([readArchive(period), currentFinal(period)]);
   if (period >= today.slice(0, 7) || !run) return { error: 'Сначала утвердите ведомость завершившегося месяца.' };
   if (archive && !archive.data.changedAt && archive.data.runId === run.id) return { archive: statusOf(archive) };
+  if (automatically && archive) return { error: 'Изменившаяся сверка требует проверки.' };
   const evidence = await loadFresh(period, today, true, false);
-  const inspection = inspectPayrollSettlement(evidence, archiveAccruals(run, period));
+  const tolerance = payrollSettlementRulesEnabled(period);
+  const inspection = inspectPayrollSettlement(evidence, archiveAccruals(run, period), tolerance);
   if (!inspection.complete) return { error: 'Фиксация доступна после полной выдачи и сверки всех расходников.', blocked: inspection.blocked };
+  if (automatically && !inspection.safeForAutomaticClose) return { error: 'Выдачи требуют ручной сверки.' };
   if (!calendarPayrollEvidence(evidence)) return { error: 'Не удалось получить подтверждённые движения 1С за весь месяц.' };
   const sealedAt = new Date().toISOString();
-  const data: Archive = { runId: run.id, sealedAt, sealedBy: userId, reviewedAt: sealedAt, evidence, totals: inspection.rows };
+  const data: Archive = { runId: run.id, sealedAt, sealedBy: userId, automatically,
+    tolerance: tolerance ? true : undefined, recurring: tolerance ? true : undefined, reviewedAt: sealedAt, evidence, totals: inspection.rows };
   const values = { payloadVersion: ARCHIVE_VERSION, payload: json(data), contentHash: inspection.hash,
     sourceCheckedAt: new Date(evidence.cash.checkedAt) };
   try {
@@ -187,7 +361,18 @@ export async function closeAdminPayrollSettlement(period: string, today: string,
   }
 }
 
-export async function flagLateArchivedPayments(evidence: PayrollSettlementEvidence) {
+function hasLateReceipt(archive: StoredArchive, docs: PayrollSettlementEvidence['cash']['documents']) {
+  const period = archive.row.periodKey;
+  const names = archive.data.totals.map(row => row.name);
+  return docs.some(doc => {
+    if (!doc.identityConfirmed || doc.documentDate <= archive.data.evidence.cash.dateTo
+      || (doc.advancePeriod && doc.advancePeriod !== period)) return false;
+    const name = matchPayrollAdvanceEmployee({ ...doc, periodKey: period }, names);
+    return name && payrollPaymentMonth(name, doc)?.period === period;
+  });
+}
+
+export async function flagLateArchivedPayments(evidence: Pick<PayrollSettlementEvidence, 'periodKey' | 'cash'>) {
   const docs = evidence.cash.documents.filter(doc => doc.identityConfirmed);
   if (!docs.length) return;
   const possiblePeriods = new Set(docs.flatMap(doc => {
@@ -203,13 +388,7 @@ export async function flagLateArchivedPayments(evidence: PayrollSettlementEviden
   for (const candidate of candidates) {
     const archive = archivedPayload(candidate);
     if (!archive || archive.data.changedAt || archive.data.evidence.cash.dateTo >= evidence.cash.dateTo) continue;
-    const names = archive.data.totals.map(row => row.name);
-    const late = docs.some(doc => {
-      if (doc.documentDate <= archive.data.evidence.cash.dateTo || (doc.advancePeriod && doc.advancePeriod !== candidate.periodKey)) return false;
-      const name = matchPayrollAdvanceEmployee({ ...doc, periodKey: candidate.periodKey }, names);
-      return name && payrollPaymentMonth(name, doc)?.period === candidate.periodKey;
-    });
-    if (late) await flagChange(archive, true);
+    if (hasLateReceipt(archive, docs)) await flagChange(archive, true);
   }
 }
 
@@ -229,17 +408,7 @@ export async function auditOneArchivedPayrollMonth(today: string) {
     throw error;
   }
   try {
-    if (selected.data.changedAt) return;
-    const run = await currentFinal(selected.row.periodKey);
-    if (!run || run.id !== selected.data.runId) {
-      await flagChange(selected, true);
-      return;
-    }
-    const evidence = await loadFresh(selected.row.periodKey, selected.data.evidence.cash.dateTo, true, false);
-    const inspection = inspectPayrollSettlement(evidence, archiveAccruals(run, selected.row.periodKey));
-    await flagChange(selected, !inspection.complete || inspection.hash !== selected.row.contentHash);
-  } catch {
-    await flagChange(selected, false, true);
+    await verifyArchivedPayrollPeriod(selected.row.periodKey);
   } finally {
     // A changed month or unavailable source must not starve other archived months.
     await prisma.payrollOneCControlSnapshot.updateMany({

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FILM_TRAINEE_NAME as employee, FILM_PERSONAL_NAME as personal } from '../lib/payroll-trainee';
+import { FILM_TRAINEE_NAME as employee, FILM_PERSONAL_NAME as personal, FILM_PERSONAL_RECIPIENT_REF } from '../lib/payroll-trainee';
 import { getPayrollSalesManagerNameForPeriod as seller, buildPayrollSalesCompactSnapshot, type PayrollSalesSourceRow } from '../lib/payroll-sales-classification';
 import { mapLegacyRetailTraineeRowsForPeriod } from '../lib/payroll-calculation-engine';
 import { applyPayrollOneCAdvances, type PayrollAdvanceRead } from '../lib/payroll-one-c-advances';
@@ -95,6 +95,34 @@ test('payment card and export combine approved identities, preserve actual docs 
   assert.equal(exported.paid,200);assert.equal(exported.advance,100);
   assert.deepEqual(resolvePayrollSettlementIdentities(employee,names,'2026-12',cash,balance),[oldRef,newRef],'old payment history is not a new sale');
   assert.equal(JSON.stringify({cash,balance,ledger}),before);
+});
+
+test('confirmed receipt on Timur’s personal account closes October and excludes his later advance', () => {
+  const receipt = { ...cash.documents[1], key: '2fa80e5b-d5fd-11f1-95c1-002590803daf:3', employeeRef: FILM_PERSONAL_RECIPIENT_REF,
+    documentNumber: '00OF-002009', documentDate: '2026-11-01', amount: 64800, comment: '', advancePeriod: null };
+  const advance = { ...receipt, key: 'advance:1', documentNumber: 'ADV', documentDate: '2026-11-11', amount: 58000,
+    comment: 'аванс 11.2026', advancePeriod: '2026-11' };
+  const old = { ...cash.documents[0], documentDate: '2026-10-16', advancePeriod: '2026-09', comment: 'аванс 09.2026' };
+  const posting = { key: 'd2039f36-d5dc-11f1-95c1-002590803daf:2', employeeRef: receipt.employeeRef,
+    organizationRef: '1c2d6c5c-251f-11ec-ac9f-0025901e48ee', date: receipt.documentDate, sign: -1, amountMinor: 6480000,
+    kind: 'asset_liability_movement', comment: 'Проценты за окт\n\n' };
+  const cashMovement = (doc: typeof receipt | typeof advance | typeof old) => ({ ...posting,
+    key: doc.key.replace(/:[0-9]+$/, ':4'), employeeRef: doc.employeeRef, date: doc.documentDate,
+    amountMinor: doc.amount * 100, sign: 1, kind: 'cash_expense', comment: '' });
+  const periodKey = '2026-10';
+  const evidence = { periodKey, cash: { ...cash, dateFrom: '2026-10-01', documents: [old, receipt, advance] },
+    balance: { ...balance, rows: [{ ...balance.rows[1], employeeRef: receipt.employeeRef, signedMinor: 5800000 }] },
+    ledger: { ...ledger, dateFrom: '2026-10-01', allocationEvidence: { opening: [], movements: [cashMovement(old), posting, cashMovement(receipt), cashMovement(advance)] } } };
+  const summary = paymentCardSummary(evidence, employee, names)!;
+  assert.equal(summary.reconciliationComplete, true);
+  assert.equal(summary.hasMonthlyPosting, true);
+  assert.equal(summary.periodPaid, 64800);
+  assert.equal(summary.accruedInOneC, 64800);
+  assert.equal(summary.advances, 0);
+  const brokenLedger = { ...evidence.ledger, allocationEvidence: { opening: [], movements: [cashMovement(old), posting, cashMovement(advance)] } };
+  assert.equal(paymentCardSummary({ ...evidence, ledger: brokenLedger }, employee, names)?.reconciliationComplete, false);
+  const changedCash = { ...evidence.cash, documents: [old, { ...receipt, key: 'other:3' }, advance] };
+  assert.equal(paymentCardSummary({ ...evidence, cash: changedCash }, employee, names)?.periodPaid, 0);
 });
 
 test('duplicate recipient, unrelated owner, zero refs and uncertain payments stay blocked', () => {

@@ -13,6 +13,7 @@ import { readZalinaAgreement, ZALINA_AGREEMENT_NAME } from './payroll-zalina-agr
 import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, isApprovedFilmRecipientPair, isConfirmedFilmLegacyRecipient,
   isFilmPersonalName, roundFilmNovemberAdvanceMinor } from './payroll-trainee';
 import { resolveTimurNovemberPosting, timurNovemberPostedDebt } from './payroll-timur-settlement';
+import { payrollSettlementDetail, verifiedPostedPayrollRemainingMinor } from './payroll-settlement-tolerance';
 
 // Legacy FINAL rows lack userId. An explicit, unique ADMIN payrollName owns a
 // named person's history; shared/reused trainee labels never grant access.
@@ -143,7 +144,7 @@ function samePersonalPayrollName(value: string, name: string) {
 
 /** Project just the authenticated employee's cash figures from the ADMIN calculation. */
 export function projectPersonalPayrollStatement(evidence: PayrollSettlementEvidence, approved: ApprovedDebtPlan,
-  names: string[], accrued: number, archivedRows?: ArchivedPayrollRow[]): PersonalSettlement | null {
+  names: string[], accrued: number, archivedRows?: ArchivedPayrollRow[], settlementRulesEnabled = false): PersonalSettlement | null {
   const { name } = approved;
   const { cash, ledger, balance, periodKey: period, previousMonth } = evidence;
   if (!ledger || period < FIRST_PLANNED_PERIOD || name === FILM_TRAINEE_NAME || names.filter(candidate => candidate === name).length !== 1) return null;
@@ -168,7 +169,9 @@ export function projectPersonalPayrollStatement(evidence: PayrollSettlementEvide
   const summary = paymentCardSummary(evidence, name, names, planInput);
   if (!summary || summary.unassigned || summary.reconciliationIssue || (!summary.monthly && !summary.reconciliationComplete)) return null;
   const plan = buildEmployeePaymentPlan({ ...planInput, ...payrollPlanSource(summary) }, period, evidence.agreement ?? null, cash.dateTo);
-  const remaining = monthlyPayrollRemainingMinor(plan);
+  const detail = settlementRulesEnabled ? payrollSettlementDetail(planInput, summary, plan, period) : null;
+  const settledRemaining = verifiedPostedPayrollRemainingMinor(detail, summary.priorCreditMinor);
+  const remaining = settledRemaining ?? monthlyPayrollRemainingMinor(plan);
   return remaining === null ? null : { accrued, paid: summary.periodPaid, remaining: remaining / 100, paymentBasis: 'statement' };
 }
 

@@ -1,5 +1,5 @@
 import { zalinaAgreementPart } from './payroll-zalina-agreement';
-import { FILM_TRAINEE_NAME, FILM_TRAINEE_PERIOD, FILM_PERSONAL_FROM, isFilmPersonalName, isApprovedFilmRecipientPair } from './payroll-trainee';
+import { FILM_TRAINEE_NAME, FILM_TRAINEE_PERIOD, FILM_PERSONAL_FROM, isFilmPersonalName, isApprovedFilmRecipientPair, timurNovemberAdvanceSplit } from './payroll-trainee';
 import { confirmedPayrollPaymentBreakdown, confirmedProcurementAdvance, muhamedCurrentMonthIssue, PROCUREMENT_TRAINEE_REF, MUHAMED_ONE_C_REF, MUHAMED_PAYROLL_NAME } from './payroll-payment-breakdown';
 
 export type PayrollAdvanceDocument = {
@@ -26,9 +26,9 @@ const cents = (value: unknown) => {
 // Deliberately accept a whole marker, not a substring of "не аванс" or a
 // free-form explanation. Unknown wording must never reduce an employee's pay.
 export function parsePayrollAdvanceComment(value: string): string | null {
-  const match = /^аванс\s+(?:за\s+)?(20\d{2})[.-](0[1-9]|1[0-2])\s*[.]?$/iu.exec(value.trim());
+  const match = /^аванс\s+(?:за\s+)?(20\d{2})[.,-](0[1-9]|1[0-2])\s*[.]?$/iu.exec(value.trim());
   if (match) return `${match[1]}-${match[2]}`;
-  const monthFirst = /^аванс\s+(?:за\s+)?(0[1-9]|1[0-2])[.-](20\d{2})\s*[.]?$/iu.exec(value.trim());
+  const monthFirst = /^аванс\s+(?:за\s+)?(0[1-9]|1[0-2])[.,-](20\d{2})\s*[.]?$/iu.exec(value.trim());
   return monthFirst ? `${monthFirst[2]}-${monthFirst[1]}` : null;
 }
 
@@ -90,6 +90,17 @@ export function parsePayrollAdvanceResponse(value: unknown, expected: {
       continue;
     }
     const markers = comments.map(parsePayrollAdvanceComment).filter((p): p is string => p !== null);
+    const timurSplit = timurNovemberAdvanceSplit({ key, employeeRef: string(row.employee_ref),
+      documentNumber: number, documentDate: iso, amount: amount / 100,
+      advancePeriod: comments.length === 1 ? markers[0] ?? null : null, identityConfirmed: row.employee_analytics_conflict === false });
+    if (timurSplit) {
+      const allocated = expected.periodKey === '2026-11' ? timurSplit.november
+        : expected.periodKey === '2026-12' ? timurSplit.december : 0;
+      if (allocated) documents.push({ key, employeeRef: string(row.employee_ref), employeeName: string(row.employee_name),
+        documentNumber: number, documentDate: rawDate, amount: allocated, periodKey: expected.periodKey });
+      continue;
+    }
+
     const ambiguous = comments.some((c) => /аванс/iu.test(c) && !parsePayrollAdvanceComment(c));
     if (ambiguous || new Set(markers).size > 1) {
       issues.push(`Расходник ${number || rawDate}: уточните месяц аванса в комментарии.`);

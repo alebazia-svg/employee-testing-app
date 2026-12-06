@@ -76,3 +76,27 @@ test('owner-confirmed November 2 payments belong to October without becoming new
     assert.equal(payrollPaymentMonth('Другой сотрудник', document), null);
   }
 });
+
+test('an explicitly assigned extra on the first is accepted at its actual amount in consecutive months', () => {
+  const employee = 'Ахобекова Залина';
+  const doc = { ...payment, employeeName: employee, documentDate: '2026-12-01',
+    amount: 45500, comment: '35000 аванс 11.2026' };
+  assert.deepEqual(payrollPaymentMonth(employee, doc),
+    { period: '2026-11', advance: 35000, days: 10500, basis: 'document' });
+  assert.deepEqual(payrollPaymentMonth(employee, { ...doc, documentDate: '2027-01-01', amount: 50000, comment: '30000 аванс 12.2026' }),
+    { period: '2026-12', advance: 30000, days: 20000, basis: 'document' });
+  assert.equal(payrollPaymentMonth(employee, { ...doc, comment: '35000 аванс 12.2026' }), null);
+});
+
+test('Marat cash is assigned to the current month from the confirmed October issue', () => {
+  const known = { ...payment, employeeName: 'Улубиев Марат',
+    employeeRef: '830a355a-aeab-11df-8fe6-00241d5a8bc3', documentDate: '2026-10-26',
+    documentNumber: '00OF-002125', amount: 10000 };
+  for (const [day, period] of [['2026-10-26', '2026-10'], ['2026-11-01', '2026-11'],
+    ['2026-11-25', '2026-11'], ['2027-01-16', '2027-01']]) {
+    assert.equal(payrollPaymentMonth(known.employeeName, { ...known, documentDate: day })?.period, period);
+  }
+  assert.equal(payrollPaymentMonth(known.employeeName, { ...known, documentDate: '2026-11-01',
+    comment: 'Зарплата за 2026-10' })?.period, '2026-10');
+  assert.equal(payrollPaymentMonth(known.employeeName, { ...known, employeeRef: 'other' }), null);
+});
