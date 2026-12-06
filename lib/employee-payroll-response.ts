@@ -9,7 +9,7 @@ import { retailPromoPeriod } from '@/lib/payroll-retail-promo-snapshot';
 import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
 import { employeeRetailPromoLabel, roundEmployeeAccrued } from '@/lib/employee-payroll-estimate';
 import { readEmployeePayroll } from '@/lib/employee-payroll-read';
-import { readPersonalCurrentResult } from '@/lib/payroll-current-store';
+import { personalMonthlySalaryName, readPersonalCurrentResult, readPersonalMonthlySalary } from '@/lib/payroll-current-store';
 import { bindPersonalPayrollHistory, projectPersonalPayrollStatement, projectPersonalSettlement } from '@/lib/employee-payroll-history';
 import { readPayrollSettlementSource, readPersonalPayrollSettlementSource } from '@/lib/payroll-settlement-source';
 import { readPersonalPayrollStatement } from '@/lib/payroll-settlement-archive-store';
@@ -19,7 +19,7 @@ import { employeePaidPayrollMonths, employeePayrollMonthAt } from '@/lib/employe
 import { hasMuhamedPaidPayroll, muhamedPaidPayrollView } from '@/lib/muhamed-paid-payroll';
 import { MUHAMED_NOVEMBER_ACCRUAL } from '@/lib/payroll-muhamed-schedule';
 import { createPersonalPayrollSourceCache } from '@/lib/payroll-personal-source-cache';
-import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME } from '@/lib/payroll-trainee';
+import { FILM_NOVEMBER_CREDIT_PERIOD, FILM_PERSONAL_FROM, FILM_TRAINEE_NAME, timurNovemberAdvanceSplit } from '@/lib/payroll-trainee';
 import { agentCreditCommissionEmployee } from '@/lib/payroll-calculation-engine';
 import { FIRST_PLANNED_PERIOD } from '@/lib/payroll-upcoming-plan';
 import { payrollSettlementRulesEnabled } from '@/lib/payroll-local-auto-close';
@@ -123,7 +123,14 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
   const dependencies: EmployeePayrollDependencies = {
     currentPeriod: () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit' }).format(new Date()),
     findAccess: readPayrollAccess,
-    findCurrent: storedOnly ? (period, userId) => readPersonalCurrentResult(period, userId, prisma, async () => null) : readPersonalCurrentResult,
+    findCurrent: async (period, userId) => {
+      if (viewer?.payrollName?.trim() === personalMonthlySalaryName) {
+        const salary = await readPersonalMonthlySalary(period, userId);
+        if (salary) return salary;
+      }
+      return storedOnly ? readPersonalCurrentResult(period, userId, prisma, async () => null)
+        : readPersonalCurrentResult(period, userId);
+    },
     findSettlement: async (period, userId, accrued, row) => {
       // Payments remain 1C evidence; the approved FINAL supplies monthly accrual.
       const users = await prisma.user.findMany({ select: directorySelect });
@@ -134,15 +141,20 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
         name, salaryType: row.salaryType, grossPay: row.grossPay, dayPay: row.dayPay, advance: row.advance,
         fixedDeduction: row.fixedDeduction, partnerPaidAmount: name === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
       } : undefined;
-      if (approved && period >= FIRST_PLANNED_PERIOD && name !== FILM_TRAINEE_NAME) {
+      const timurNovember = name === FILM_TRAINEE_NAME && period === FILM_PERSONAL_FROM && payrollSettlementRulesEnabled(period);
+      if (approved && period >= FIRST_PLANNED_PERIOD && (name !== FILM_TRAINEE_NAME || timurNovember)) {
         const statement = await readPersonalPayrollStatement(period, today, historicalFinal.id, storedOnly);
-        if (!statement) return null;
-        const result = projectPersonalPayrollStatement(statement.source, approved, historicalFinal.names, accrued,
+        const result = statement && projectPersonalPayrollStatement(statement.source, approved, historicalFinal.names, accrued,
           statement.archivedRows, payrollSettlementRulesEnabled(period));
-        return result ? { ...result, ...(statement.sourceFallback ? { sourceFallback: true, checkedAt: statement.checkedAt } : {}) } : null;
+        if (result && statement) {
+          return { ...result, ...(statement.sourceFallback ? { sourceFallback: true, checkedAt: statement.checkedAt } : {}) };
+        }
+        if (!timurNovember) return null;
       }
       const snapshot = await readPersonalPayrollSettlementSource(period, today, storedOnly);
       if (!snapshot) return null;
+      // The standalone November window cannot prove the October advance.
+      if (timurNovember && snapshot.source.cash.documents.some(timurNovemberAdvanceSplit)) return null;
       const credit = name === FILM_TRAINEE_NAME && period === FILM_NOVEMBER_CREDIT_PERIOD
         ? await verifiedNovemberCredit(userId, today) : undefined;
       if (credit === null) return null;
@@ -195,7 +207,8 @@ export async function employeePayrollResponse(viewer: PayrollViewer | null, quer
       ? { creditedFromEarlier: credit.amount } : { remainingAdvanceDebt: credit.amount }) }, { status: result.status, headers });
     // On a cold opening, wait for the live calculation before showing a sum
     // whose confirmed prior advance may still need to be deducted.
-    if (result.body.state === 'current_estimate' && !result.body.accrualOnly && storedOnly && credit === null) {
+    if (result.body.state === 'current_estimate' && !('accrualOnly' in result.body && result.body.accrualOnly)
+      && storedOnly && credit === null) {
       return Response.json({ month: result.body.month, state: 'unavailable' }, { headers });
     }
   }

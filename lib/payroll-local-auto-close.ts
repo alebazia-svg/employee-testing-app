@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { payrollFeatureState } from './payroll-features';
 
 export function payrollSettlementPreviewEnabled() {
   return process.env.NODE_ENV === 'development' && process.env.PAYROLL_SETTLEMENT_PREVIEW === '1';
@@ -29,6 +30,9 @@ export function payrollSettlementRulesEnabled(period: string) {
 }
 
 export function payrollAutomaticClosureEnabled() {
+  const configured = process.env.PAYROLL_SETTLEMENT_AUTOCLOSE_ENABLED;
   return payrollLocalAutoCloseEnabled()
-    || payrollSettlementReviewEnabled() && process.env.PAYROLL_SETTLEMENT_AUTOCLOSE_ENABLED === '1';
+    || payrollSettlementReviewEnabled() && (configured === undefined
+      ? process.env.NODE_ENV === 'production' && payrollFeatureState().draftsEnabled
+      : configured === '1');
 }

@@ -7,7 +7,7 @@ import 'server-only';
 import { prisma } from './prisma';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { calculateLastVerifiedPersonalPayroll, calculatePersonalCurrentPayroll, getPrivatePayrollBinding, type CurrentPayrollEvidence, type PersonalCurrentPayroll } from './payroll-current-read';
-import { buildPayrollEmployeeDirectory } from './payroll-calculation-engine';
+import { buildFixedPayrollRows, buildPayrollEmployeeDirectory } from './payroll-calculation-engine';
 import { roundEmployeeEarnings } from './employee-payroll-estimate';
 import type { PayrollSalesClassificationRule } from './payroll-sales-classification';
 import { readPersonalPayrollAdvances } from './payroll-settlement-source';
@@ -24,14 +24,41 @@ const personalSnapshotKey = (periodKey: string) => ({ periodKey, kind: 'PERSONAL
   dateFrom: `${periodKey}-01`, dateTo: `${periodKey}-01` });
 type ArchivedAccrual = { identity: string; estimate: PersonalCurrentPayroll };
 export type PersonalCurrentResult = PersonalCurrentPayroll | { awaitingFirstEstimate: true } | null;
+export type PersonalMonthlySalary = { userId: number; periodKey: string; monthlySalary: number };
+export const personalMonthlySalaryName = 'Атабиева Марианна';
+
+async function personalPayrollPeriodIsOpen(tx: Prisma.TransactionClient, periodKey: string) {
+  const period = await tx.payrollPeriod.findUnique({ where: { periodKey }, select: { status: true } });
+  return period?.status !== 'CLOSED'
+    && !(await tx.payrollRun.count({ where: { period: { periodKey }, status: 'FINAL' } }));
+}
+
+function readPayrollDirectoryUsers(tx: Prisma.TransactionClient) {
+  return tx.user.findMany({ select: { id: true, name: true, role: true, department: true, isActive: true, portalArea: true, payrollName: true,
+    payrollSalaryType: true, payrollReportGroup: true, payrollFixedSalary: true, payrollRuleFrom: true, payrollRuleThrough: true } });
+}
+
+/** The agreed monthly salary is available independently of sales and attendance. */
+export async function readPersonalMonthlySalary(periodKey: string, userId: number, db: PrismaClient = prisma,
+  now = new Date()): Promise<PersonalMonthlySalary | null> {
+  if (periodKey !== employeePayrollMonthAt(now)) return null;
+  return db.$transaction(async tx => {
+    if (!await personalPayrollPeriodIsOpen(tx, periodKey)) return null;
+    const users = await readPayrollDirectoryUsers(tx);
+    const name = getPrivatePayrollBinding(users, userId);
+    if (name !== personalMonthlySalaryName || users.find(user => user.id === userId)?.portalArea !== 'WORKDAY') return null;
+    const employee = buildPayrollEmployeeDirectory(users, periodKey)[name];
+    if (employee?.salaryType !== 'fixed_salary') return null;
+    const salary = buildFixedPayrollRows({}, periodKey, { [name]: employee })[0]?.fixedSalary;
+    if (salary === undefined || salary <= 0 || !Number.isSafeInteger(Math.round(salary * 100))) return null;
+    return { userId, periodKey, monthlySalary: Math.round(salary * 100) / 100 };
+  }, { isolationLevel: 'RepeatableRead' });
+}
 
 async function loadPersonalEvidence(tx: Prisma.TransactionClient, periodKey: string, userId?: number) {
-  const period = await tx.payrollPeriod.findUnique({ where: { periodKey }, select: { status: true } });
-  if (period?.status === 'CLOSED') return null;
-  if (await tx.payrollRun.count({ where: { period: { periodKey }, status: 'FINAL' } })) return null;
+  if (!await personalPayrollPeriodIsOpen(tx, periodKey)) return null;
   const [users, slices, attendance, draft, finbox, classificationRules, supplierRules] = await Promise.all([
-    tx.user.findMany({ select: { id: true, name: true, role: true, department: true, isActive: true, portalArea: true, payrollName: true,
-      payrollSalaryType: true, payrollReportGroup: true, payrollFixedSalary: true, payrollRuleFrom: true, payrollRuleThrough: true } }),
+    readPayrollDirectoryUsers(tx),
     tx.payrollOneCControlSnapshot.findMany({ where: { periodKey, kind: 'DAILY' }, orderBy: { dateFrom: 'asc' }, select: { kind: true, dateFrom: true, dateTo: true, contentHash: true, revision: true, payload: true } }),
     tx.payrollAttendanceSnapshot.findUnique({ where: { periodKey }, select: { payload: true, sourceCheckedAt: true, updatedAt: true } }),
     tx.payrollDraftRevision.findFirst({ where: { periodKey }, orderBy: { revision: 'desc' }, select: { payload: true, revision: true } }),

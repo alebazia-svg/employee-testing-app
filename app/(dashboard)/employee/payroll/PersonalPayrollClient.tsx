@@ -4,7 +4,7 @@ import { EmployeeNavigation } from '@/components/EmployeeNavigation';
 import { useEmployeePreview } from '@/components/EmployeePreviewProvider';
 import { useEffect, useRef, useState } from 'react';
 import { employeePaidPayrollMonths, employeePayrollErrorNotice, employeePayrollMonths, type EmployeePayrollView as Salary } from '@/lib/employee-payroll-view';
-import { employeeRetailPromoLabel } from '@/lib/employee-payroll-estimate';
+import { employeeMonthlySalaryLabel, employeeRetailPromoLabel } from '@/lib/employee-payroll-estimate';
 import { EmployeePayrollAccessError, loadEmployeePayroll } from '@/lib/employee-payroll-load';
 import { useEmployeePayrollMonth } from '@/components/useEmployeePayrollMonth';
 import { useEmployeePayrollSnapshots } from '@/components/EmployeePayrollSnapshots';
@@ -56,6 +56,8 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
   const remember = store?.remember, clear = store?.clear;
   const [loaded, setSalary] = useState<Salary | null>(initialSalary);
   const salary = store?.values.get(month) ?? (loaded?.month === month ? loaded : null);
+  const monthlySalary = salary?.state === 'current_estimate' && salary.earnings?.length === 1
+    && salary.earnings[0].label === employeeMonthlySalaryLabel;
   const promoEarning = salary?.state === 'current_estimate'
     ? salary.earnings?.find(row => row.label === employeeRetailPromoLabel)
     : undefined;
@@ -172,6 +174,10 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
           <p className='text-sm font-semibold text-[#67645f]'>К доплате за {payrollMonthName.format(payrollDate)}</p>
           <p className={payoutAmountClass}>{money(salary.remaining!)} <span className='text-[25px] text-[#67645f]'>₽</span></p>
           <dl className='text-sm tabular-nums'>
+            {salary.paymentBasis === 'statement' && salary.paid != null && <div className='flex justify-between gap-3'>
+              <dt>Учтено за {payrollMonthName.format(payrollDate)}</dt>
+              <dd className='whitespace-nowrap font-semibold'>{money(salary.paid)} ₽</dd>
+            </div>}
             <div className='flex items-baseline justify-between gap-3'>
               <dt>{advanceDebtLabel}
                 <small className='mt-1 block text-xs text-[#67645f]'>Будет учтён в {month.endsWith('-11') ? 'декабре' : 'следующем месяце'}</small></dt>
@@ -184,10 +190,10 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
           </div>
         </section>
         : salary.state === 'current_estimate' ? <div className='space-y-3'>
-          <section aria-label={earlierAdvance ? 'К выплате сейчас' : 'Начисленная зарплата'} className={payoutCardClass}>
-            <p className='text-sm font-semibold text-[#67645f]'>{earlierAdvance ? 'К выплате сейчас' : 'Начислено за месяц'}</p>
-            {!earlierAdvance && !salary.daysUnmarked && !promoEarning && promoAmount === 0 && salary.earnings?.length === 1 && <p className='mt-1 text-xs text-[#756f68]'>{salary.earnings[0].label}</p>}
-            <p className={payoutAmountClass}>{earlierAdvance && employeeEstimate === 0 ? '' : '≈ '}{money(employeeEstimate!)} <span className='text-[25px] text-[#67645f]'>₽</span></p>
+          <section aria-label={monthlySalary ? 'Оклад за месяц' : earlierAdvance ? 'К выплате сейчас' : 'Начисленная зарплата'} className={payoutCardClass}>
+            <p className='text-sm font-semibold text-[#67645f]'>{monthlySalary ? 'Оклад за месяц' : earlierAdvance ? 'К выплате сейчас' : 'Начислено за месяц'}</p>
+            {!monthlySalary && !earlierAdvance && !salary.daysUnmarked && !promoEarning && promoAmount === 0 && salary.earnings?.length === 1 && <p className='mt-1 text-xs text-[#756f68]'>{salary.earnings[0].label}</p>}
+            <p className={payoutAmountClass}>{!monthlySalary && !(earlierAdvance && employeeEstimate === 0) ? '≈ ' : ''}{money(employeeEstimate!)} <span className='text-[25px] text-[#67645f]'>₽</span></p>
             {!!earlierAdvance && <dl className='space-y-2 text-sm tabular-nums'>
               <div className='flex items-baseline justify-between gap-3'>
                 <dt>Начислено
@@ -199,7 +205,7 @@ export function PersonalPayrollClient({ currentMonth, initialSalary = null, embe
               {debtRemaining > 0 && <div className='flex justify-between gap-3'><dt>{advanceDebtLabel}</dt><dd className='whitespace-nowrap font-semibold'>≈ {money(debtRemaining)} ₽</dd></div>}
             </dl>}
             <div className={`${payoutFooterClass}${earlierAdvance ? ' mt-3' : ''}`}>
-              <span className={payoutStatusClass}>{salary.sourceFallback ? 'Последний проверенный расчёт' : 'Предварительный расчёт'}{updating && <span> · Обновляется…</span>}</span>
+              <span className={payoutStatusClass}>{monthlySalary ? 'До утверждения ведомости' : salary.sourceFallback ? 'Последний проверенный расчёт' : 'Предварительный расчёт'}{updating && <span> · Обновляется…</span>}</span>
               {through && <span className='text-[#756f68]'>{livePromoAdjustment !== 0 ? 'Основной расчёт по' : 'Продажи по'} {through}</span>}
             </div>
           </section>
