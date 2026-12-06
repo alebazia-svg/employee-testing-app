@@ -79,6 +79,7 @@ export default function PayrollOverviewPreview(p: Props) {
     {p.layoutReview ? <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-1.5" aria-label="Актуальность расчёта">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
         <span className={p.mobileSummaryAbove ? 'hidden md:inline' : undefined}>{p.date === '—' ? 'Дата расчёта недоступна' : <>Данные по <strong className="font-semibold text-slate-800">{p.date}</strong> включительно</>}</span>
+        {p.updatedAt && <span className={p.mobileSummaryAbove ? 'hidden md:inline' : undefined}>Проверено {p.updatedAt}</span>}
         {!p.costVerified && <span className="text-amber-900">Проверить себестоимость</span>}
         {p.stale && <span role="status" className="text-amber-900">Не удалось обновить</span>}
         {p.attendanceLoading && <span role="status">Рабочие дни обновляются…</span>}
@@ -92,6 +93,7 @@ export default function PayrollOverviewPreview(p: Props) {
     </div> : <>
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-sm" aria-label="Актуальность расчёта">
       <div><p className="font-bold text-slate-900">{p.date === '—' ? 'Дата расчёта зарплаты пока недоступна' : `Зарплата рассчитана по ${p.date} включительно`}</p>
+      {p.updatedAt && <p className='mt-1 text-xs text-slate-600'>Проверено {p.updatedAt}</p>}
       <p className={'mt-1 text-xs '+(p.costVerified ? 'text-emerald-800' : 'text-amber-800')}>{p.costVerified ? 'Себестоимость рассчитана в 1С' : 'Себестоимость требует проверки'}</p></div>
       {p.stale && <span role="status" className="text-xs text-amber-800">Не удалось обновить</span>}
     </div>

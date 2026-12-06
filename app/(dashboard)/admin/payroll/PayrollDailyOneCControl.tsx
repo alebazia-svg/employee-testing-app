@@ -191,6 +191,7 @@ export function PayrollDailyOneCControl({
   compactWhenUnavailable = false,
   onDataChange,
   replacement,
+  initialSource,
   hasFinalPayroll,
 }: {
   month: string;
@@ -198,6 +199,7 @@ export function PayrollDailyOneCControl({
   compactWhenUnavailable?: boolean;
   onDataChange?: (data: DailyControlResponse | null, state: { isStale: boolean; completedPeriod: string | null }) => void;
   replacement?: DailyControlResponse | null;
+  initialSource?: DailyControlResponse;
   hasFinalPayroll: boolean;
 }) {
   const periodKey = `${year}-${String(Number(month) + 1).padStart(2, '0')}`;
@@ -222,23 +224,25 @@ export function PayrollDailyOneCControl({
     [periodKey],
   );
 
-  const load = useCallback(async (force = false) => {
+  const load = useCallback(async (force = false, restoredOnEntry = false) => {
     const version = requestVersion.current + 1;
     requestVersion.current = version;
     activeRequest.current = version;
     setIsLoading(true);
     try {
       const query = `year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`;
-      let restoredStoredResponse = false;
-      const storedResponse = await fetch(`/api/admin/payroll/daily-control?${query}`, { cache: 'no-store' });
-      if (storedResponse.ok) {
-        const storedBody = await readControlResponse(storedResponse);
-        if (storedBody?.ok && belongsToSelectedPeriod(storedBody)) {
-          if (requestVersion.current !== version) return;
-          rememberFullResponse(periodKey, storedBody);
-          setData(storedBody);
-          setError('');
-          restoredStoredResponse = true;
+      let restoredStoredResponse = restoredOnEntry;
+      if (!restoredOnEntry) {
+        const storedResponse = await fetch(`/api/admin/payroll/daily-control?${query}`, { cache: 'no-store' });
+        if (storedResponse.ok) {
+          const storedBody = await readControlResponse(storedResponse);
+          if (storedBody?.ok && belongsToSelectedPeriod(storedBody)) {
+            if (requestVersion.current !== version) return;
+            rememberFullResponse(periodKey, storedBody);
+            setData(storedBody);
+            setError('');
+            restoredStoredResponse = true;
+          }
         }
       }
       if (restoredStoredResponse && !force) {
@@ -296,14 +300,16 @@ export function PayrollDailyOneCControl({
   }, [belongsToSelectedPeriod, month, periodKey, year]);
 
   useEffect(() => {
-    const cachedCandidate = readFullResponseFromMemory(periodKey) ?? readCached(periodKey);
+    const inMemory = readFullResponseFromMemory(periodKey);
+    const fromServer = !inMemory && initialSource && belongsToSelectedPeriod(initialSource) ? initialSource : null;
+    const cachedCandidate = inMemory ?? fromServer ?? readCached(periodKey);
     const cached = belongsToSelectedPeriod(cachedCandidate) ? cachedCandidate : null;
     setData(cached);
-    setIsStale(Boolean(cached));
+    setIsStale(Boolean(cached && !fromServer));
     setError('');
-    void load(false);
+    void load(false, Boolean(fromServer));
     return () => { requestVersion.current += 1; };
-  }, [belongsToSelectedPeriod, load, periodKey]);
+  }, [belongsToSelectedPeriod, initialSource, load, periodKey]);
 
   const recheckIncomplete = useCallback(() => {
     if (document.visibilityState !== 'visible' || activeRequest.current !== null) return;

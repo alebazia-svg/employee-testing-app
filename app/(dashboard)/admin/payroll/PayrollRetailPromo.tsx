@@ -22,11 +22,12 @@ function PendingDocuments({ postings = [] }: { postings?: readonly RetailPromoLi
   </ul>;
 }
 
-export function PayrollRetailPromo({ snapshot, bonusInPayroll = true, pending, liveSales, salesThrough, receiptPreview, today, onEmployee, compactOnMobile = false, loading = false, refreshing = false, salesUnavailable = false }: {
+export function PayrollRetailPromo({ snapshot, bonusInPayroll = true, pending, liveSales, salesThrough, receiptPreview, checkedAt, today, onEmployee, compactOnMobile = false, loading = false, refreshing = false, salesUnavailable = false }: {
   snapshot?: RetailPromoSnapshot; pending: ReadonlyMap<string, PendingRetailPromo>;
   bonusInPayroll?: boolean;
   liveSales?: Record<string, RetailPromoLiveSalesPosting[]>; salesThrough?: string;
   receiptPreview?: Record<string, RetailPromoLivePosting[]>;
+  checkedAt?: string;
   today: string; onEmployee: (name: string) => void; compactOnMobile?: boolean; loading?: boolean; refreshing?: boolean; salesUnavailable?: boolean;
 }) {
   const rows = snapshot ? documents(snapshot) : [];
@@ -118,9 +119,10 @@ export function PayrollRetailPromo({ snapshot, bonusInPayroll = true, pending, l
           <span><small className='block text-slate-600'>{snapshot ? bonusInPayroll ? 'Бонус учтён в зарплате' : `Бонус подтверждён по ${dayLabel(snapshot.verifiedThrough)}` : 'Бонус по проверенным дням'}</small><strong>{snapshot ? money(bonus) : '—'}</strong></span>
         </span>
       </span>
-      {(salesCoverage || salesNotice) && <span role={salesNotice ? 'status' : undefined} className={`mt-2 min-h-4 text-[11px] leading-4 text-slate-600 ${compactOnMobile ? 'hidden group-open:block md:block' : 'block'}`}>
-        {salesNotice || (salesCoverage && <>Продажи 1С по {dayLabel(salesCoverage)} включительно
-          {returns.length > 0 && ' · бонус с учётом возвратов'}</>)}
+      {(salesCoverage || salesNotice || checkedAt) && <span className={`mt-2 min-h-4 flex-wrap items-baseline gap-x-3 text-[11px] leading-4 text-slate-600 ${compactOnMobile ? 'hidden group-open:flex md:flex' : 'flex'}`}>
+        {checkedAt && <span>Проверено {checkedAt}</span>}
+        {salesNotice ? <span role='status'>{salesNotice}</span> : salesCoverage && <span>Продажи 1С по {dayLabel(salesCoverage)} включительно
+          {returns.length > 0 && ' · бонус с учётом возвратов'}</span>}
       </span>}
     </summary>
     {(salesMissing && !snapshot) ? null : <ul className='divide-y divide-slate-100 border-t border-slate-100'>

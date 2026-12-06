@@ -1,5 +1,6 @@
 import { moscowDateKey } from '@/lib/one-c-date';
 import { readCheckedLiveRetailPromo } from '@/lib/payroll-retail-promo-live';
+import { saveAdminRetailPromoLiveCheckpoint } from '@/lib/payroll-retail-promo-live-store';
 import { prisma } from '@/lib/prisma';
 import { getIncludedRetailPromoThrough, retailPromoAutomaticEnabled } from '@/lib/payroll-retail-promo-store';
 import { requireAdminApi } from '@/lib/admin-api-auth';
@@ -16,8 +17,16 @@ export async function GET(request: Request) {
     const now = new Date();
     const [live, includedThrough] = retailPromoAutomaticEnabled()
       ? await Promise.all([readCheckedLiveRetailPromo(now), getIncludedRetailPromoThrough(prisma)]) : [null, undefined];
-    const salesThrough = live ? moscowDateKey(now) : undefined;
-    return Response.json({ employees: live?.employees ?? null, receiptPreview: live?.receiptPreview, includedThrough, salesThrough }, { headers: { 'Cache-Control': 'private, no-store' } });
+    const headers = { 'Cache-Control': 'private, no-store' };
+    if (!live) return Response.json({ employees: null, includedThrough }, { headers });
+    const data = {
+      employees: live.employees, receiptPreview: live.receiptPreview, includedThrough,
+      checkedAt: live.checkedAt, salesThrough: moscowDateKey(live.sourceCheckedAt),
+    };
+    await saveAdminRetailPromoLiveCheckpoint(data, live.sourceCheckedAt).catch(() => {
+      console.error('Failed to store verified ADMIN campaign sales');
+    });
+    return Response.json(data, { headers });
   }
   return readPayrollOneCControl(request);
 }

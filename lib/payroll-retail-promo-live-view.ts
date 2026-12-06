@@ -24,6 +24,14 @@ export function unseenEmployeeRetailPromoSales(sales: readonly EmployeeRetailPro
 type RetailPromoSalesLine = Pick<RetailPromoLivePosting, 'product' | 'quantity'> & { revenue: number };
 export type RetailPromoLiveSalesPosting = RetailPromoLivePosting & { revenue: number; document: string };
 
+export type AdminRetailPromoLive = {
+  employees: Record<string, RetailPromoLiveSalesPosting[]>;
+  receiptPreview: Record<string, RetailPromoLivePosting[]>;
+  checkedAt: string;
+  salesThrough: string;
+  includedThrough?: string;
+};
+
 export function retailPromoSalesSummary(
   booked: readonly RetailPromoSalesLine[],
   live: readonly RetailPromoLiveSalesPosting[],
