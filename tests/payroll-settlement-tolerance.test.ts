@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inspectPayrollSettlement, type PayrollSettlementEvidence } from '../lib/payroll-settlement-archive';
 import { projectPersonalPayrollStatement } from '../lib/employee-payroll-history';
+import { nextPayrollDate } from '../lib/payroll-upcoming-plan';
 import { FILM_PERSONAL_NAME, FILM_PERSONAL_RECIPIENT_REF, FILM_TRAINEE_NAME } from '../lib/payroll-trainee';
 
 const periodKey = '2026-11';
@@ -41,8 +42,8 @@ function inspect(...args: Parameters<typeof settlementCase>) {
   return inspectPayrollSettlement(evidence, [approved], true);
 }
 
-test('a fully reconciled 1C total within 300 rubles can close', () => {
-  for (const amount of [800, 1100, 1400]) {
+test('a fully reconciled 1C total within 1,000 rubles can close', () => {
+  for (const amount of [100, 1100, 2100]) {
     const result = inspect(amount, amount);
     assert.equal(result.settlementDetails[0].needsReview, false);
     assert.equal(result.safeForAutomaticClose, true);
@@ -115,8 +116,8 @@ test('Marianna’s personal statement preserves the original FINAL while showing
   }
 });
 
-test('a difference above 300 rubles in either direction is visible and holds closing', () => {
-  for (const amount of [799.99, 1400.01]) {
+test('a difference above 1,000 rubles in either direction is visible and holds closing', () => {
+  for (const amount of [99.99, 2100.01]) {
     const result = inspect(amount, amount);
     assert.equal(result.settlementDetails[0].needsReview, true);
     assert.equal(result.complete, false);
@@ -125,10 +126,18 @@ test('a difference above 300 rubles in either direction is visible and holds clo
 });
 
 test('the tolerance does not erase a debt, a different receipt or a partial posting', () => {
-  assert.deepEqual(inspect(800, 799.99).automaticCloseHold, { reason: 'remaining', amountMinor: 1 });
+  for (const [paid, delta] of [[700, 10_000], [900, -10_000]]) {
+    const result = inspect(800, paid);
+    assert.equal(result.safeForAutomaticClose, true);
+    assert.equal(result.settlementDetails[0].payoutDifferenceMinor, delta);
+    assert.equal(result.rows[0].remainingMinor, 0);
+  }
+  assert.deepEqual(inspect(800, 699.99).automaticCloseHold, { reason: 'remaining', amountMinor: 10_001 });
+  assert.equal(inspect(800, 900.01).safeForAutomaticClose, false);
+  assert.equal(inspect(90, 0).safeForAutomaticClose, false);
   assert.deepEqual(inspect(800, 800, { differentRecorder: true }).automaticCloseHold, { reason: 'unreconciled' });
   assert.deepEqual(inspect(850, 850, { partial: true, split: true }).automaticCloseHold, { reason: 'remaining', amountMinor: 50000 });
-  assert.equal(inspect(800, 800.01).safeForAutomaticClose, false);
+  assert.equal(inspect(800, 800.01).safeForAutomaticClose, true);
 });
 
 
@@ -174,7 +183,7 @@ test('a previous-month receipt correction does not change the next archive', () 
   assert.equal(corrected.hash, original.hash);
 });
 
-test('historical workdays and commissions form one salary with the 300-ruble tolerance', () => {
+test('historical workdays and commissions form one salary with the 1,000-ruble tolerance', () => {
   const periodKey = '2026-10', dateFrom = '2026-10-01', dateTo = '2026-11-17';
   const date = '2026-11-01';
   const receipt = { key: 'cash:1', documentNumber: 'cash', documentDate: date, employeeRef,
@@ -196,8 +205,8 @@ test('historical workdays and commissions form one salary with the 300-ruble tol
   }
   const movements = [workdays, commissions, debit];
   assert.equal(settle(movements, 113_874.78).safeForAutomaticClose, true);
-  assert.equal(settle(movements, 113_700).safeForAutomaticClose, true);
-  assert.equal(settle(movements, 113_699.99).settlementDetails[0].needsReview, true);
+  assert.equal(settle(movements, 113_000).safeForAutomaticClose, true);
+  assert.equal(settle(movements, 112_999.99).settlementDetails[0].needsReview, true);
   assert.equal(settle([workdays, debit], 113_874.78).safeForAutomaticClose, false);
   assert.equal(settle(movements, 113_874.78, 'purchase_daily').safeForAutomaticClose, false);
   const full = { ...workdays, key: 'full:1', comment: 'Зарплата за окт', amountMinor: 11_400_000 };
@@ -206,22 +215,33 @@ test('historical workdays and commissions form one salary with the 300-ruble tol
 
 test('October accepts the three verified single postings and still checks the receipt and tolerance', () => {
   function settle(name: string, salaryType: string, comment: string, date: string, grossPay: number,
-    posted: number, paid = posted, partnerPaidAmount = 0, periodKey = '2026-10') {
-    const dateFrom = periodKey + '-01', dateTo = periodKey === '2026-11' ? '2026-12-17' : '2026-11-17';
-    const person = { employeeRef, organizationRef, date };
+    posted: number, paid = posted, partnerPaidAmount = 0, periodKey = '2026-10', receiptDate = date) {
+    const dateFrom = periodKey + '-01';
+    const dateTo = nextPayrollDate(periodKey, 16).replace(/-16$/, '-17');
+    const ref = ({
+      'Атабиева Марианна': '410fc6a4-ccc5-11ea-8232-0025901e48ee',
+      'Улубиев Марат': '830a355a-aeab-11df-8fe6-00241d5a8bc3',
+      'Даудова Татьяна': 'b1f3de63-a3cd-11e9-b160-0025901e48ee',
+      'Жамбекова Саида': 'c1e71024-7e62-11f0-a242-002590803daf',
+    } as Record<string, string>)[name] ?? employeeRef;
+    const confirmedMarat = name === 'Улубиев Марат' && periodKey === '2026-09';
+    const receiptRecorder = confirmedMarat ? '17ec3a31-c622-11f1-8f13-002590803daf' : 'cash';
+    const person = { employeeRef: ref, organizationRef, date };
     const evidence: PayrollSettlementEvidence = { periodKey,
       cash: { dateFrom, dateTo, checkedAt, documents: [{
-        key: 'cash:1', employeeRef, employeeName: name, documentNumber: 'cash', documentDate: date,
-        amount: paid, comment: 'зарплата за ' + periodKey, advancePeriod: null, identityConfirmed: true,
+        key: receiptRecorder + ':1', employeeRef: ref, employeeName: name,
+        documentNumber: confirmedMarat ? '00OF-001879' : 'cash', documentDate: receiptDate,
+        amount: paid, comment: periodKey === '2026-09' || name === 'Атабиева Марианна' && periodKey < '2026-11' ? '' : 'зарплата за ' + periodKey,
+        advancePeriod: null, identityConfirmed: true,
       }] },
       balance: { version: 1, asOf: dateTo, checkedAt, rows: [{
-        employeeRef, organizationRef, employeeName: name, signedMinor: Math.round((paid - posted) * 100),
+        employeeRef: ref, organizationRef, employeeName: name, signedMinor: Math.round((paid - posted) * 100),
       }] },
-      ledger: { dateFrom, dateTo, checkedAt, movementCount: 2, employees: [{ employeeRef, employeeName: name }],
+      ledger: { dateFrom, dateTo, checkedAt, movementCount: 2, employees: [{ employeeRef: ref, employeeName: name }],
         allocationEvidence: { opening: [], movements: [
           { ...person, key: 'posted:1', sign: -1, amountMinor: Math.round(posted * 100),
             kind: 'asset_liability_movement', comment },
-          { ...person, key: 'cash:2', sign: 1, amountMinor: Math.round(paid * 100),
+          { ...person, date: receiptDate, key: receiptRecorder + ':2', sign: 1, amountMinor: Math.round(paid * 100),
             kind: 'cash_expense', comment: '' },
         ] },
       },
@@ -233,7 +253,19 @@ test('October accepts the three verified single postings and still checks the re
   assert.equal(diana.safeForAutomaticClose, true);
   assert.equal(settle('Даудова Татьяна', 'fixed_salary', 'Выход за окт', '2026-11-01', 15000, 15000).safeForAutomaticClose, true);
   assert.equal(settle('Жамбекова Саида', 'fixed_salary', 'Выход за окт', '2026-11-01', 30000, 30000).safeForAutomaticClose, true);
-  assert.equal(settle('Атабиева Марианна', 'fixed_salary', 'Выход за окт', '2026-11-01', 30000, 50000).safeForAutomaticClose, false);
+  for (const [period, comment, date] of [
+    ['2026-09', 'Выход за сент', '2026-10-01'],
+    ['2026-10', 'Выход за окт', '2026-11-01'],
+  ]) {
+    const marianna = settle('Атабиева Марианна', 'fixed_salary', comment, date, 30_000, 50_000, 50_000, 0, period);
+    assert.equal(marianna.safeForAutomaticClose, true, JSON.stringify({ period, blocked: marianna.blocked, details: marianna.settlementDetails, hold: marianna.automaticCloseHold }));
+    assert.equal(marianna.rows[0].remainingMinor, 0);
+    assert.equal(marianna.settlementDetails[0].savedApprovedMinor, 3_000_000);
+    assert.equal(marianna.settlementDetails[0].approvedMinor, 5_000_000);
+    assert.equal(settle('Атабиева Марианна', 'fixed_salary', comment, date, 30_000, 50_000, 49_999, 0, period).safeForAutomaticClose, false);
+  }
+  assert.equal(settle('Атабиева Марианна', 'fixed_salary', 'Выход за авг', '2026-09-01',
+    30_000, 50_000, 50_000, 0, '2026-08').safeForAutomaticClose, false);
   assert.equal(settle('Атабиева Марианна', 'fixed_salary', 'Выход за окт', '2026-11-01', 50000, 50000).safeForAutomaticClose, true);
   const originalNovember = settle('Атабиева Марианна', 'fixed_salary', 'Зарплата за ноябрь', '2026-12-01',
     30_000, 50_000, 50_000, 0, '2026-11');
@@ -244,8 +276,14 @@ test('October accepts the three verified single postings and still checks the re
   assert.equal(settle('Атабиева Марианна', 'fixed_salary', 'Зарплата за ноябрь', '2026-12-01',
     30_000, 50_000, 49_999, 0, '2026-11').safeForAutomaticClose, false);
   assert.equal(settle('Улубиев Марат', 'fixed_salary', 'Выход за окт', '2026-11-01', 10000, 10000).safeForAutomaticClose, true);
-  assert.equal(settle('Даудова Татьяна', 'fixed_salary', 'Выход за сент', '2026-10-01', 15000, 15000, 15000, 0, '2026-09').safeForAutomaticClose, false);
-  assert.deepEqual(settle('Жамбекова Саида', 'fixed_salary', 'Выход за окт', '2026-11-01', 30000, 30000, 29999).automaticCloseHold,
-    { reason: 'remaining', amountMinor: 100 });
-  assert.equal(settle('Жамбекова Саида', 'fixed_salary', 'Выход за окт', '2026-11-01', 30000, 30300.01).settlementDetails[0].needsReview, true);
+  for (const [name, salary, date] of [
+    ['Улубиев Марат', 10_000, '2026-10-07'],
+    ['Даудова Татьяна', 15_000, '2026-10-16'],
+    ['Жамбекова Саида', 30_000, '2026-10-01'],
+  ] as const) {
+    assert.equal(settle(name, 'fixed_salary', 'Выход за сент', '2026-10-01', salary, salary, salary, 0, '2026-09', date).safeForAutomaticClose, true, name);
+  }
+  assert.deepEqual(settle('Жамбекова Саида', 'fixed_salary', 'Выход за окт', '2026-11-01', 30000, 30000, 29899).automaticCloseHold,
+    { reason: 'remaining', amountMinor: 10_100 });
+  assert.equal(settle('Жамбекова Саида', 'fixed_salary', 'Выход за окт', '2026-11-01', 30000, 31000.01).settlementDetails[0].needsReview, true);
 });

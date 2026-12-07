@@ -192,6 +192,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     : showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
   const balanceShown = monthlyRemaining !== null ? money(monthlyRemaining) : 'Сумма недоступна';
   const archive = read.data?.archive;
+  const archiveSaved = archive?.status === 'archived';
   const receiptReview = layoutReview && read.data && !showHypotheticalIssues
     ? payrollReceiptReview(read.data, summaries) : null;
   const inlineReconciliation = Boolean(showPlan && receiptReview && period);
@@ -203,12 +204,15 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       : `Уточнить расходники · ${receiptReview.clarify.length}`
     : receiptReview?.source.length ? `Проверить расходники в 1С · ${receiptReview.source.length}` : undefined;
   const showPaymentPlan = showPlan ? <PayrollMonthlyPlan key={plan.period} {...plan}
-    layoutReview={layoutReview} plans={plans} onEmployee={onEmployee} sourceError={read.error} refreshing={Boolean(read.loading && planEvidence)} evidence={planEvidence} loading={Boolean(read.loading && !planEvidence)}
+    layoutReview={layoutReview} settlementClosed={archiveSaved && period === plan.period} plans={plans} onEmployee={onEmployee} sourceError={read.error} refreshing={Boolean(read.loading && planEvidence)} evidence={planEvidence} loading={Boolean(read.loading && !planEvidence)}
     reconciliation={inlineReconciliation ? { notice: reconciliationNotice, content: <>
       {receiptReviewPanel}
       {settlementDetails && <PayrollSettlementTolerance rows={settlementDetails} period={period} section='details' />}
     </> } : undefined} /> : null;
-  const archiveSaved = archive?.status === 'archived';
+  const showHistoricalStatement = Boolean(layoutReview && period && !rolloverScenario && (
+    archiveSaved || period < FIRST_PLANNED_PERIOD
+    || entryPeriods && period < entryPeriods.accruals && period !== entryPeriods.payments
+  ));
   const canSeal = Boolean(read.archivePayments && read.data?.canArchive && !archiveSaved
     && monthlyRemaining === 0 && !blockedCount && paymentsComplete && !read.error
     && (!settlementDetails || !read.data?.automaticCloseHold || read.data.automaticCloseHold.reason === 'payout-date'));
@@ -233,6 +237,8 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     }] } : undefined);
   const hold = read.data?.automaticCloseHold;
   const showAutomaticCloseHold = (automaticCloseEnabled || historicalReview) && !archive && !activePaymentReview && Boolean(hold || (read.error && !read.data));
+  const hasSettlementWarnings = settlementDetails?.some(row => row.needsReview);
+  const additionalBlockedRows = read.data?.settlementBlocked?.filter(name => !detailsByEmployee.get(name)?.needsReview);
   const showPeriodLoading = layoutReview && Boolean(read.loading && !read.data && (automaticCloseEnabled || historicalReview))
     && !activePaymentReview;
   const holdText = read.error && !read.data ? '1С недоступна. Портал повторит проверку.'
@@ -256,7 +262,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     .format(new Date(`${key}-01T00:00:00Z`));
   const showPromoLink = entryPeriods?.accruals === retailPromoPeriodDates.from.slice(0, 7)
     && (tab === 'payments' || plan?.period !== entryPeriods.accruals || !hasPromoDetails);
-  const ActualPayments = layoutReview ? 'details' : 'div';
+  const ActualPayments = showHistoricalStatement ? 'section' : layoutReview ? 'details' : 'div';
   const overviewCoverage = overview?.through?.startsWith(overview.period + '-')
     ? ` · расчёт по ${formatPaymentDate(overview.through)} включительно` : '';
   const paymentCaption = activePaymentReview && activePaymentReview.period === entryPeriods?.payments
@@ -370,13 +376,13 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
           : read.loading && <span role='status'>Обновляем выплаты в 1С…</span>}
       </div>}
       {settlementDetails && !showHypotheticalIssues && <PayrollSettlementTolerance rows={settlementDetails} period={period}
-        section={inlineReconciliation ? 'warnings' : 'all'} />}
-      {!inlineReconciliation && receiptReviewPanel}
+        section={inlineReconciliation || showHistoricalStatement ? 'warnings' : 'all'} />}
+      {!inlineReconciliation && !showHistoricalStatement && receiptReviewPanel}
       {showPeriodLoading && <div aria-hidden='true' className='mt-3 h-[38px] rounded-lg border border-slate-100 bg-slate-50' />}
-      {layoutReview && showAutomaticCloseHold && !settlementDetails?.some(row => row.needsReview) && <div role='status' className='mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800'>
-        <p><strong>Почему месяц открыт.</strong> {holdText}</p>
-        {Boolean(read.data?.settlementBlocked?.length) && <ul aria-label='Строки к сверке' className='mt-2 flex flex-wrap gap-x-4 gap-y-1'>
-          {read.data?.settlementBlocked?.map(name => <li key={name}>{payrollDisplayName(name, period)}</li>)}
+      {layoutReview && showAutomaticCloseHold && (!hasSettlementWarnings || showHistoricalStatement && Boolean(additionalBlockedRows?.length)) && <div role='status' className='mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800'>
+        {hasSettlementWarnings ? <p className='font-semibold'>Другие строки к сверке</p> : <p><strong>Почему месяц открыт.</strong> {holdText}</p>}
+        {Boolean(additionalBlockedRows?.length) && <ul aria-label='Строки к сверке' className='mt-2 flex flex-wrap gap-x-4 gap-y-1'>
+          {additionalBlockedRows?.map(name => <li key={name}>{payrollDisplayName(name, period)}</li>)}
         </ul>}
       </div>}
       {layoutReview && showPaidUnsealed && !showAutomaticCloseHold && <p role='status' className='mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800'>
@@ -412,11 +418,12 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       {!layoutReview && showPaymentPlan && <div className='mt-4'>{showPaymentPlan}</div>}
       {layoutReview && showPaymentPlan && <div className='mt-3'>{showPaymentPlan}</div>}
       <ActualPayments id={layoutReview ? 'payroll-paid-details' : undefined} className={layoutReview ? 'mt-3 min-w-0 rounded-xl border border-slate-200' : 'contents'}>
-      {layoutReview && <summary className='min-h-12 cursor-pointer px-4 py-3 font-semibold text-slate-900'>
+      {layoutReview && !showHistoricalStatement && <summary className='min-h-12 cursor-pointer px-4 py-3 font-semibold text-slate-900'>
         {showHypotheticalIssues ? 'Выдано в сценарии' : 'Выдано по 1С'}{knownPaid && <span className='ml-2 tabular-nums text-slate-600'>{money(summaryTotal('paid'))}</span>}
       </summary>}
-      <div className={layoutReview ? 'min-w-0 border-t border-slate-100 p-3' : 'contents'}>
-      {showPlan && <div className='mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-slate-200 pt-4'>
+      {showHistoricalStatement && <h2 className='px-3 pt-3 font-semibold text-slate-900'>Фактические выплаты</h2>}
+      <div className={layoutReview ? `min-w-0 p-3 ${showHistoricalStatement ? '' : 'border-t border-slate-100'}` : 'contents'}>
+      {showPlan && !showHistoricalStatement && <div className='mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-slate-200 pt-4'>
         <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
           <h2 id='payroll-actual-payments' tabIndex={-1} className='scroll-mt-24 text-lg font-bold'>{showHypotheticalIssues ? 'Фактические и условные выдачи' : 'Фактические выплаты из 1С'}</h2>
           {cashThrough && !showHypotheticalIssues && <p className='rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700'>Данные по {cashThrough}</p>}
@@ -515,6 +522,10 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       </>}
       </div>
       </ActualPayments>
+      {showHistoricalStatement && <>
+        {settlementDetails && !inlineReconciliation && <PayrollSettlementTolerance rows={settlementDetails} period={period} section='collapsed-details' />}
+        {!inlineReconciliation && receiptReviewPanel}
+      </>}
     </section>}
   </>;
 }

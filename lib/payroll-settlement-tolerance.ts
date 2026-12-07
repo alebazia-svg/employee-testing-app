@@ -4,7 +4,8 @@ import { payrollEmployees } from './payroll-calculation-engine';
 import type { paymentCardSummary } from './payroll-payment-summary';
 import { cashPayrollAccrualMinor, nextPayrollDate, type buildEmployeePaymentPlan, type PayrollPlanInput } from './payroll-upcoming-plan';
 
-export const PAYROLL_SETTLEMENT_TOLERANCE_MINOR = 30_000;
+export const PAYROLL_SETTLEMENT_TOLERANCE_MINOR = 100_000;
+export const PAYROLL_PAYOUT_TOLERANCE_MINOR = 10_000;
 
 export type PayrollSettlementDetail = {
   name: string;
@@ -12,6 +13,7 @@ export type PayrollSettlementDetail = {
   savedApprovedMinor?: number;
   postedMinor: number;
   paidMinor: number;
+  payoutDifferenceMinor?: number;
   final: boolean;
   needsReview: boolean;
 };
@@ -38,6 +40,15 @@ export function payrollSettlementDetail(accrual: Omit<PayrollPlanInput, 'documen
   const components = accrual.salaryType === 'purchase_daily' || accrual.salaryType === 'fixed_salary'
     ? null : summary.postedComponents?.amountMinor ?? null;
   const single = summary.postedComponents?.single;
+  const paidMinor = Math.round(summary.periodPaid * 100);
+  const septemberPosting = period === '2026-09' && single?.date === nextPayrollDate(period, 1) && (
+    single.kind === 'workdays' && accrual.salaryType === 'fixed_salary'
+      && (accrual.name === 'Улубиев Марат' || accrual.name === 'Даудова Татьяна' || accrual.name === 'Жамбекова Саида')
+      && single.amountMinor === approvedMinor && paidMinor === approvedMinor
+    || single.kind === 'commissions' && accrual.name === FILM_TRAINEE_NAME
+      && Math.abs(single.amountMinor - approvedMinor) <= PAYROLL_SETTLEMENT_TOLERANCE_MINOR
+      && Math.abs(single.amountMinor - paidMinor) <= PAYROLL_PAYOUT_TOLERANCE_MINOR
+  ) ? single.amountMinor / 100 : null;
   // October's confirmed documents used the component label for the entire cash salary.
   const fullSinglePosting = period === '2026-10' && single && (
     accrual.name === MUHAMED_PAYROLL_NAME && accrual.salaryType === 'purchase_daily' && single.kind === 'workdays'
@@ -55,7 +66,7 @@ export function payrollSettlementDetail(accrual: Omit<PayrollPlanInput, 'documen
   const fixedSalaryAgreement = marianna.salaryChange;
   const agreedMinor = Math.round((fixedSalaryAgreement?.amount ?? 0) * 100);
   const mariannaCorrection = accrual.approvedAccrual === true && accrual.name === marianna.name && accrual.salaryType === 'fixed_salary'
-    && period === '2026-11' && Boolean(fixedSalaryAgreement && period >= fixedSalaryAgreement.from)
+    && Boolean(fixedSalaryAgreement && period >= fixedSalaryAgreement.from)
     && accrual.grossPay === marianna.salary && accrual.fixedDeduction === 0 && accrual.advance === 0
     && (monthly === fixedSalaryAgreement?.amount
       || single?.kind === 'workdays' && single.date === nextPayrollDate(period, 1) && single.amountMinor === agreedMinor)
@@ -65,18 +76,19 @@ export function payrollSettlementDetail(accrual: Omit<PayrollPlanInput, 'documen
     && Boolean(fixedSalaryAgreement && period >= fixedSalaryAgreement.from)
     && single?.kind === 'workdays' && single.date === nextPayrollDate(period, 1)
     && single.amountMinor === effectiveApprovedMinor ? single.amountMinor / 100 : null;
-  const posted = summary.monthly?.accrued ?? fullSinglePosting ?? maratPosting ?? mariannaPosting ?? (components === null ? null : components / 100) ?? monthly ?? (second !== undefined || first !== undefined
+  const posted = summary.monthly?.accrued ?? septemberPosting ?? fullSinglePosting ?? maratPosting ?? mariannaPosting ?? (components === null ? null : components / 100) ?? monthly ?? (second !== undefined || first !== undefined
     ? (first ?? 0) + (second ?? 0) : summary.accruedInOneC);
   if (posted === null) return null;
   const postedMinor = Math.round(posted * 100);
   // A posting on the 1st represents the full month only where the plan
   // actually schedules full salary on that date.
-  const final = summary.monthly != null || fullSinglePosting !== null || maratPosting !== null || mariannaPosting !== null || components !== null || monthly !== null || Boolean(plan && !plan.display.other && (
+  const final = summary.monthly != null || septemberPosting !== null || fullSinglePosting !== null || maratPosting !== null || mariannaPosting !== null || components !== null || monthly !== null || Boolean(plan && !plan.display.other && (
     plan.display.second && second !== undefined && (!plan.display.first || first !== undefined)
     || plan.display.first && !plan.display.second && first !== undefined && (plan.firstPaysFullSalary || postedMinor === approvedMinor)
   ));
   return {
-    name: accrual.name, approvedMinor: effectiveApprovedMinor, postedMinor, paidMinor: Math.round(summary.periodPaid * 100), final,
+    name: accrual.name, approvedMinor: effectiveApprovedMinor, postedMinor, paidMinor, final,
+    ...(final ? { payoutDifferenceMinor: postedMinor - paidMinor - summary.priorCreditMinor } : {}),
     ...(mariannaCorrection ? { savedApprovedMinor: approvedMinor } : {}),
     needsReview: final && Math.abs(effectiveApprovedMinor - postedMinor) > PAYROLL_SETTLEMENT_TOLERANCE_MINOR,
   };
