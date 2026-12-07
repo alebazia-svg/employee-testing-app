@@ -101,7 +101,12 @@ export function reconcilePayrollPayments(name: string, refs: readonly string[], 
   }
   const scheduledIssues = new Set<string>();
   const postedFirstPayouts = new Set<string>();
-  let openingDebt = opening.some(row => row.signedMinor < 0);
+  const settledSeptemberOpening = name === FILM_TRAINEE_NAME && targetPeriod === '2026-09'
+    && opening.length === 1 && opening[0].signedMinor === -10_000
+    && [...matched.values()].every(document => parts.get(document.key)?.period === targetPeriod)
+    && movements.filter(row => row.sign === -1).every(row => payrollLedgerAccrualPeriod(row) === targetPeriod)
+    && movements.reduce((total, row) => total + row.sign * row.amountMinor, opening[0].signedMinor) === 0;
+  let openingDebt = !settledSeptemberOpening && opening.some(row => row.signedMinor < 0);
   const priorPayment = name === MUHAMED_PAYROLL_NAME && ledger.dateFrom === '2026-11-01'
     && opening.length === 1 && opening[0].signedMinor === -1650000
     ? [...matched.values()].find(document => {

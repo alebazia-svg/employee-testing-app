@@ -87,14 +87,35 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   const octoberReceipt = employee === FILM_TRAINEE_NAME && data.periodKey === '2026-10'
     && refs.includes(FILM_PERSONAL_RECIPIENT_REF) ? currentDocuments.find(isTimurOctoberPersonalReceipt) : undefined;
   const confirmedOctoberPosting = Boolean(octoberReceipt && data.ledger?.allocationEvidence?.movements.some(isTimurOctoberPersonalPosting));
-  const reconcile = (recipients: string[]) => reconcilePayrollPayments(employee, recipients, data.cash, ledger, postedInstallments?.matched,
-    { approvedAccrual, carriedAdvance, receiptMonthChoices });
+  const reconcile = (recipients: string[], choices = receiptMonthChoices) => reconcilePayrollPayments(employee, recipients, data.cash, ledger, postedInstallments?.matched,
+    { approvedAccrual, carriedAdvance, receiptMonthChoices: choices });
   // In the confirmed October transfer the old and personal 1C accounts must reconcile separately.
   const [reconciliation, secondAccount] = confirmedOctoberPosting && refs.length === 2
     ? refs.map(ref => reconcile([ref])) : [reconcile(refs)];
   const allocationIssues = new Map([...reconciliation.issues, ...(secondAccount?.issues ?? [])]);
   const clarifications = new Map([...(reconciliation.clarifications ?? []), ...(secondAccount?.clarifications ?? [])]);
-  const reconciliationComplete = reconciliation.complete && (secondAccount?.complete ?? true);
+  let historicalReceiptOutsidePeriod = false;
+  if (data.periodKey < FIRST_INFERRED_PAYROLL_PERIOD && !secondAccount && reconciliation.cashMatched && reconciliation.issues.size === 1) {
+    const receiptKey = reconciliation.issues.keys().next().value;
+    const clarification = receiptKey === undefined ? undefined : reconciliation.clarifications?.get(receiptKey);
+    const selection = clarification?.selection;
+    if (receiptKey !== undefined && selection && clarification?.reason === 'period' && clarification.periods.length === 2
+      && clarification.periods.every(month => month !== data.periodKey)) {
+      // Check both possible months without assigning the receipt or suppressing its clarification.
+      historicalReceiptOutsidePeriod = clarification.periods.every(month => {
+        const choices = new Map(receiptMonthChoices);
+        choices.set(receiptKey, { receiptKey, month, ...selection });
+        const candidate = reconcile(refs, choices);
+        return candidate.complete && currentDocuments.every(({ key }) => {
+          const before = reconciliation.parts.get(key);
+          const after = candidate.parts.get(key);
+          return before?.period !== data.periodKey && after?.period !== data.periodKey
+            || before?.period === after?.period && before?.allocatedAmount === after?.allocatedAmount && before?.advance === after?.advance;
+        });
+      });
+    }
+  }
+  const reconciliationComplete = (reconciliation.complete || historicalReceiptOutsidePeriod) && (secondAccount?.complete ?? true);
   const documents = [...previousAdvances, ...(transferredAdvance ? [transferredAdvance] : []), ...currentDocuments];
   const assignments = new Map([...reconciliation.parts, ...(secondAccount?.parts ?? [])]);
   for (const document of previousAdvances) assignments.set(document.key, previousParts?.get(document.key) ?? null);
@@ -122,7 +143,8 @@ export function paymentCardSummary(data: Evidence | null, employee: string, name
   return { balance, documents, monthly, assignments, allocationIssues, clarifications, reconciliationIssue, verifiedRemaining,
     accruedInOneC, hasMonthlyPosting, postedComponents, postedFirstPayout, postedInstallments, reconciliationComplete: Boolean(monthly) || reconciliationComplete, priorCreditMinor,
     carriedReceiptsMatched: previousAdvances.length === 0 || previousReconciliation?.cashMatched === true,
-    advances: monthly?.advances ?? advances, periodPaid: monthly?.paid ?? periodPaid, unassigned: monthly ? 0 : allocationIssues.size,
+    advances: monthly?.advances ?? advances, periodPaid: monthly?.paid ?? periodPaid,
+    unassigned: monthly || historicalReceiptOutsidePeriod ? 0 : allocationIssues.size,
     paid: documents.reduce((s, d) => s + Math.round(d.amount * 100), 0) / 100 };
 }
 
