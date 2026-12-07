@@ -6,6 +6,7 @@ import type { ZalinaAgreementRead } from '@/lib/payroll-zalina-agreement';
 import { PayrollUpcomingPayments, type PayrollReconciliationPanel, type UpcomingPaymentRow } from './PayrollUpcomingPayments';
 
 type Accrual = Omit<PayrollPlanInput, 'documents'> & { midMonthOnly?: boolean; scheduledSalary?: number };
+export type MidMonthPayment = Pick<UpcomingPaymentRow, 'name' | 'amount' | 'basis' | 'paidAmount' | 'onOpen'> & { date: string };
 
 type PlanEvidence = {
   asOf: string;
@@ -42,11 +43,12 @@ export function remainingMonthlyPayment(row: ReturnType<typeof buildMonthlyPayme
   return { amount: amount === null ? null : amount / 100, reason: '' };
 }
 
-export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, awaitingAccruals, loading, refreshing, toDate, accrualsOutdated, through, onEmployee, layoutReview, reconciliation, settlementClosed }: {
+export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, awaitingAccruals, loading, refreshing, toDate, accrualsOutdated, through, onEmployee, layoutReview, reconciliation, settlementClosed, alongsidePayment }: {
   period: string;
   reconciliation?: PayrollReconciliationPanel;
   layoutReview?: boolean;
   settlementClosed?: boolean;
+  alongsidePayment?: MidMonthPayment;
   accruals: Accrual[];
   sourceError?: string;
   awaitingAccruals?: boolean;
@@ -127,14 +129,41 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
   }] : []);
   const midMonthDates = midMonth.length ? [{ label: humanDay(`${period}-16`), caption: 'За выходы текущего месяца', wide: true,
     totalLabel: evidence.asOf < `${period}-16` ? 'По выходам на сегодня' : undefined, rows: midMonth }] : [];
+  function attendanceRow(row: UpcomingPaymentRow, date: string): UpcomingPaymentRow {
+    const month = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+      .formatToParts(new Date(`${date}T00:00:00Z`)).find(part => part.type === 'month')?.value;
+    return { ...row, caption: `За выходы ${month}`, settled: row.amount === 0 };
+  }
+  if (layoutReview && alongsidePayment) {
+    const column = dates.find(item => item.date === alongsidePayment.date);
+    if (column) {
+      const { date, ...payment } = alongsidePayment;
+      const row = attendanceRow({ ...payment, name: payrollDisplayName(payment.name, date.slice(0, 7)) }, date);
+      column.rows = [...column.rows.filter(item => item.name !== row.name), row];
+      column.issued += row.paidAmount ?? 0;
+      column.totalLabel = 'Включая выходы текущего месяца';
+    }
+  }
+  if (layoutReview && midMonth.length) {
+    const date = `${period}-16`;
+    const rows = midMonth.map(row => attendanceRow(row, date));
+    dates.unshift({ date, label: humanDay(date), separateSchedule: false, rows,
+      totalLabel: midMonthDates[0]?.totalLabel, issued: rows.reduce((sum, row) => sum + (row.paidAmount ?? 0), 0) });
+  }
   const nextPayment = dates.find(item => !item.separateSchedule && item.date >= evidence.asOf
     && item.rows.some(row => row.amount === null || row.amount > 0));
-  return <PayrollUpcomingPayments layoutReview={layoutReview} settlementClosed={settlementClosed} source={source} dates={midMonthDates} reconciliation={reconciliation}
+  const employees: Array<Pick<UpcomingPaymentRow, 'name' | 'onOpen'> & { note?: string }> = plans.filter(row => !row.midMonthOnly).map(row => ({
+    name: payrollDisplayName(row.name, period), onOpen: () => onEmployee(row.name),
+    note: isDianaPercentOnly(row.name, period) ? 'Только проценты · без оплаты выходов' : undefined,
+  }));
+  for (const row of dates.flatMap(item => item.rows)) {
+    if (!employees.some(employee => employee.name === row.name)) {
+      employees.push({ name: row.name, onOpen: row.onOpen });
+    }
+  }
+  return <PayrollUpcomingPayments layoutReview={layoutReview} settlementClosed={settlementClosed} source={source} dates={layoutReview ? [] : midMonthDates} reconciliation={reconciliation}
     mainDates={dates.map(item => ({ ...item, past: item.date < evidence.asOf, next: item === nextPayment }))}
-    employees={plans.filter(row => !row.midMonthOnly).map(row => ({
-      name: payrollDisplayName(row.name, period), onOpen: () => onEmployee(row.name),
-      note: isDianaPercentOnly(row.name, period) ? 'Только проценты · без оплаты выходов' : undefined,
-    }))}
+    employees={employees}
     message={!hasMonthlyAccruals ? 'Пока доступны только подтверждённые выходы к выплате 16-го.'
       : accrualsOutdated ? 'Начисления не обновились. Перед выдачей проверьте актуальную ведомость.' : undefined} />;
 }

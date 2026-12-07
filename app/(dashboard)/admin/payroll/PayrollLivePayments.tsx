@@ -5,19 +5,25 @@ import { ChevronRight, RefreshCw, Tag } from 'lucide-react';
 import { PayrollSettlementTolerance } from './PayrollSettlementTolerance';
 import { PayrollSettlementChanges } from './PayrollSettlementChanges';
 import PayrollReceiptReview from './PayrollReceiptReview';
-import { paymentCardSummary, type PayrollPaymentRead } from './PayrollPaymentEvidence';
+import { paymentCardSummary, usePayrollPaymentEvidence, type PayrollPaymentRead } from './PayrollPaymentEvidence';
 import { payrollPaymentDateColumn } from '@/lib/payroll-settlement-month';
-import { FIRST_PLANNED_PERIOD, nextPayrollDate, payrollPayoutForSlot, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
-import { buildMonthlyPaymentPlans, PayrollMonthlyPlan, remainingMonthlyPayment } from './PayrollMonthlyPlan';
+import { buildEmployeePaymentPlan, FIRST_PLANNED_PERIOD, nextPayrollDate, payrollPayoutForSlot, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
+import { buildMonthlyPaymentPlans, PayrollMonthlyPlan, remainingMonthlyPayment, type MidMonthPayment } from './PayrollMonthlyPlan';
 import { payrollPlanSource, verifiedHistoricalPayrollRemainingMinor } from '@/lib/payroll-payment-summary';
 import { payrollPayoutWithinTolerance, postedPayrollRemainingMinor } from '@/lib/payroll-settlement-tolerance';
 import { payrollReceiptReview } from '@/lib/payroll-receipt-review';
 import { payrollRolloverDate, projectFullyPaidPlan, type PayrollRolloverScenario } from '@/lib/payroll-rollover-preview';
 import { retailPromoPeriodDates } from '@/lib/payroll-retail-promo-period';
 import { currentPayrollSettlement, completeSettlementTotal } from '@/lib/payroll-current-export';
+import { MUHAMED_DAY_NAME } from '@/lib/payroll-muhamed-day-source';
+import { MUHAMED_SPLIT_FROM, muhamedConfirmedAttendance } from '@/lib/payroll-muhamed-schedule';
+import type { PayrollAttendancePreviewResponse } from '@/lib/payroll-calculation-engine';
+import { useRetailPromoLive } from '@/components/useRetailPromoLive';
 const money=(v:number)=>v.toLocaleString('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0,maximumFractionDigits:2});
 const shortPaymentDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 const formatPaymentDate = (date: string) => shortPaymentDate.format(new Date(`${date}T00:00:00Z`));
+const monthLabel = (key: string) => new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' })
+  .format(new Date(`${key}-01T00:00:00Z`));
 
 function paymentBalance(name: string, value: ReturnType<typeof paymentCardSummary>) {
   if (!value) return { amount: null, kind: 'identity', reason: 'Получатель не сопоставлен в 1С' };
@@ -92,6 +98,32 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     return {name,value,totals,advanceDates:[...advanceDates].sort(),otherPaymentDate};
   });
   const showPlan = plan && plan.period >= FIRST_PLANNED_PERIOD;
+  const currentPeriod = entryPeriods?.accruals;
+  const alongsidePeriod = tab === 'payments' && enabled && layoutReview && !isSnapshot && !rolloverScenario
+    && showPlan && currentPeriod && currentPeriod >= MUHAMED_SPLIT_FROM
+    && currentPeriod === nextPayrollDate(plan.period, 16).slice(0, 7) ? currentPeriod : null;
+  const alongsideRead = usePayrollPaymentEvidence(alongsidePeriod);
+  const { value: alongsideAttendance } = useRetailPromoLive<PayrollAttendancePreviewResponse>(alongsidePeriod
+    ? `/api/admin/payroll/attendance-preview?month=${Number(alongsidePeriod.slice(5)) - 1}&year=${alongsidePeriod.slice(0, 4)}`
+    : null, { keepLastOnFailure: true });
+  let alongsidePayment: MidMonthPayment | undefined;
+  if (alongsidePeriod) {
+    const currentCash = alongsideRead.data?.cash;
+    const confirmedAttendance = muhamedConfirmedAttendance(alongsidePeriod, alongsideAttendance);
+    const currentPayout = currentCash && buildEmployeePaymentPlan({
+      name: MUHAMED_DAY_NAME, grossPay: 0, dayPay: 0, fixedDeduction: 0, advance: 0,
+      ...payrollPlanSource(paymentCardSummary(alongsideRead.data, MUHAMED_DAY_NAME, names)),
+      midMonthAttendance: confirmedAttendance,
+    }, alongsidePeriod, null, currentCash.dateTo).midMonth;
+    alongsidePayment = {
+      date: `${alongsidePeriod}-16`, name: MUHAMED_DAY_NAME,
+      amount: alongsideRead.error ? null : currentPayout?.amount ?? null,
+      paidAmount: currentPayout?.paid || undefined,
+      basis: alongsideRead.error ? 'Выдачи за текущий месяц не сверены'
+        : currentPayout?.basis ?? (alongsideRead.loading ? 'Сверяем выдачи за текущий месяц' : 'Выдачи за текущий месяц не сверены'),
+      onOpen: () => openTab('payments', alongsidePeriod),
+    };
+  }
   const hasUnassignedPayments = summaries.some(row => row.value?.unassigned);
   const paymentsComplete = allMatched && !hasUnassignedPayments && summaries.every(row => !row.value?.reconciliationIssue);
   const cashThrough = compactReconciliation && read.data
@@ -206,6 +238,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       : `Уточнить расходники · ${receiptReview.clarify.length}`
     : receiptReview?.source.length ? `Проверить расходники в 1С · ${receiptReview.source.length}` : undefined;
   const showPaymentPlan = showPlan ? <PayrollMonthlyPlan key={plan.period} {...plan}
+    alongsidePayment={alongsidePayment}
     layoutReview={layoutReview} settlementClosed={archiveSaved && period === plan.period} plans={plans} onEmployee={onEmployee} sourceError={read.error} refreshing={Boolean(read.loading && planEvidence)} evidence={planEvidence} loading={Boolean(read.loading && !planEvidence)}
     reconciliation={inlineReconciliation ? { notice: reconciliationNotice, content: <>
       {receiptReviewPanel}
@@ -244,7 +277,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
   const showPeriodLoading = layoutReview && Boolean(read.loading && !read.data && (automaticCloseEnabled || historicalReview))
     && !activePaymentReview;
   const holdText = read.error && !read.data ? '1С недоступна. Портал повторит проверку.'
-    : hold?.reason === 'remaining' ? `К выдаче ${money(hold.amountMinor / 100)}${settlementDetails ? ' по плану и проведённым данным 1С' : ' по данным 1С'}.`
+    : hold?.reason === 'remaining' ? `К выдаче${alongsidePayment && period ? ` за ${monthLabel(period)}` : ''} ${money(hold.amountMinor / 100)}${settlementDetails ? ' по плану и проведённым данным 1С' : ' по данным 1С'}.`
       : hold?.reason === 'no-final' ? 'Сначала нужно утвердить ведомость за этот месяц.'
         : hold?.reason === 'source-incomplete' ? 'Из 1С ещё нет полного списка движений за месяц.'
           : hold?.reason === 'unreconciled' ? 'Есть расходники или суммы, которые нужно сверить по сотрудникам.'
@@ -260,8 +293,6 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Moscow',
   }).format(new Date(archive.sealedAt));
   if (!enabled) return <>{children}</>;
-  const monthLabel = (key: string) => new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' })
-    .format(new Date(`${key}-01T00:00:00Z`));
   const showPromoLink = entryPeriods?.accruals === retailPromoPeriodDates.from.slice(0, 7)
     && (tab === 'payments' || plan?.period !== entryPeriods.accruals || !hasPromoDetails);
   const ActualPayments = showHistoricalStatement ? 'section' : layoutReview ? 'details' : 'div';

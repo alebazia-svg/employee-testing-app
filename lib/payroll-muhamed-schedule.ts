@@ -1,3 +1,6 @@
+import { MUHAMED_DAY_NAME, MUHAMED_DAY_FROM } from './payroll-muhamed-day-source';
+import type { PayrollAttendancePreviewResponse } from './payroll-calculation-engine';
+
 export const MUHAMED_NOVEMBER_ACCRUAL = 54_000;
 export const MUHAMED_NOVEMBER_ADJUSTMENT_LABEL = 'Доплата по решению руководителя';
 
@@ -14,6 +17,18 @@ export function muhamedDayRate(period: string) {
 }
 
 type AttendanceEvidence = { dates: string[]; checkedThrough: string };
+
+export function muhamedConfirmedAttendance(period: string, preview?: PayrollAttendancePreviewResponse | null): AttendanceEvidence | undefined {
+  if (period < MUHAMED_SPLIT_FROM || preview?.period.periodKey !== period
+    || !Number.isFinite(Date.parse(preview.snapshot.sourceCheckedAt))) return;
+  const source = preview.attendanceSources?.find(row => row.employee === MUHAMED_DAY_NAME
+    && row.fromDate === MUHAMED_DAY_FROM && row.ownerConfirmedDates !== undefined);
+  if (source) return {
+    dates: source.appDates,
+    checkedThrough: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' })
+      .format(new Date(preview.snapshot.sourceCheckedAt)),
+  };
+}
 
 export function muhamedMidMonthAttendance(period: string, asOf: string, evidence?: AttendanceEvidence) {
   const cutoff = `${period}-16`;

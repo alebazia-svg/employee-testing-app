@@ -9,6 +9,7 @@ export type UpcomingPaymentRow = {
   name: string;
   amount: number | null;
   basis: string;
+  caption?: string;
   overpaid?: number;
   paidAmount?: number;
   settled?: boolean;
@@ -49,7 +50,7 @@ function MonthlyPaymentTable({ dates, employees, toDate }: { dates: PaymentDate[
           </th>
           {entries.map((row, i) => <td key={dates[i].label} className="px-3 py-1.5 text-right tabular-nums" title={row?.amount === null ? undefined : row?.basis || undefined}>
             {!row ? <span className="sr-only">Нет выплаты по графику</span>
-              : row.amount === null ? <span aria-label="Сумма недоступна" className="text-slate-500">—</span>
+              : row.amount === null ? <span className="text-xs text-slate-600">{row.caption ? 'Сумма уточняется' : <span aria-label="Сумма недоступна">—</span>}</span>
                 : <>{row.amount > 0 || row.forecast || row.settled
                     ? <strong className={dates[i].past && !row.settled ? "whitespace-nowrap text-amber-900" : "whitespace-nowrap"}>{money(row.amount)}</strong>
                     : row.paidAmount === undefined && !row.overpaid && !row.scheduledSalary && <span className="sr-only">Нет суммы к выдаче</span>}
@@ -59,6 +60,7 @@ function MonthlyPaymentTable({ dates, employees, toDate }: { dates: PaymentDate[
                   {row.scheduledSalary && <span className="block text-xs text-slate-600">Оклад по графику {money(row.scheduledSalary)}</span>}
                   {row.byAgreement && <span className="block text-xs text-slate-600">По договорённости</span>}
                 </>}
+            {row?.caption && <span className="block text-xs text-slate-600">{row.caption}</span>}
           </td>)}
         </tr>;
       })}</tbody>
@@ -105,6 +107,9 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
   reconciliation?: PayrollReconciliationPanel;
 }) {
   const next = layoutReview ? mainDates?.find(date => date.next) : undefined;
+  const nextIncludesAttendance = next?.rows.some(row => row.caption);
+  const nextTotal = next && nextIncludesAttendance && next.rows.every(row => row.amount !== null)
+    ? next.rows.reduce((sum, row) => sum + (row.amount ?? 0), 0) : undefined;
   const [reconciliationOpen, setReconciliationOpen] = useState(false);
   useEffect(() => {
     if (['#payroll-receipt-review', '#payroll-reconciliation-details'].includes(window.location.hash)) setReconciliationOpen(true);
@@ -181,12 +186,15 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
         <MonthlyPaymentTable dates={mainDates} employees={employees} toDate={source.toDate} />
       </div>
       {next && <div className="md:hidden">
-        <h3 className="mb-2 text-sm font-semibold text-[#754725]">К выдаче сотрудникам</h3>
+        <h3 className="mb-2 flex flex-wrap justify-between gap-x-2 text-sm font-semibold text-[#754725]">
+          <span>К выдаче сотрудникам{nextIncludesAttendance && ` · ${next.label}`}</span>
+          {nextTotal !== undefined && <span className="whitespace-nowrap tabular-nums">{money(nextTotal)}</span>}
+        </h3>
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {next.rows.filter(row => row.amount === null || row.amount > 0).map(row => <li key={row.name}>
             <button data-payroll-read-action type="button" onClick={row.onOpen}
               className="flex min-h-12 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-semibold hover:bg-slate-50">
-              <span>{row.name}</span><span className={row.amount === null ? 'text-xs text-amber-900' : 'whitespace-nowrap tabular-nums'}>
+              <span>{row.name}{row.caption && <span className="block text-xs font-normal text-slate-600">{row.caption}</span>}</span><span className={row.amount === null ? 'text-xs text-amber-900' : 'whitespace-nowrap tabular-nums'}>
                 {row.amount === null ? 'К сверке' : money(row.amount)}
               </span>
             </button>
