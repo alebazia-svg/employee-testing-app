@@ -141,6 +141,34 @@ test('the tolerance does not erase a debt, a different receipt or a partial post
 });
 
 
+test('the admin statement clears the payable balance and enables closure only within the payout tolerance', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { default: PayrollLivePayments } = await import('../app/(dashboard)/admin/payroll/PayrollLivePayments');
+  Object.assign(globalThis, { React });
+
+  function render(paid: number, differentRecorder = false) {
+    const { evidence, approved } = settlementCase(800, paid, { differentRecorder });
+    const inspection = inspectPayrollSettlement(evidence, [approved], true);
+    return renderToStaticMarkup(React.createElement(PayrollLivePayments, {
+      enabled: true, initialTab: 'payments', layoutReview: true, names: [approved.name],
+      periodPicker: null, onEmployee: () => {}, children: null,
+      read: {
+        data: { ...evidence, canArchive: true, settlementDetails: inspection.settlementDetails, automaticCloseHold: inspection.automaticCloseHold },
+        error: '', retry: () => {}, archivePayments: async () => {},
+      },
+      plan: { period: periodKey, approved: true, accrualsOutdated: false, accruals: [approved] },
+    }));
+  }
+
+  const accepted = render(700);
+  assert.match(accepted, /Всё выдано · остаток 0 ₽/);
+  assert.match(accepted, /Зафиксировать выплаты/);
+  assert.match(accepted, /По проведённому осталось 100\u00a0₽ · в пределах допуска по выдаче/);
+  assert.doesNotMatch(render(699.99), /Зафиксировать выплаты/);
+  assert.doesNotMatch(render(700, true), /Зафиксировать выплаты/);
+});
+
 test('an agreed full first-day payout is sufficient after the 16th', () => {
   assert.equal(inspect(850, 850, { partial: true }).safeForAutomaticClose, true);
   assert.deepEqual(inspect(850, 850, { partial: true, cutoff: '2026-12-16' }).automaticCloseHold, { reason: 'payout-date' });

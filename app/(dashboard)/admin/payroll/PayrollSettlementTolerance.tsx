@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { payrollDisplayName } from '@/lib/payroll-display-name';
-import { PAYROLL_PAYOUT_TOLERANCE_MINOR, PAYROLL_SETTLEMENT_TOLERANCE_MINOR, type PayrollSettlementDetail } from '@/lib/payroll-settlement-tolerance';
+import { PAYROLL_SETTLEMENT_TOLERANCE_MINOR, payrollPayoutWithinTolerance, type PayrollSettlementDetail } from '@/lib/payroll-settlement-tolerance';
 
 const money = (minor: number) => (minor / 100).toLocaleString('ru-RU', {
   style: 'currency', currency: 'RUB', maximumFractionDigits: 2, minimumFractionDigits: 0,
@@ -19,8 +19,7 @@ export function PayrollSettlementTolerance({ rows, period, section = 'all' }: {
   function rowAmounts(row: PayrollSettlementDetail) {
     const due = row.postedMinor - row.paidMinor;
     const payoutDifference = row.payoutDifferenceMinor;
-    const acceptedPayoutDifference = !row.needsReview && row.paidMinor > 0
-      && payoutDifference !== undefined && payoutDifference !== 0 && Math.abs(payoutDifference) <= PAYROLL_PAYOUT_TOLERANCE_MINOR;
+    const acceptedPayoutDifference = !row.needsReview && payoutDifference !== 0 && payrollPayoutWithinTolerance(row);
     const difference = row.postedMinor - row.approvedMinor;
     const compare = row.final || (row.paidMinor === row.postedMinor && Math.abs(difference) <= PAYROLL_SETTLEMENT_TOLERANCE_MINOR);
     return <li key={row.name} className='py-2'>

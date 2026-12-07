@@ -3,7 +3,7 @@ import { payrollLedgerAccrualPeriod, payrollFirstPayoutPeriod, payrollSecondPayo
 import { approvedCashRemainingMinor, paymentCardSummary, payrollPlanSource, verifiedHistoricalPayrollRemainingMinor, type Evidence } from './payroll-payment-summary';
 import { buildEmployeePaymentPlan, cashPayrollAccrualMinor, displayedPayrollPayout, FIRST_PLANNED_PERIOD,
   monthlyPayrollRemainingMinor, nextPayrollDate, usesExactPayrollPayout, type PayrollPlanInput } from './payroll-upcoming-plan';
-import { PAYROLL_PAYOUT_TOLERANCE_MINOR, payrollSettlementDetail, postedPayrollRemainingMinor, type PayrollSettlementDetail } from './payroll-settlement-tolerance';
+import { payrollPayoutWithinTolerance, payrollSettlementDetail, postedPayrollRemainingMinor, type PayrollSettlementDetail } from './payroll-settlement-tolerance';
 import type { ZalinaAgreementRead } from './payroll-zalina-agreement';
 
 export type PayrollSettlementEvidence = Evidence & { agreement?: ZalinaAgreementRead | null };
@@ -122,7 +122,7 @@ export function inspectPayrollSettlement(evidence: PayrollSettlementEvidence, ac
     const needsPosting = tolerance && !detail?.final && (approved > 0 || paidMinor > 0);
     if (needsPosting) awaitingPosting = true;
     const payoutDifference = detail?.payoutDifferenceMinor;
-    const payoutWithinTolerance = payoutDifference !== undefined && paidMinor > 0 && Math.abs(payoutDifference) <= PAYROLL_PAYOUT_TOLERANCE_MINOR;
+    const payoutWithinTolerance = payrollPayoutWithinTolerance(detail);
     const disbursementMismatch = tolerance ? Boolean(detail?.final && (detail.needsReview || !payoutWithinTolerance && payoutDifference !== undefined && payoutDifference < 0))
       : paidMinor !== Math.min(approved, rounded);
     if (disbursementMismatch) exactDisbursement = false;

@@ -10,7 +10,7 @@ import { payrollPaymentDateColumn } from '@/lib/payroll-settlement-month';
 import { FIRST_PLANNED_PERIOD, nextPayrollDate, payrollPayoutForSlot, type PayrollPlanInput } from '@/lib/payroll-upcoming-plan';
 import { buildMonthlyPaymentPlans, PayrollMonthlyPlan, remainingMonthlyPayment } from './PayrollMonthlyPlan';
 import { payrollPlanSource, verifiedHistoricalPayrollRemainingMinor } from '@/lib/payroll-payment-summary';
-import { postedPayrollRemainingMinor } from '@/lib/payroll-settlement-tolerance';
+import { payrollPayoutWithinTolerance, postedPayrollRemainingMinor } from '@/lib/payroll-settlement-tolerance';
 import { payrollReceiptReview } from '@/lib/payroll-receipt-review';
 import { payrollRolloverDate, projectFullyPaidPlan, type PayrollRolloverScenario } from '@/lib/payroll-rollover-preview';
 import { retailPromoPeriodDates } from '@/lib/payroll-retail-promo-period';
@@ -162,7 +162,9 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
   const historicalReview = Boolean(settlementDetails && period && period < FIRST_PLANNED_PERIOD);
   const statementRows = paymentRows.map(row => {
     const archived = archivedByEmployee.get(row.name);
-    const postedRemaining = postedPayrollRemainingMinor(detailsByEmployee.get(row.name) ?? null, row.value?.priorCreditMinor ?? 0);
+    const detail = detailsByEmployee.get(row.name) ?? null;
+    const postedRemaining = payrollPayoutWithinTolerance(detail) ? 0
+      : postedPayrollRemainingMinor(detail, row.value?.priorCreditMinor ?? 0);
     const remaining = archived
       ? { amount: archived.remainingMinor === null ? null : archived.remainingMinor / 100, kind: 'plan', reason: '' }
       : postedRemaining !== null ? { amount: postedRemaining / 100, kind: 'balance', reason: '' }

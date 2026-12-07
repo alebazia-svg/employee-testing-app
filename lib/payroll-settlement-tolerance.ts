@@ -18,6 +18,12 @@ export type PayrollSettlementDetail = {
   needsReview: boolean;
 };
 
+export function payrollPayoutWithinTolerance(detail: PayrollSettlementDetail | null) {
+  const difference = detail?.payoutDifferenceMinor;
+  return Boolean(detail?.final && detail.paidMinor > 0
+    && difference !== undefined && Math.abs(difference) <= PAYROLL_PAYOUT_TOLERANCE_MINOR);
+}
+
 export function postedPayrollRemainingMinor(detail: PayrollSettlementDetail | null, priorCreditMinor: number) {
   return detail?.final ? Math.max(0, detail.postedMinor - detail.paidMinor - priorCreditMinor) : null;
 }
