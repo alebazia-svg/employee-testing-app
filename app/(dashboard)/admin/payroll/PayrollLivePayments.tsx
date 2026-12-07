@@ -192,6 +192,7 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
     : showPlan || read.data?.canArchive ? 'Осталось выдать' : 'Остаток по 1С';
   const balanceShown = monthlyRemaining !== null ? money(monthlyRemaining) : 'Сумма недоступна';
   const archive = read.data?.archive;
+  const archiveSaved = archive?.status === 'archived';
   const receiptReview = layoutReview && read.data && !showHypotheticalIssues
     ? payrollReceiptReview(read.data, summaries) : null;
   const inlineReconciliation = Boolean(showPlan && receiptReview && period);
@@ -203,12 +204,11 @@ export default function PayrollLivePayments({enabled,read,names,periodPicker,onE
       : `Уточнить расходники · ${receiptReview.clarify.length}`
     : receiptReview?.source.length ? `Проверить расходники в 1С · ${receiptReview.source.length}` : undefined;
   const showPaymentPlan = showPlan ? <PayrollMonthlyPlan key={plan.period} {...plan}
-    layoutReview={layoutReview} plans={plans} onEmployee={onEmployee} sourceError={read.error} refreshing={Boolean(read.loading && planEvidence)} evidence={planEvidence} loading={Boolean(read.loading && !planEvidence)}
+    layoutReview={layoutReview} settlementClosed={archiveSaved && period === plan.period} plans={plans} onEmployee={onEmployee} sourceError={read.error} refreshing={Boolean(read.loading && planEvidence)} evidence={planEvidence} loading={Boolean(read.loading && !planEvidence)}
     reconciliation={inlineReconciliation ? { notice: reconciliationNotice, content: <>
       {receiptReviewPanel}
       {settlementDetails && <PayrollSettlementTolerance rows={settlementDetails} period={period} section='details' />}
     </> } : undefined} /> : null;
-  const archiveSaved = archive?.status === 'archived';
   const showHistoricalStatement = Boolean(layoutReview && period && !rolloverScenario && (
     archiveSaved || period < FIRST_PLANNED_PERIOD
     || entryPeriods && period < entryPeriods.accruals && period !== entryPeriods.payments

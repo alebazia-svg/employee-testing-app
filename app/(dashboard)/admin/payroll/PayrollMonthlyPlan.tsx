@@ -42,10 +42,11 @@ export function remainingMonthlyPayment(row: ReturnType<typeof buildMonthlyPayme
   return { amount: amount === null ? null : amount / 100, reason: '' };
 }
 
-export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, awaitingAccruals, loading, refreshing, toDate, accrualsOutdated, through, onEmployee, layoutReview, reconciliation }: {
+export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceError, approved, awaitingAccruals, loading, refreshing, toDate, accrualsOutdated, through, onEmployee, layoutReview, reconciliation, settlementClosed }: {
   period: string;
   reconciliation?: PayrollReconciliationPanel;
   layoutReview?: boolean;
+  settlementClosed?: boolean;
   accruals: Accrual[];
   sourceError?: string;
   awaitingAccruals?: boolean;
@@ -75,7 +76,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
   const source = {
     status, approved, toDate, accrualThrough: dateLabel, cashReadLabel, sourceUnavailable: Boolean(sourceError), refreshing, accrualsOutdated,
   };
-  if (!accruals.length || !evidence) return <PayrollUpcomingPayments layoutReview={layoutReview} source={source} dates={[]} reconciliation={reconciliation}
+  if (!accruals.length || !evidence) return <PayrollUpcomingPayments layoutReview={layoutReview} settlementClosed={settlementClosed} source={source} dates={[]} reconciliation={reconciliation}
     loading={waiting} message={sourceError || (waiting ? undefined : !evidence ? 'Сверяем расходники из 1С.'
       : layoutReview ? 'За выбранный месяц пока нет данных для плана выплат.' : 'Загружаем начисления за выбранный месяц.')} />;
 
@@ -128,7 +129,7 @@ export function PayrollMonthlyPlan({ period, accruals, plans, evidence, sourceEr
     totalLabel: evidence.asOf < `${period}-16` ? 'По выходам на сегодня' : undefined, rows: midMonth }] : [];
   const nextPayment = dates.find(item => !item.separateSchedule && item.date >= evidence.asOf
     && item.rows.some(row => row.amount === null || row.amount > 0));
-  return <PayrollUpcomingPayments layoutReview={layoutReview} source={source} dates={midMonthDates} reconciliation={reconciliation}
+  return <PayrollUpcomingPayments layoutReview={layoutReview} settlementClosed={settlementClosed} source={source} dates={midMonthDates} reconciliation={reconciliation}
     mainDates={dates.map(item => ({ ...item, past: item.date < evidence.asOf, next: item === nextPayment }))}
     employees={plans.filter(row => !row.midMonthOnly).map(row => ({
       name: payrollDisplayName(row.name, period), onOpen: () => onEmployee(row.name),

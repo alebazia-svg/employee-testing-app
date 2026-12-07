@@ -323,6 +323,31 @@ test('the live statement shows the payroll balance, and flags only employees who
   assert.doesNotMatch(blocked, /Частичный итог/);
 });
 
+test('the payout schedule heading changes only when the selected month is closed', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { default: PayrollLivePayments } = await import('../app/(dashboard)/admin/payroll/PayrollLivePayments');
+  Object.assign(globalThis, { React });
+  const checkedAt = '2026-12-17T09:00:00Z';
+  const dateTo = '2026-12-17';
+  const render = (status?: 'archived' | 'changed', selected = period) =>
+    renderToStaticMarkup(React.createElement(PayrollLivePayments, {
+      enabled: true, initialTab: 'payments', layoutReview: true, names: [], periodPicker: null, onEmployee: () => {}, children: null,
+      plan: { period: selected, approved: true, accrualsOutdated: false, accruals: [] },
+      read: { error: '', retry: () => {}, data: {
+        periodKey: period, cash: { dateFrom: '2026-11-01', dateTo, checkedAt, documents: [] },
+        balance: { version: 1, asOf: dateTo, checkedAt, rows: [] },
+        archive: status ? { status, revision: 1, sealedAt: checkedAt, reviewedAt: checkedAt } : null,
+      } },
+    }));
+
+  const heading = /<h2 id="upcoming-payments"[^>]*>([^<]+)<\/h2>/;
+  assert.equal(render().match(heading)?.[1], 'Предстоящие выплаты');
+  assert.equal(render('archived').match(heading)?.[1], 'Выплаты по графику');
+  assert.equal(render('archived', '2026-12').match(heading)?.[1], 'Предстоящие выплаты');
+  assert.equal(render('changed').match(heading)?.[1], 'Предстоящие выплаты');
+});
+
 test('the payout screen shows receipt dates, an inline 25th, and a compact overpayment', async () => {
   const { default: React } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');

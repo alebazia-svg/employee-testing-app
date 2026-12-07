@@ -216,7 +216,8 @@ test('historical workdays and commissions form one salary with the 1,000-ruble t
 test('October accepts the three verified single postings and still checks the receipt and tolerance', () => {
   function settle(name: string, salaryType: string, comment: string, date: string, grossPay: number,
     posted: number, paid = posted, partnerPaidAmount = 0, periodKey = '2026-10', receiptDate = date) {
-    const dateFrom = periodKey + '-01', dateTo = nextPayrollDate(periodKey, 17);
+    const dateFrom = periodKey + '-01';
+    const dateTo = nextPayrollDate(periodKey, 16).replace(/-16$/, '-17');
     const ref = ({
       'Атабиева Марианна': '410fc6a4-ccc5-11ea-8232-0025901e48ee',
       'Улубиев Марат': '830a355a-aeab-11df-8fe6-00241d5a8bc3',

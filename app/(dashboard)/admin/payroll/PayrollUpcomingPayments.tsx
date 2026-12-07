@@ -84,9 +84,10 @@ function MonthlyPaymentTable({ dates, employees, toDate }: { dates: PaymentDate[
   </div>;
 }
 
-export function PayrollUpcomingPayments({ dates, mainDates, employees, source, message, layoutReview, reconciliation, loading }: {
+export function PayrollUpcomingPayments({ dates, mainDates, employees, source, message, layoutReview, reconciliation, loading, settlementClosed }: {
   dates: PaymentDate[];
   layoutReview?: boolean;
+  settlementClosed?: boolean;
   loading?: boolean;
   mainDates?: PaymentDate[];
   employees?: EmployeeLink[];
@@ -111,7 +112,9 @@ export function PayrollUpcomingPayments({ dates, mainDates, employees, source, m
   return <section aria-busy={loading} aria-labelledby="upcoming-payments" className="mb-5">
     <div className="mb-3">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h2 id="upcoming-payments" tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-slate-950">Предстоящие выплаты</h2>
+        <h2 id="upcoming-payments" tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-slate-950">
+          {settlementClosed ? 'Выплаты по графику' : 'Предстоящие выплаты'}
+        </h2>
         {layoutReview && <a data-payroll-read-action href="#payroll-paid-details"
           onClick={() => {
             const details = document.getElementById('payroll-paid-details');
