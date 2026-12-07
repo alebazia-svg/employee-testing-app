@@ -34,6 +34,8 @@ const eventMeta: Record<string, AdminInboxEventMeta> = {
   'procurement.delivery_covered': {
     category: 'system', typeLabel: 'Подотчёт', actionLabel: 'Открыть подотчёт',
   },
+  'procurement.source_unavailable': {category:'decisions',typeLabel:'Проверка заявок',actionLabel:'Открыть календарь'},
+  'procurement.source_recovered': {category:'system',typeLabel:'Проверка заявок',actionLabel:'Открыть календарь'},
   'procurement.payment_submitted': {
     category: 'requests',
     typeLabel: 'Оплата поставщику',
@@ -138,6 +140,7 @@ export function adminInboxSourceState(input: {
   sourceDate?: string;
   today?: string;
 }): AdminInboxSourceState {
+  if (input.sourceType === 'procurement_source') return input.current ? {active:true,label:'Проверка не работает',tone:'attention'} : {active:false,label:'В истории',tone:'resolved'};
   if (input.sourceType === 'supplier_payment_plan') {
     return input.businessStatus === 'SUBMITTED'
       ? { active: true, label: 'Ожидает решения', tone: 'attention' }

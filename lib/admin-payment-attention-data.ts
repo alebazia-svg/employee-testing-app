@@ -1,12 +1,10 @@
+import {readSharedPaymentDisplay} from './procurement-shared-payment-display';
+import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import 'server-only';
 import { prisma } from './prisma';
 import { getMoscowDateKey } from './workday';
 import { expenseListItem } from './expense-request-list-item';
-import { expenseRequestMoscowDayEnd } from './expense-request-source';
-import { readProcurementExpenseDisplay } from './procurement-expense-display';
-import { fetchSupplierCurrencyPaymentDisplaySnapshot } from './procurement-currency-payment-source';
 import { matchProcurementPaymentEvidence } from './procurement-currency-payment-evidence';
-import { paymentEvidenceFrom } from './procurement-ruble-payment-evidence';
 import { savedPaymentEvidence } from './procurement-evidence-continuity';
 import { manualPaymentLinks } from './procurement-manual-payment-links';
 import { paymentCompletion } from './procurement-payment-completion';
@@ -48,7 +46,7 @@ async function readSupplierAttention(now: Date, today: string) {
   }));
   const lastEvidence = new Map(rows.map(row => [row.id, savedPaymentEvidence(row)?.evidence]));
   const savedDecisions = plans.filter(plan => plan.hasPendingRevision ||
-    (plan.status === 'SUBMITTED' && lastEvidence.get(plan.id)?.state !== 'PAID_BY_ONE_C')).length;
+    (paymentDisplayStatus(plan.status) === 'SUBMITTED' && lastEvidence.get(plan.id)?.state !== 'PAID_BY_ONE_C')).length;
   const tomorrow = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
   const due = plans.filter(plan => {
     const day = paymentPreparationDate({ ...plan, evidence: lastEvidence.get(plan.id) });
@@ -56,22 +54,17 @@ async function readSupplierAttention(now: Date, today: string) {
   });
   if (!due.length) return { decisions: savedDecisions, preparation: 0 };
 
-  const to = expenseRequestMoscowDayEnd(now);
-  const from = paymentEvidenceFrom(rows, new Date(to.getTime() - 31 * 86_400_000));
+  const shared = await readSharedPaymentDisplay(rows, now);
+  if (!shared) return { decisions: savedDecisions, preparation: null };
   const hasWallet = plans.some(plan => plan.paymentMethod === 'USDT' && plan.fundingSource !== 'CASH_EXCHANGE');
-  const [requests, payments, qrFunding, balances, receipts] = await Promise.allSettled([
-    readProcurementExpenseDisplay(from, to),
-    fetchSupplierCurrencyPaymentDisplaySnapshot({ from, to, timeoutMs: 15_000, plans: rows }),
+  const [qrFunding, balances, receipts] = await Promise.allSettled([
     readQrFunding(plans, today),
     hasWallet ? getProcurementBalances(today) : null,
     prisma.supplierPaymentReceipt.groupBy({ by: ['planId'], where: { planId: { in: due.map(plan => plan.id) } } }),
   ]);
-  if (requests.status !== 'fulfilled' || !requests.value.complete || payments.status !== 'fulfilled' ||
-      !payments.value.complete || !payments.value.rubPaymentsSupported || receipts.status !== 'fulfilled') {
-    return { decisions: savedDecisions, preparation: null };
-  }
-  const evidence = matchProcurementPaymentEvidence(plans, requests.value.rows, payments.value.payments,
-    payments.value.conversions, { allowSmallRemainder: true });
+  if (receipts.status !== 'fulfilled') return { decisions: savedDecisions, preparation: null };
+  const evidence = matchProcurementPaymentEvidence(plans, shared.requests.rows, shared.payments.payments,
+    shared.payments.conversions, { allowSmallRemainder: true });
   if (qrFunding.status === 'fulfilled') attachQrFunding(evidence, qrFunding.value);
   const checkedPlans = plans.map(plan => ({
     ...plan, evidence: { ...evidence.get(plan.id)!, verification: 'current' as const },

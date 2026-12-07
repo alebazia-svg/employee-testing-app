@@ -4,17 +4,17 @@ import {mkdir, readFile, rename, writeFile, unlink} from 'node:fs/promises';
 import path from 'node:path';
 import {planningCachePath} from './procurement-planning-cache';
 
-// Presentation only. Never read by mutation validation or financial matching.
-export type BuyerDisplayBucket = 'planning' | 'balances' | 'delivery';
+// Last successful presentation and private identity for pending reception only.
+// Never authorizes approval, financial matching or a confirmed supplier balance.
+export type BuyerDisplayBucket = 'planning' | 'balances' | 'delivery' | 'payment-sources';
 export type BuyerDisplayRecord<T> = {schema:1; scope:string; bucket:BuyerDisplayBucket; startedAt:number; savedAt:string; data:T};
-const MAX_AGE = 7 * 86400000;
 const writes = new Map<string, Promise<void>>();
 export function validBuyerDisplayRecord<T>(value:unknown, scope:string, bucket:BuyerDisplayBucket, now=Date.now()):value is BuyerDisplayRecord<T> {
   const row=value as BuyerDisplayRecord<T> | null;
   const age=now-Date.parse(row?.savedAt ?? '');
   return !!row && row.schema===1 && row.scope===scope && row.bucket===bucket
     && Number.isFinite(row.startedAt) && row.startedAt<=now+60000
-    && Number.isFinite(age) && age>=-60000 && age<=MAX_AGE
+    && Number.isFinite(age) && age>=-60000
     && !!row.data && typeof row.data==='object';
 }
 function target(scope:string,bucket:BuyerDisplayBucket) {

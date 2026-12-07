@@ -1,5 +1,5 @@
 import 'server-only';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createInFlightRead } from './procurement-inflight-read';
 
 import { readOneCRuntimeEnv } from '@/lib/one-c-env';
@@ -51,10 +51,10 @@ const amount = (value: unknown) => Number.isFinite(Number(value)) ? Number(value
 class MissingSupplierOrder extends Error {}
 
 const readInFlight = createInFlightRead<Record<string, unknown>>();
-async function fetchOneCJson(endpoint: string, query: URLSearchParams, timeoutMs: number) {
+async function fetchOneCJson(endpoint: string, query: URLSearchParams, timeoutMs: number, budget?: {id:string;signal:AbortSignal}) {
   const env = readOneCRuntimeEnv();
   if (!env.baseUrl || !env.user || !env.password) throw new Error('CURRENCY_PAYMENT_SOURCE_UNCONFIGURED');
-  const key = createHash('sha256').update(JSON.stringify([env.baseUrl, env.user, env.password, endpoint, query.toString(), timeoutMs])).digest('hex');
+  const key = createHash('sha256').update(JSON.stringify([env.baseUrl, env.user, env.password, endpoint, query.toString(), timeoutMs, budget?.id])).digest('hex');
   return readInFlight(key, async () => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -65,7 +65,7 @@ async function fetchOneCJson(endpoint: string, query: URLSearchParams, timeoutMs
         Authorization: `Basic ${Buffer.from(`${env.user}:${env.password}`, 'utf8').toString('base64')}`,
       },
       cache: 'no-store',
-      signal: controller.signal,
+      signal: budget ? AbortSignal.any([controller.signal, budget.signal]) : controller.signal,
     });
     const payload = await response.json() as Record<string, unknown>;
     // Only the native exact-order lookup can confirm that an order is absent.
@@ -83,16 +83,33 @@ async function fetchOneCJson(endpoint: string, query: URLSearchParams, timeoutMs
   });
 }
 
-export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; to: Date; timeoutMs?: number; plans?: {orderRefs:unknown;supplierPartner:string;supplierCounterparty?:string;paymentPurpose?:string;oneCCashEvidence?:unknown}[] }) {
+// Wait for every already-started call before handing the source to another job.
+async function finishBatch<T extends readonly unknown[]>(calls: T): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
+  const values = await Promise.allSettled(calls);
+  return values.map(value => {
+    if (value.status==='rejected') throw value.reason;
+    return value.value;
+  }) as { -readonly [K in keyof T]: Awaited<T[K]> };
+}
+
+export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; to: Date; timeoutMs?: number; signal?: AbortSignal; plans?: {orderRefs:unknown;supplierPartner:string;supplierCounterparty?:string;paymentPurpose?:string;oneCCashEvidence?:unknown}[] }) {
+  const cancellation=new AbortController();
+  try {
+  const budget = { id: randomUUID(), signal: AbortSignal.any([cancellation.signal,AbortSignal.timeout(45_000)]) };
+  const read = (endpoint:string, query:URLSearchParams, timeout:number) => {
+    input.signal?.throwIfAborted();
+    budget.signal.throwIfAborted();
+    return fetchOneCJson(endpoint, query, timeout, budget);
+  };
   const common = {
     date_from: expenseRequestMoscowCalendarDate(input.from),
     date_to: expenseRequestMoscowCalendarDate(input.to),
     limit: '1000',
   };
-  const [paymentPayload, conversionPayload, rubPayload] = await Promise.all([
-    fetchOneCJson('supplier-currency-payment-diagnostics', new URLSearchParams(common), input.timeoutMs ?? 15_000),
-    fetchOneCJson('currency-exchange-diagnostics', new URLSearchParams({ ...common, counterparty_search: 'Обменник' }), input.timeoutMs ?? 15_000),
-    fetchOneCJson('currency-cash-costing-plan', new URLSearchParams({ ...common, currency: 'руб' }), input.timeoutMs ?? 15_000),
+  const [paymentPayload, conversionPayload, rubPayload] = await finishBatch([
+    read('supplier-currency-payment-diagnostics', new URLSearchParams(common), input.timeoutMs ?? 15_000),
+    read('currency-exchange-diagnostics', new URLSearchParams({ ...common, counterparty_search: 'Обменник' }), input.timeoutMs ?? 15_000),
+    read('currency-cash-costing-plan', new URLSearchParams({ ...common, currency: 'руб' }), input.timeoutMs ?? 15_000),
   ]);
   if (!Array.isArray(paymentPayload.rows) || !Array.isArray(conversionPayload.cash_expense_orders) || !Array.isArray(rubPayload.events)) {
     throw new Error('CURRENCY_PAYMENT_SOURCE_SHAPE_MISMATCH');
@@ -159,7 +176,7 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
     const readBasis=async(payment:SupplierCurrencyPaymentRow)=>{
       let proof=basisProofs.get(payment.ref);
       if(!proof){
-        proof=await fetchOneCJson('supplier-settlements',new URLSearchParams({
+        proof=await read('supplier-settlements',new URLSearchParams({
           detail:'payment-basis',payment_ref:payment.ref,supplier_search:payment.supplier||'',limit:'1000',
           date_from:expenseRequestMoscowCalendarDate(parseOneCDateTime(payment.date)!),
           date_to:expenseRequestMoscowCalendarDate(parseOneCDateTime(payment.date)!),
@@ -179,7 +196,7 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
     if(contractCandidates.length>100)throw Error('PAYMENT_BASIS_SCOPE_LIMIT');
     const checkedContracts=new Map<SupplierCurrencyPaymentRow,SupplierCurrencyPaymentRow>();
     for(let i=0;i<contractCandidates.length;i+=4){
-      await Promise.all(contractCandidates.slice(i,i+4).map(async p=>checkedContracts.set(p,await readBasis(p))));
+      await finishBatch(contractCandidates.slice(i,i+4).map(async p=>checkedContracts.set(p,await readBasis(p))));
     }
     combined=combined.map(p=>checkedContracts.get(p)||p);
     const withoutBasis=combined.filter(p=>(!p.baseDocumentRef || debtNames.has(normalize(p.supplier||''))) && p.posted && !p.deleted && ['РУБ','RUB','USDT'].includes(p.documentCurrency) && (parseOneCDateTime(p.date)?.getTime() || 0)>=from.getTime());
@@ -192,7 +209,7 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
       withoutBasis.some(row=>!hasConfirmedPaymentBasis(row)&&normalize(row.supplier||'')===normalize(p.supplierPartner)))
       .map(p=>normalize(p.supplierPartner)));
     if(debtSuppliers.size){
-      const catalogue=await fetchOneCJson('supplier-order-finance-control',new URLSearchParams({limit:'1000',catalogue_days:'90'}),input.timeoutMs??15000);
+      const catalogue=await read('supplier-order-finance-control',new URLSearchParams({limit:'1000',catalogue_days:'90'}),input.timeoutMs??15000);
       if(!Array.isArray(catalogue.request_orders))throw Error('SETTLEMENT_LINK_CATALOGUE_SHAPE');
       for(const order of catalogue.request_orders as RawRow[]){
         const ref=text(order.ref);
@@ -216,13 +233,17 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
       retainedOrders.set(orderRef, payments);
     }
     refs.push(...retainedOrders.keys());
+    // Keep the existing order and payment limits. Document windows are read
+    // four at a time and bounded per order and by the overall deadline.
     if(refs.length>100)throw Error('SETTLEMENT_LINK_SCOPE_LIMIT');
     const details:Record<string,any>[]=[];
     const headerDetails: Record<string,any>[] = [];
-    let calls=0;
+    const orderWindows = new Map<string, number>();
     const detailWindow=async(order_ref:string,offset:number)=>{
-      if(++calls>100)throw Error('SETTLEMENT_LINK_SCOPE_LIMIT');
-      const detail=await fetchOneCJson('supplier-settlements',new URLSearchParams({detail:'document-evidence',order_ref,date_from:day(offset+30),date_to:day(offset),limit:'1000'}),input.timeoutMs??15000);
+      const count = (orderWindows.get(order_ref) || 0) + 1;
+      if(count > 120)throw Error('SETTLEMENT_LINK_HISTORY_LIMIT');
+      orderWindows.set(order_ref, count);
+      const detail=await read('supplier-settlements',new URLSearchParams({detail:'document-evidence',order_ref,date_from:day(offset+30),date_to:day(offset),limit:'1000'}),input.timeoutMs??15000);
       if(!Array.isArray(detail.order)||detail.order.length!==1||detail.order[0]?.order_ref!==order_ref)throw Error('SETTLEMENT_LINK_ORDER_MISMATCH');
       // Historical movement windows have a historical as_of. Validate them at
       // that date; current posted RKO data remains the payment authority.
@@ -234,7 +255,7 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
       return detail;
     };
     for(let i=0;i<refs.length;i+=4){
-      const batch = await Promise.all(refs.slice(i,i+4).map(async order_ref=>{
+      const batch = await finishBatch(refs.slice(i,i+4).map(async order_ref=>{
         let detail: Record<string,any>;
         try {
           detail = await detailWindow(order_ref, 0);
@@ -288,7 +309,7 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
     if (unresolved.length > 100) throw new Error('PAYMENT_BASIS_SCOPE_LIMIT');
     const verified = new Map<SupplierCurrencyPaymentRow, SupplierCurrencyPaymentRow>();
     for (let i = 0; i < unresolved.length; i += 4) {
-      await Promise.all(unresolved.slice(i, i + 4).map(async payment => {
+      await finishBatch(unresolved.slice(i, i + 4).map(async payment => {
         verified.set(payment, await readBasis(payment));
       }));
     }
@@ -305,6 +326,10 @@ export async function fetchSupplierCurrencyPaymentSnapshot(input: { from: Date; 
       payments.length === rawPayments.length && rawPayments.length < 1000 && rawConversions.length < 1000 &&
       rubPayments.length === rawRub.length && rubPayload.events.length < 1000,
   };
+  } catch(error) {
+    cancellation.abort();
+    throw error;
+  }
 }
 
 const displayReadInFlight = createInFlightRead<Awaited<ReturnType<typeof fetchSupplierCurrencyPaymentSnapshot>>>();

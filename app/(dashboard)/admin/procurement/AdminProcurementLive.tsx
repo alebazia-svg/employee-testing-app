@@ -1,17 +1,16 @@
-import { retainDisplayConfirmations } from '@/lib/procurement-confirmed-payment-server';
-import { confirmedPayments, type PaymentConfirmation } from '@/lib/procurement-confirmed-payment';
+import {readSharedPaymentDisplay} from '@/lib/procurement-shared-payment-display';
+import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
+import {calculateDayPreparation} from '@/lib/procurement-day-preparation';
+import { confirmedPayments } from '@/lib/procurement-confirmed-payment';
 import { AdminProcurementUpdate } from "./AdminProcurementStream";
 import { type AdminPlans, sameAdminPlanVersions } from "@/lib/procurement-admin-plans";
 import { preservePaymentEvidenceViews } from '@/lib/procurement-evidence-continuity';
 import {readQrFunding,attachQrFunding} from '@/lib/procurement-qr-funding-source';
 
 import { prisma } from "@/lib/prisma";
-import { expenseRequestMoscowDayEnd } from "@/lib/expense-request-source";
-import { readProcurementExpenseDisplay } from "@/lib/procurement-expense-display";
 import { calculateOrderPlanning } from "@/lib/procurement-payment-control";
-import { fetchSupplierCurrencyPaymentDisplaySnapshot } from "@/lib/procurement-currency-payment-source";
 import { matchProcurementPaymentEvidence } from "@/lib/procurement-currency-payment-evidence";
-import { paymentEvidenceFrom, paymentTimestamp, uniqueSupplierPayments } from "@/lib/procurement-ruble-payment-evidence";
+import { paymentTimestamp, uniqueSupplierPayments } from "@/lib/procurement-ruble-payment-evidence";
 import { manualPaymentLinks, samePaymentSupplier } from "@/lib/procurement-manual-payment-links";
 import { paymentCompletion, COMPLETED_WITHOUT_TOPUP } from '@/lib/procurement-payment-completion';
 import { ProcurementUnlinkedPayments } from "@/components/ProcurementUnlinkedPayments";
@@ -42,11 +41,9 @@ export async function AdminProcurementLive({ initialPlans, generation }: { initi
 }
 
 async function readLive(initialPlans: AdminPlans, generation: string) {
-  const evidenceReadStartedAt = new Date();
+  const shared = await readSharedPaymentDisplay(initialPlans);
+  const evidenceReadStartedAt = shared ? new Date(shared.checkedAt) : new Date();
   const todayKey = expenseRequestMoscowCalendarDate(new Date());
-  const to = expenseRequestMoscowDayEnd();
-  const from = new Date(to);
-  from.setDate(from.getDate() - 31);
   const plansQuery = Promise.resolve(initialPlans);
   const qrFundingPromise=readQrFunding(initialPlans.map(p=>({...p,plannedAmount:Number(p.plannedAmount),createdAt:paymentMatchCreatedAt(p),hasPendingRevision:!!readPaymentRevision(p.oneCCashEvidence)})),todayKey);
   const [plansResult, managersResult, ordersResult, settlementsResult, requestsResult, balancesResult, rateResult, currencyPaymentsResult] =
@@ -58,10 +55,10 @@ async function readLive(initialPlans: AdminPlans, generation: string) {
       }),
       fetchSupplierOrderFinance(),
       fetchSupplierSettlements(),
-      plansQuery.then(rows => readProcurementExpenseDisplay(paymentEvidenceFrom(rows, from), to)),
+      shared ? Promise.resolve(shared.requests) : Promise.reject(Error("PAYMENT_DISPLAY_UNAVAILABLE")),
       getProcurementBalances(todayKey),
       getLatestProcurementUsdtRate(todayKey),
-      plansQuery.then((rows) => fetchSupplierCurrencyPaymentDisplaySnapshot({ from: paymentEvidenceFrom(rows, from), to, timeoutMs: 15_000, plans: rows })),
+      shared ? Promise.resolve(shared.payments) : Promise.reject(Error("PAYMENT_DISPLAY_UNAVAILABLE")),
     ]);
   const plans = plansResult.status === "fulfilled" ? plansResult.value : [];
   const procurementManagers =
@@ -81,7 +78,6 @@ async function readLive(initialPlans: AdminPlans, generation: string) {
   if (!currencySource) warnings.push("оплаты поставщикам");
   else if (!currencySource.complete) warnings.push("неполная выгрузка оплат поставщикам");
   else if (!currencySource.rubPaymentsSupported) warnings.push("для сверки рублёвых оплат требуется обновление API 1С");
-  const confirmations: PaymentConfirmation[] = [];
   const paymentEvidence = matchProcurementPaymentEvidence(
     plans.map((plan) => ({
       id: plan.id,
@@ -106,16 +102,17 @@ async function readLive(initialPlans: AdminPlans, generation: string) {
     requests,
     currencySource?.complete ? currencySource.payments : [],
     currencySource?.conversions || [],
-    { confirmations, allowSmallRemainder: plansResult.status === 'fulfilled' && requestSource?.complete === true && currencySource?.complete === true && currencySource.rubPaymentsSupported === true },
+    { allowSmallRemainder: plansResult.status === 'fulfilled' && requestSource?.complete === true && currencySource?.complete === true && currencySource.rubPaymentsSupported === true },
   );
   const evidenceComplete = plansResult.status === 'fulfilled' && requestSource?.complete === true &&
     currencySource?.complete === true && currencySource.rubPaymentsSupported === true;
-  const retention = await retainDisplayConfirmations(plans, evidenceComplete ? confirmations : [], evidenceReadStartedAt);
   attachQrFunding(paymentEvidence,await qrFundingPromise);
-  const displayEvidence = await preservePaymentEvidenceViews(retention.plans, paymentEvidence, evidenceComplete,
-    evidenceReadStartedAt, prisma.supplierPaymentPlan, new Date(), {deferred: retention.deferred});
+  const wallet = balancesResult.status==='fulfilled'?balancesResult.value.usdt:null;
+  const preparation = calculateDayPreparation(plans.map(plan=>({...plan,plannedDate:plan.plannedDate.toISOString(),plannedAmount:Number(plan.plannedAmount),foreignAmount:plan.foreignAmount==null?null:Number(plan.foreignAmount),exchangeRate:plan.exchangeRate==null?null:Number(plan.exchangeRate),commissionAmount:plan.commissionAmount==null?null:Number(plan.commissionAmount),evidence:{...paymentEvidence.get(plan.id)!,verification:'current'}})),{balance:wallet?.balance??null,current:!!wallet&&!wallet.error&&!!wallet.checkedAt&&expenseRequestMoscowCalendarDate(new Date(wallet.checkedAt))===todayKey},evidenceComplete);
+  const displayEvidence = await preservePaymentEvidenceViews(plans, paymentEvidence, evidenceComplete,
+    evidenceReadStartedAt, prisma.supplierPaymentPlan, evidenceReadStartedAt, {preparation});
   const serialized = plans.map((plan) => ({
-    ...JSON.parse(JSON.stringify(plan)),
+    ...JSON.parse(JSON.stringify(plan)), status:paymentDisplayStatus(plan.status),
     evidence: paymentEvidence.get(plan.id)!,
   }));
   if (!requestSource?.complete || !currencySource?.complete || currencySource.rubPaymentsSupported !== true) {
@@ -202,7 +199,7 @@ async function readLive(initialPlans: AdminPlans, generation: string) {
   const usdtRateReference = rateResult.status === "fulfilled" ? rateResult.value : undefined;
   if (!usdtRateReference?.rate) warnings.push("курс последней конвертации USDT");
   const forecastInput: AdminForecastInput = {
-    todayKey, plansComplete: plansResult.status === 'fulfilled' && plansWithOrderContext.every(p => !p.evidence.paymentReviewReasons?.length) && !retention.deferred?.size, ordersComplete: ordersSource?.complete === true,
+    todayKey, plansComplete: plansResult.status === 'fulfilled' && plansWithOrderContext.every(p => !p.evidence.paymentReviewReasons?.length), ordersComplete: ordersSource?.complete === true,
     plansWithOrderContext: plansWithOrderContext.filter(p => !p.evidence.paymentReviewReasons?.length).map(({id,status,supplierPartner,paymentMethod,plannedDate,plannedAmount,foreignAmount,oneCCashEvidence,evidence}) => ({id,status,supplierPartner,paymentMethod,plannedDate,plannedAmount,foreignAmount,oneCCashEvidence,evidence:{state:evidence.state,issuedAmount:evidence.issuedAmount,paidAmount:evidence.paidAmount,remainingAmount:evidence.remainingAmount,remainingForeignAmount:evidence.remainingForeignAmount,paymentAmountNeedsConfirmation:evidence.paymentAmountNeedsConfirmation}})),
     scopedOrders: scopedOrders.map(({supplierPartner,supplierCounterparty,orderPaymentGap})=>({supplierPartner,supplierCounterparty,orderPaymentGap})),
     managerOrders: managerOrders.map(({supplierPartner,supplierCounterparty})=>({supplierPartner,supplierCounterparty})),
@@ -274,7 +271,7 @@ async function readLive(initialPlans: AdminPlans, generation: string) {
           paymentCardActions={paymentCardActions}
           paymentHistoryActions={paymentHistoryActions}
           initialPlans={plansWithOrderContext.map(plan => ({ ...plan, evidence: displayEvidence.get(plan.id)! }))}
-          sourceCheckedAt={displayComplete ? new Date().toISOString() : lastCheckedAt}
+          sourceCheckedAt={displayComplete && shared ? shared.checkedAt : lastCheckedAt}
           missingOrderRefs={currencySource?.missingOrderRefs}
           sourceWarnings={warnings}
           unplannedOrderCount={unplannedOrderCount}

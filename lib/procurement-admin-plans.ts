@@ -3,7 +3,7 @@ import { prisma } from './prisma';
 
 export function readAdminPlans() {
   return prisma.supplierPaymentPlan.findMany({
-    include: { events: { orderBy: { createdAt: 'desc' }, take: 20 }, manager: { select: { name: true, oneCManagerName: true } } },
+    include: { events: { where: { NOT: [{ action: { startsWith: 'APPROVAL_COMMAND_' } }, { action: { startsWith: 'PAYMENT_CHANGE_COMMAND_' } }] }, orderBy: { createdAt: 'desc' }, take: 20 }, manager: { select: { name: true, oneCManagerName: true } } },
     orderBy: [{ plannedDate: 'asc' }, { createdAt: 'desc' }],
   });
 }

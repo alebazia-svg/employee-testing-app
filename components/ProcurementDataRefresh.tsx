@@ -19,6 +19,7 @@ export function ProcurementDataRefresh({
   mobileSummary = false,
   unavailable = false,
   desktopTarget = null,
+  statusText,
 }: {
   checkedAt: string;
   label?: string;
@@ -29,6 +30,7 @@ export function ProcurementDataRefresh({
   mobileSummary?: boolean;
   unavailable?: boolean;
   desktopTarget?: HTMLElement|null;
+  statusText?: string;
 }) {
   const wide=useSyncExternalStore(subscribeDesktop,desktopSnapshot,()=>false);
   const inToolbar=wide&&desktopTarget!==null;
@@ -74,7 +76,7 @@ export function ProcurementDataRefresh({
       title={checkedAt ? `${label}. Данные на ${new Date(checkedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК. Обновить список` : 'Обновить список'}
     >
       <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isPending || refreshing ? 'animate-spin' : ''}`} />
-      {inToolbar?<span>{isPending||refreshing?'Обновляем 1С…':unavailable?'1С · недоступно':(label.startsWith('Последняя')?'1С · последняя сверка ':'1С · ')+shortStamp}</span>:<>
+      {statusText ? <span aria-live="polite">{statusText}</span> : inToolbar?<span>{isPending||refreshing?'Обновляем 1С…':unavailable?'1С · недоступно':(label.startsWith('Последняя')?'1С · последняя сверка ':'1С · ')+shortStamp}</span>:<>
       <span className={mobileSummary ? 'hidden sm:inline' : undefined}>
         {label}: {checkedAt ? new Date(checkedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', ...(compact ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' } as const : {}) }) : 'данные недоступны'}
       </span>

@@ -1,3 +1,4 @@
+import { ACTIVE_PAYMENT_STATUSES } from '@/lib/procurement-pending-verification';
 import { resolveProcurementCreator } from '@/lib/procurement-plan-creator';
 import { Prisma } from '@prisma/client';
 import {readFundingBalance,assertFundingBalance} from '@/lib/procurement-usdt-funding-server';
@@ -66,14 +67,14 @@ export async function POST(req: Request) {
   // Reuse this command's fresh catalogue, retaining selection/closure guards.
   const planningError = await planningSubmissionError(checked.data.orderRefs.map(ref => allowed.get(ref)!), [{ refs: checked.data.orderRefs, amount: plannedAmount, condition: checked.data.condition }], rows => { checked.data.condition = reviewRequestCondition(rows, checked.data.condition); }, source);
   if (planningError) return Response.json({ error: planningError }, { status: 409 });
-  if (!evidence) return Response.json({ error: 'Не удалось сверить уже созданные оплаты. Заявка не отправлена; повторите позже.' }, { status: 503 });
+  if (!evidence) return Response.json({ error: 'Не удалось сверить уже созданные оплаты. Заявка не отправлена; повторите позже.' }, { status: 503,headers:{'X-Portal-Activity-Failure':'source'} });
   if(funding.failed)return Response.json({error:'Остаток кассы USDT пока не подтверждён. Выберите наличные для обмена или повторите позже.'},{status:409});
   const fundingBalance = funding.balance;
   let fundingError='';
   const plan = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(73106241)`;
     await assertFundingBalance(tx,[checked.data],fundingBalance,evidence);
-    const existing = await tx.supplierPaymentPlan.findMany({ where: { status: { in: ['SUBMITTED', 'APPROVED', 'NEEDS_CHANGES'] } } });
+    const existing = await tx.supplierPaymentPlan.findMany({ where: { status: { in: ACTIVE_PAYMENT_STATUSES } } });
     if (planningRequestOverlap([checked.data], existing, evidence)) return null;
     const created = await tx.supplierPaymentPlan.create({ data: {
       planCode: buildPaymentPlanCode(), managerUserId: user.id, supplierPartner: checked.data.supplierPartner,

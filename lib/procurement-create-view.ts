@@ -7,6 +7,8 @@ import { isInactivePaymentPlan } from './procurement-payment-completion';
 import { isFinishedPaymentState } from './procurement-small-remainder';
 
 export type ProcurementCreateView = {
+  sourceCheckedAt?: string;
+  draftStorageKey?: string;
   orders: ReturnType<typeof creationOrderChoices>['orders'];
   supplierBalances: Record<string, SupplierBalance>;
   activeOrderRefs: string[];

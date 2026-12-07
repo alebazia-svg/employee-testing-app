@@ -1,3 +1,5 @@
+import { INTAKE_WAITING, paymentDisplayStatus } from '@/lib/procurement-pending-verification';
+import { pendingVerification } from './procurement-pending-verification';
 import { handoverReviewInclude } from './workday-handover-review-server';
 import { HANDOVER_REVIEW_FROM_DATE, handoverReviewRecord, needsHandoverReview } from './workday-handover-review';
 import { syncWorkdayExtensionProposal } from './workday-extension';
@@ -154,7 +156,7 @@ export async function loadAdminInbox(input: { userId: number; limit: number; unr
 
   const currentExpenseKeys = new Set(currentExpenses.map((item) => `expense_request:not_approved:${item.oneCRequestRef}:${item.notApprovedCycle}`));
   const planIds = rows.filter(r => r.event.sourceType === 'supplier_payment_plan').map(r => r.event.sourceId);
-  const plans = await prisma.supplierPaymentPlan.findMany({ where: { OR: [{ id: { in: planIds } }, { status: { in: ['SUBMITTED', 'APPROVED'] } }] }, include: { manager: { select: { name: true } }, events: { where: { action: { in: ['SUBMITTED', 'UPDATED'] } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { id: true, createdAt: true } } } });
+  const plans = await prisma.supplierPaymentPlan.findMany({ where: { OR: [{ id: { in: planIds } }, { status: { in: ['SUBMITTED', 'APPROVED', INTAKE_WAITING] } }] }, include: { manager: { select: { name: true } }, events: { where: { action: { in: ['SUBMITTED', 'UPDATED'] } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { id: true, createdAt: true } } } });
   const plansById = new Map(plans.map(p => [p.id, p]));
   const deliveryEvents = rows.some(row => ['procurement_delivery', 'procurement_delivery_request'].includes(row.event.sourceType))
     ? await prisma.adminInboxEvent.findMany({ where: { sourceType: 'procurement_delivery' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, sourceId: true, type: true, occurredAt: true } }) : [];
@@ -244,6 +246,7 @@ export async function loadAdminInbox(input: { userId: number; limit: number; unr
     if (!latestTechnicalEventBySource.has(key)) latestTechnicalEventBySource.set(key, event.id);
   }
 
+  const procurementSourceEvent = rows.some(row=>row.event.sourceType==='procurement_source') ? await prisma.adminInboxEvent.findFirst({where:{sourceType:'procurement_source',sourceId:'requests'},orderBy:[{occurredAt:'desc'},{id:'desc'}],select:{id:true,type:true}}) : null;
   const itemsById = new Map(rows.map((row) => {
     const sourceType = row.event.sourceType;
     const sourceId = row.event.sourceId;
@@ -257,14 +260,14 @@ export async function loadAdminInbox(input: { userId: number; limit: number; unr
     const sourceState = adminInboxSourceState({
       sourceType,
       eventType: row.event.type,
-      current: sourceType === 'workday_handover_review' ? handoverStates.get(sourceId)?.active === true : sourceType === 'workday_shift_extension' ? (extensionProposal===undefined ? row.event.type==='workday.extension_requested' : String(extensionProposal?.workDayId??'')===sourceId) : sourceType === 'work_schedule_coverage' ? scheduleQuestions.get(sourceId)?.active === true : sourceType === ADMIN_EXPENSE_ISSUE_SOURCE ? cashParts.has(row.event.eventKey)
+      current: sourceType === 'procurement_source' ? procurementSourceEvent?.id===row.event.id && procurementSourceEvent.type==='procurement.source_unavailable' : sourceType === 'workday_handover_review' ? handoverStates.get(sourceId)?.active === true : sourceType === 'workday_shift_extension' ? (extensionProposal===undefined ? row.event.type==='workday.extension_requested' : String(extensionProposal?.workDayId??'')===sourceId) : sourceType === 'work_schedule_coverage' ? scheduleQuestions.get(sourceId)?.active === true : sourceType === ADMIN_EXPENSE_ISSUE_SOURCE ? cashParts.has(row.event.eventKey)
         : sourceType === 'tax_control' ? row.event.eventKey === currentTaxEventKey
         : sourceType === 'tax_limit' ? row.event.eventKey === currentTaxLimitEventKey
         : sourceType === 'tax_freshness' || sourceType === 'tax_limit_decision' ? currentTaxAttentionKeys.has(row.event.eventKey)
         : sourceType === 'procurement_delivery' ? activeDeliveryIds.has(row.event.id)
         : sourceType === 'procurement_delivery_request' ? activeDeliverySourceIds.has(sourceId) && deliveryEvents.some(e => activeDeliveryIds.has(e.id) && row.event.eventKey === `delivery:manual:${e.id}`)
         : currentExpenseKeys.has(row.event.eventKey),
-      businessStatus: (sourceType==='workday_handover_review' ? handoverStates.get(sourceId)?.prePilot ? 'pre_pilot' : handoverStates.get(sourceId)?.reviewed ? 'acknowledged' : undefined : undefined) ?? dayReviewStatuses.get(sourceId) ?? plansById.get(sourceId)?.status ?? issue?.status ?? review?.status ?? exception?.status ?? cashOperation?.status,
+      businessStatus: (sourceType==='workday_handover_review' ? handoverStates.get(sourceId)?.prePilot ? 'pre_pilot' : handoverStates.get(sourceId)?.reviewed ? 'acknowledged' : undefined : undefined) ?? dayReviewStatuses.get(sourceId) ?? (plansById.get(sourceId) ? paymentDisplayStatus(plansById.get(sourceId)!.status) : undefined) ?? issue?.status ?? review?.status ?? exception?.status ?? cashOperation?.status,
       reasonCode: exception?.reasonCode ?? review?.reasonCode,
       sourceDate: exception?.workDayEntry.date,
       today,
@@ -353,20 +356,20 @@ export async function loadAdminInbox(input: { userId: number; limit: number; unr
   // from every real pending plan so resolving the first cannot hide the others.
   const pendingPlans: AdminInboxViewItem[] = plans.flatMap(plan => {
     const revision = plan.status === 'APPROVED' ? readPaymentRevision(plan.oneCCashEvidence) : null;
-    if (plan.status !== 'SUBMITTED' && !revision) return [];
+    if (paymentDisplayStatus(plan.status) !== 'SUBMITTED' && !revision) return [];
     // Include both the existing obligation and a proposed date change until reviewed.
     const currentTiming = paymentReminderTiming(plan.plannedDate, now);
     const proposedTiming = revision?.data.plannedDate ? paymentReminderTiming(revision.data.plannedDate, now) : currentTiming;
     const timing = proposedTiming.day && currentTiming.day && proposedTiming.day < currentTiming.day ? proposedTiming : currentTiming;
-    if (!timing.active) return [];
+    if (!timing.active && !pendingVerification(plan.oneCCashEvidence)) return [];
     return [{ id: `plan:${plan.id}:${revision?.id ?? plan.events[0]?.id ?? plan.createdAt.toISOString()}:${timing.day}`, eventId: '', readAt: plan.createdAt.toISOString(),
       event: { type: 'procurement.payment_submitted', sourceType: 'supplier_payment_plan', sourceId: plan.id,
         title: revision ? `${timing.label} · изменения на согласование` : `${timing.label} · ${plan.supplierPartner}`,
         deadline: timing.deadline,
-        push: { identity: pushIdentity(plan.supplierPartner, revision?.data.plannedAmount ?? plan.plannedAmount), action: 'Согласовать оплату', detail: `${plan.manager.name}. ${timing.label}.` },
-        body: `${plan.manager.name} · ${plan.supplierPartner} · ${Number(revision?.data.plannedAmount ?? plan.plannedAmount).toLocaleString('ru-RU')} ₽`,
+        push: { identity: pushIdentity(plan.supplierPartner, revision?.data.plannedAmount ?? plan.plannedAmount), action: pendingVerification(plan.oneCCashEvidence)?'Проверить заявку':'Согласовать оплату', detail: `${plan.manager.name}. ${timing.label}.` },
+        body: `${pendingVerification(plan.oneCCashEvidence)?'Проверка 1С не завершена · ':''}${plan.manager.name} · ${plan.supplierPartner} · ${Number(revision?.data.plannedAmount ?? plan.plannedAmount).toLocaleString('ru-RU')} ₽`,
         href: '/admin/procurement', occurredAt: revision?.submittedAt ?? plan.events[0]?.createdAt.toISOString() ?? plan.createdAt.toISOString() },
-      meta: adminInboxEventMeta('procurement.payment_submitted'), sourceState: { active: true, label: 'Нужно согласовать', tone: 'attention' as const } }];
+      meta: adminInboxEventMeta('procurement.payment_submitted'), sourceState: { active: true, label: pendingVerification(plan.oneCCashEvidence)?'Проверка 1С не завершена':'Нужно согласовать', tone: 'attention' as const } }];
   });
   const technicalItems = [...new Map(allItems.filter(i => i.meta.category === 'system' && i.sourceState.active && (!isAdminInboxTechnicalEvent(i.event.type) || latestTechnicalEventBySource.get(adminInboxTechnicalSourceKey(i.event)) === i.eventId)).map(i => [attentionKey(i),i])).values()];
   const latestExpenseSync = await expenseSyncLastSuccess();

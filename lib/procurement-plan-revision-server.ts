@@ -1,3 +1,4 @@
+import { ACTIVE_PAYMENT_STATUSES } from '@/lib/procurement-pending-verification';
 import { retainPaymentConfirmations } from '@/lib/procurement-confirmed-payment-server';
 import { type PaymentConfirmation } from '@/lib/procurement-confirmed-payment';
 import { randomUUID } from 'node:crypto';
@@ -19,12 +20,19 @@ import { paymentTargetChanged } from './procurement-debt-request';
 import { planningRequestOverlap } from './procurement-planning-overlap';
 import { validateBasisChangeTarget } from './procurement-basis-change-server';
 
-export async function freshEvidence(options: { retain?: boolean; guardPlanId?: string } = {}) {
+export async function freshEvidence(options: { retain?: boolean; guardPlanId?: string; signal?: AbortSignal } = {}) {
   const started = new Date();
   const confirmations: PaymentConfirmation[] = [];
   const plans = await prisma.supplierPaymentPlan.findMany({ include: { manager: true } });
   const to = expenseRequestMoscowDayEnd(); const from = paymentEvidenceFrom(plans, new Date(to.getTime() - 31 * 86400000));
-  const [source, requests] = await Promise.all([fetchSupplierCurrencyPaymentSnapshot({ from, to, plans }), fetchExpenseRequestSnapshot({ from, to, includeHistory: true, historyConcurrency: 2 })]);
+  const [paymentRead, requestRead] = await Promise.allSettled([
+    fetchSupplierCurrencyPaymentSnapshot({ from, to, plans, signal:options.signal }),
+    fetchExpenseRequestSnapshot({ from, to, includeHistory: true, historyConcurrency: 2, signal:options.signal }),
+  ]);
+  if (paymentRead.status==='rejected') throw paymentRead.reason;
+  if (requestRead.status==='rejected') throw requestRead.reason;
+  const source = paymentRead.value;
+  const requests = requestRead.value;
   if (!source.complete || source.rubPaymentsSupported !== true || !requests.complete) throw new Error('Не удалось проверить оплаты в 1С. Повторите изменение после восстановления связи.');
   const evidencePlans = plans.map(p => ({ ...p, hasPendingRevision: Boolean(readPaymentRevision(p.oneCCashEvidence)), completedPaymentRefs: paymentCompletion(p.oneCCashEvidence)?.paymentRefs, orderRefs: Array.isArray(p.orderRefs) ? p.orderRefs.map(String) : [], plannedAmount: Number(p.plannedAmount), foreignAmount: p.foreignAmount == null ? null : Number(p.foreignAmount), plannedDate: p.plannedDate.toISOString(), createdAt: paymentMatchCreatedAt(p), managerName: p.manager.oneCManagerName || p.manager.name, manualRubleLinks: manualPaymentLinks(p.oneCCashEvidence) }));
   const result = matchProcurementPaymentEvidence(evidencePlans, requests.rows, source.payments, source.conversions, { confirmations: options.retain ? confirmations : undefined, allowSmallRemainder: source.rubPaymentsSupported === true });
@@ -72,7 +80,7 @@ export async function proposeApprovedRevision(id: string, user: {id: number; nam
     if (paid.collection && revisionChanges(before,data).some(c=>c.key==='plannedDate')) throw new Error('Выдача уже назначена в 1С. Сначала измените или отмените её там, чтобы даты не расходились.');
     if(basisChanged || before.paymentMethod!==data.paymentMethod)await assertUnpaidAction(tx,before,paid);
     if (basisChanged) {
-      const others = await tx.supplierPaymentPlan.findMany({where:{id:{not:id},status:{in:['SUBMITTED','APPROVED','NEEDS_CHANGES']}}});
+      const others = await tx.supplierPaymentPlan.findMany({where:{id:{not:id},status:{in:ACTIVE_PAYMENT_STATUSES}}});
       if (planningRequestOverlap([data], others, evidence)) throw new Error('Эта оплата уже включена в другую незавершённую заявку.');
     }
     const changes = revisionChanges(before, data);
@@ -124,7 +132,7 @@ export async function decideApprovedRevision(id: string, actorId: number, revisi
       if (paid.collection && revisionChanges(before,change).some(c=>c.key==='plannedDate')) throw new Error('Выдача уже назначена в 1С. Сначала измените или отмените её там, чтобы даты не расходились.');
       if(paymentTargetChanged(before,change) || before.paymentMethod!==change.paymentMethod)await assertUnpaidAction(tx,before,paid);
       if (paymentTargetChanged(before, change)) {
-        const others = await tx.supplierPaymentPlan.findMany({where:{id:{not:id},status:{in:['SUBMITTED','APPROVED','NEEDS_CHANGES']}}});
+        const others = await tx.supplierPaymentPlan.findMany({where:{id:{not:id},status:{in:ACTIVE_PAYMENT_STATUSES}}});
         if (planningRequestOverlap([change], others, evidence!)) throw new Error('Эта оплата уже включена в другую незавершённую заявку.');
       }
     }

@@ -1,3 +1,4 @@
+import {pendingVerification, PENDING_VERIFICATION_LABEL} from './procurement-pending-verification';
 import {isFinishedPaymentState} from './procurement-small-remainder';
 import {paymentPreparationDate} from './procurement-schedule';
 import {qrFundingAmountMatches, type QrFunding} from './procurement-qr-funding';
@@ -18,6 +19,10 @@ export function calculateDayPreparation(plans:PreparationPlan[],wallet:{balance:
  const results=new Map<string,DayPreparation>();
  const foreign=new Map<string,number|null>();
  for(const p of active){
+  if (pendingVerification(p.oneCCashEvidence)) {
+   results.set(p.id, unknown(p, PENDING_VERIFICATION_LABEL));
+   continue;
+  }
   const e=p.evidence, planned=number(p.plannedAmount),issued=number(e.issuedAmount),paid=number(e.paidAmount);
   if(!evidenceCurrent||e.verification!=='current'||!['NO_EVIDENCE','PARTIALLY_ISSUED','PARTIALLY_PAID_BY_ONE_C'].includes(e.state)||e.paymentAmountNeedsConfirmation||planned===null||issued===null||paid===null||!Number.isFinite(minor(planned))){results.set(p.id,unknown(p,'Оплата уточняется'));continue;}
   let amount=number(e.remainingAmount);

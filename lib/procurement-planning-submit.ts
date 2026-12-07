@@ -3,7 +3,7 @@ import type { SupplierOrderFinanceRow, SupplierOrderFinanceSnapshot } from './pr
 import { verifySelectedPlanningOrders } from './procurement-planning-sync';
 import { hasCurrentPaidClosure, hasRecordedPaidClosure } from './procurement-order-payment-closure';
 
-export async function planningSubmissionError(rows: SupplierOrderFinanceRow[], requested: { refs: string[]; amount: number; condition?: string }[], onVerified?: (rows: SupplierOrderFinanceRow[]) => void, commandCatalogue?: SupplierOrderFinanceSnapshot) {
+export async function planningSubmissionError(rows: SupplierOrderFinanceRow[], requested: { refs: string[]; amount: number; condition?: string }[], onVerified?: (rows: SupplierOrderFinanceRow[]) => void, commandCatalogue?: SupplierOrderFinanceSnapshot, throwOnSourceFailure = false) {
   if (new Set(rows.map(row => row.ref)).size > 20) return 'За одну отправку можно проверить до 20 заказов. Разделите список оплат.';
   try {
     const unique = [...new Map(rows.map(row => [row.ref, row])).values()];
@@ -19,5 +19,8 @@ export async function planningSubmissionError(rows: SupplierOrderFinanceRow[], r
     }
     onVerified?.(checked);
     return null;
-  } catch { return 'Не удалось повторно проверить выбранные заказы в 1С. Заявка не отправлена — повторите позже.'; }
+  } catch (error) {
+    if (throwOnSourceFailure) throw new Error('PLANNING_SOURCE_UNAVAILABLE', {cause:error});
+    return 'Не удалось повторно проверить выбранные заказы в 1С. Заявка не отправлена — повторите позже.';
+  }
 }

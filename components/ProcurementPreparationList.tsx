@@ -4,7 +4,7 @@ import {ProcurementDailyRates} from './ProcurementDailyRates';
 import {ProcurementAdminList} from './ProcurementAdminList';
 import type {DayPreparation} from '@/lib/procurement-day-preparation';
 import './procurement-preparation-list.css';
-type Props=React.ComponentProps<typeof ProcurementAdminList>&{dailyRateCurrencies?:Map<string,string[]>;preparation:Map<string,DayPreparation>};
+type Props=React.ComponentProps<typeof ProcurementAdminList>&{dailyRateCurrencies?:Map<string,string[]>;preparation:Map<string,DayPreparation>;preparationHistory?:Map<string,{preparation:DayPreparation;checkedAt:string}>;sharedPreparationCheckedAt?:string};
 const money=(n:number)=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
 function dayLabel(group:string|undefined,day:string|null|undefined){
  if(!day)return group;
@@ -12,7 +12,7 @@ function dayLabel(group:string|undefined,day:string|null|undefined){
  if(group==='Предстоящие')return date;
  return group?.includes(date)?group:group?`${group} · ${date}`:date;
 }
-export function ProcurementPreparationList({preparation,items,dailyRateCurrencies,...props}:Props){
+export function ProcurementPreparationList({preparation,items,dailyRateCurrencies,preparationHistory,sharedPreparationCheckedAt,...props}:Props){
  const days=new Map<string,typeof items>();
  for(const item of items){const r=preparation.get(item.id);const key=(r?.day||'9999')+'|'+(item.group||'');days.set(key,[...(days.get(key)||[]),item]);}
  const ordered:typeof items=[];
@@ -21,7 +21,19 @@ export function ProcurementPreparationList({preparation,items,dailyRateCurrencie
   const buckets=new Map<string,typeof items>();
   for(const item of dayItems){const r=preparation.get(item.id);const key=r?.route||'unknown';buckets.set(key,[...(buckets.get(key)||[]),item]);}
   for(const [route,rows] of buckets){
-   for(const item of rows){const r=preparation.get(item.id);ordered.push({...item,group:dayLabel(item.group,r?.day),prepareAmount:!r||r.amount===null?'Уточняется':r.amount===0?r.reason||'Не требуется':(r.estimated?'≈ ':'')+money(r.amount)});}
+   for(const item of rows){
+    const r=preparation.get(item.id);
+    const saved=preparationHistory?.get(item.id);
+    let prepareAmount: string;
+    if(r?.amount!=null) prepareAmount=r.amount===0?r.reason||'Не требуется':(r.estimated?'≈ ':'')+money(r.amount);
+    else if(saved?.preparation.amount!=null){
+      const checkedAt=new Date(saved.checkedAt);
+      const sameCheck=checkedAt.getTime()===Date.parse(sharedPreparationCheckedAt||'');
+      prepareAmount=money(saved.preparation.amount);
+      if(!sameCheck) prepareAmount+=` · проверено ${checkedAt.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`;
+    }else prepareAmount='Нет свежей сверки';
+    ordered.push({...item,group:dayLabel(item.group,r?.day),prepareAmount});
+   }
 
   }
  }
@@ -43,6 +55,6 @@ export function ProcurementPreparationList({preparation,items,dailyRateCurrencie
   }
  }
  return <ProcurementAdminList {...props} groupedDates showPreparation items={ordered} renderGroupAccessory={group=>{const item=ordered.find(p=>p.group===group);const day=item?preparation.get(item.id)?.day:null;const currencies=day?dailyRateCurrencies?.get(day):undefined;return day&&currencies?.length?<ProcurementDailyRates day={day} admin currencies={currencies}/>:null;}} renderAfterItem={id=>{
-  return !props.searchQuery?.trim()?totals.get(id)?.map(total=><div key={total.label} className="procurement-prepare-total"><strong>{total.label}</strong><strong>{total.amount===null?'Уточняется':(total.estimated?'≈ ':'')+money(total.amount)}</strong></div>):null;
+  return !props.searchQuery?.trim()?totals.get(id)?.map(total=><div key={total.label} className="procurement-prepare-total"><strong>{total.label}</strong><strong>{total.amount===null?'Нет свежей сверки':(total.estimated?'≈ ':'')+money(total.amount)}</strong></div>):null;
  }}/>;
 }

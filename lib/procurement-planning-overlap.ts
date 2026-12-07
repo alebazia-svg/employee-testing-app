@@ -1,3 +1,4 @@
+import { ACTIVE_PAYMENT_STATUSES } from '@/lib/procurement-pending-verification';
 import { isFinishedPaymentState } from './procurement-small-remainder';
 const norm = (v: string) => v.trim().toLocaleLowerCase('ru').replaceAll('ё', 'е').replace(/\s+/g, ' ');
 type Request = { supplierPartner: string; orderRefs: string[]; plannedDate?: string | Date };
@@ -12,7 +13,7 @@ const day = (value: unknown) => {
  * dates never weaken the older callers' overlap protection. */
 export function planningRequestOverlap(requests: Request[], existing: Existing[], evidence: Map<string, { state: string }> & { versions?: Map<string, string> }) {
   return requests.some(request => existing.some(plan => {
-    if (!['SUBMITTED', 'APPROVED', 'NEEDS_CHANGES'].includes(plan.status)) return false;
+    if (!ACTIVE_PAYMENT_STATUSES.includes(plan.status)) return false;
     const versionMatches = !evidence.versions || evidence.versions.get(plan.id) === plan.updatedAt?.toISOString();
     if (versionMatches && isFinishedPaymentState(evidence.get(plan.id)?.state)) return false;
     const refs = Array.isArray(plan.orderRefs) ? plan.orderRefs.map(String) : [];

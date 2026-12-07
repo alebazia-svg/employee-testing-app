@@ -8,11 +8,12 @@ import {ProcurementCnyFields} from './ProcurementCnyFields';
 import {buyerPaymentComment} from '@/lib/procurement-buyer-comment';
 import {supplierOnlyPaymentLabel} from '@/lib/procurement-supplier-advance';
 import {ProcurementFundingSchedule} from './ProcurementFundingSchedule';
+import type {ProcurementApprovalStatus} from '@/lib/procurement-approval-status';
 import {paymentDeferral} from '@/lib/procurement-schedule';
 
 type Plan={id:string;supplierPartner:string;plannedDate:string;updatedAt?:string;plannedAmount:string;foreignAmount:string|null;exchangeRate:string|null;paymentMethod:string;condition:string;orderNumbers:string[];orderRefs?:string[];paymentPurpose?:string;oneCCashEvidence?:unknown};
 const draftOf=(p:Plan)=>({plannedDate:p.plannedDate.slice(0,10),plannedAmount:p.plannedAmount,foreignAmount:p.foreignAmount||'',exchangeRate:p.exchangeRate||'',paymentMethod:p.paymentMethod,condition:buyerPaymentComment(p.condition)});
-export function ProcurementApprovedEdit({plan,today,disabled=false,pending=false,beforeApproval=false,basisLocked=false,paidRubles,inlineCashReview=false,onStateChange,onSaved}:{plan:Plan;today:string;disabled?:boolean;pending?:boolean;beforeApproval?:boolean;basisLocked?:boolean;paidRubles?:number;inlineCashReview?:boolean;onStateChange:(state:{dirty:boolean;busy:boolean;editing?:boolean})=>void;onSaved?:(plan:Plan)=>void}) {
+export function ProcurementApprovedEdit({plan,today,disabled=false,pending=false,beforeApproval=false,basisLocked=false,paidRubles,inlineCashReview=false,onStateChange,onSaved,onAccepted,operationPending=false}:{plan:Plan;today:string;disabled?:boolean;pending?:boolean;beforeApproval?:boolean;basisLocked?:boolean;paidRubles?:number;inlineCashReview?:boolean;onStateChange:(state:{dirty:boolean;busy:boolean;editing?:boolean})=>void;onSaved?:(plan:Plan)=>void;onAccepted?:(status:ProcurementApprovalStatus)=>void;operationPending?:boolean}) {
   const router=useRouter();
   const [scheduling,setScheduling]=useState(false);
   const [open,setOpen]=useState(false),[draft,setDraft]=useState(()=>draftOf(plan)),[original,setOriginal]=useState(()=>draftOf(plan));
@@ -27,14 +28,25 @@ export function ProcurementApprovedEdit({plan,today,disabled=false,pending=false
   useEffect(()=>()=>onStateChange({dirty:false,busy:false}),[onStateChange]);
   const close=()=>{if(busy)return;if(dirty)setDiscard(true);else setOpen(false);};
   async function submit(e:React.FormEvent){
-    e.preventDefault();if(busy||disabled||pending)return;setBusy(true);setError('');
+    e.preventDefault();if(busy||disabled||pending||operationPending)return;setBusy(true);setError('');
     // Send only edited fields: old FX estimates and hidden review comments stay intact.
     const changes=Object.fromEntries(Object.entries(draft).filter(([k,v])=>v!==original[k as keyof typeof original]));
+    const dateOnly=!targetChanged&&Object.keys(changes).length===1&&typeof changes.plannedDate==='string';
+    if(dateOnly&&onAccepted){
+      try{
+        const r=await fetch('/api/procurement/payment-commands',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({id:plan.id,action:'RESCHEDULE',version,date:changes.plannedDate,comment:reason})});
+        const data=await r.json();if(!r.ok||!data.status)throw Error(data.error||'Не удалось принять перенос даты.');
+        setOpen(false);onAccepted(data.status);
+      }catch(e){setError(e instanceof Error?e.message:'Не удалось принять перенос даты.');}
+      finally{setBusy(false);}
+      return;
+    }
     try{const r=await fetch(`/api/admin/procurement/payment-plans/${plan.id}/edit`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({...changes,...(targetChanged?target:{}),reason,version})});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось сохранить.');setSavedPlan(data);setOpen(false);setDone(true);onSaved?.(data);router.refresh();}
     catch(e){setError(e instanceof Error?e.message:'Не удалось сохранить. Повторите позже.');}finally{setBusy(false);}
   }
   if(scheduling)return <ProcurementFundingSchedule plan={currentPlan} today={today} beforeApproval={beforeApproval} onStateChange={onStateChange} onClose={()=>setScheduling(false)} onSaved={data=>{const next={...currentPlan,...data};setSavedPlan(next);setScheduling(false);setDone(true);onSaved?.(next);router.refresh();}}/>;
-  if(!open)return <div style={{gridColumn:'1 / -1'}}>{done?<p role="status" className="mb-2 text-sm text-green-800">{beforeApproval?'Изменения сохранены. Заявка ждёт вашего согласования.':'Изменения сохранены. Уведомление для Астемира создано.'}</p>:null}<div className="flex flex-wrap gap-2"><button type="button" className="pam-button" disabled={disabled||pending||!currentPlan.updatedAt} onClick={()=>{const d=draftOf(currentPlan);setDraft(d);setOriginal(d);setTarget(null);setVersion(currentPlan.updatedAt!);setReason('');setError('');setDone(false);setDiscard(false);setOpen(true);}}>{paidRubles!==undefined?'Изменить сумму':'Изменить'}</button><button type="button" className="pam-button" disabled={disabled||pending||!currentPlan.updatedAt} onClick={()=>{setDone(false);setScheduling(true);}}>{paymentDeferral(currentPlan.oneCCashEvidence)?'Изменить отсрочку':'Отложить оплату'}</button></div>{disabled||pending?<p className="mt-1 text-xs text-slate-500">{pending?'Изменения Астемира уже на согласовании.':inlineCashReview?'Проверьте расходник выше.':'Сверьте расходники в разделе «Платежи для проверки».'}</p>:null}</div>;
+  if(!open)return <div style={{gridColumn:'1 / -1'}}>{done?<p role="status" className="mb-2 text-sm text-green-800">{beforeApproval?'Изменения сохранены. Заявка ждёт вашего согласования.':'Изменения сохранены. Уведомление для Астемира создано.'}</p>:null}<div className="flex flex-wrap gap-2"><button type="button" className="pam-button" disabled={disabled||pending||operationPending||!currentPlan.updatedAt} onClick={()=>{const d=draftOf(currentPlan);setDraft(d);setOriginal(d);setTarget(null);setVersion(currentPlan.updatedAt!);setReason('');setError('');setDone(false);setDiscard(false);setOpen(true);}}>{paidRubles!==undefined?'Изменить сумму':'Изменить'}</button><button type="button" className="pam-button" disabled={disabled||pending||operationPending||!currentPlan.updatedAt} onClick={()=>{setDone(false);setScheduling(true);}}>{paymentDeferral(currentPlan.oneCCashEvidence)?'Изменить отсрочку':'Отложить оплату'}</button></div>{disabled||pending?<p className="mt-1 text-xs text-slate-500">{pending?'Изменения Астемира уже на согласовании.':inlineCashReview?'Проверьте расходник выше.':'Сверьте расходники в разделе «Платежи для проверки».'}</p>:null}</div>;
   if(discard)return <div style={{gridColumn:'1 / -1'}} className="space-y-3"><h3 className="font-bold">Отменить изменения?</h3><div className="flex gap-2"><button className="pam-button" onClick={()=>setDiscard(false)}>Продолжить</button><button className="pam-button" onClick={()=>{setDiscard(false);setOpen(false);}}>Не сохранять</button></div></div>;
   const input='mt-1 block min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-normal';
   return <form aria-label="Изменить заявку" onSubmit={submit} style={{gridColumn:'1 / -1'}} className="space-y-3 rounded-xl border border-stone-200 p-4">

@@ -1,3 +1,4 @@
+import { ACTIVE_PAYMENT_STATUSES } from '@/lib/procurement-pending-verification';
 import 'server-only';
 import {readFundingBalance,assertFundingBalance} from './procurement-usdt-funding-server';
 import {Prisma} from '@prisma/client';
@@ -22,7 +23,7 @@ export async function createCargoPayment(payload:Record<string,unknown>,user:{id
     const result=await prisma.$transaction(async tx=>{
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(73106241)`;
       await assertFundingBalance(tx,[checked.data],fundingBalance,evidence);
-      const existing=await tx.supplierPaymentPlan.findMany({where:{status:{in:['SUBMITTED','APPROVED','NEEDS_CHANGES']}}});
+      const existing=await tx.supplierPaymentPlan.findMany({where:{status:{in:ACTIVE_PAYMENT_STATUSES}}});
       if(planningRequestOverlap([checked.data],existing,evidence))return null;
       const plan=await tx.supplierPaymentPlan.create({data:{...checked.data,managerUserId:user.id,planCode:buildPaymentPlanCode(),
         plannedDate:new Date(checked.data.plannedDate+'T00:00:00Z'),plannedAmount:new Prisma.Decimal(checked.data.plannedAmount!)}});

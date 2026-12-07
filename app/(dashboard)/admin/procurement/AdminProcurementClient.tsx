@@ -1,4 +1,5 @@
 "use client";
+import {pendingVerification,PENDING_VERIFICATION_LABEL} from '@/lib/procurement-pending-verification';
 import {ProcurementPartialCashDetails} from '@/components/ProcurementPartialCashDetails';
 import {ProcurementQrTransferDetails} from '@/components/ProcurementQrTransferDetails';
 import { ProcurementMissingOrderWarning } from '@/components/ProcurementMissingOrderWarning';
@@ -66,6 +67,9 @@ import type { ProcurementFinancialAssistant } from "@/lib/procurement-financial-
 import type { RequestFundingAssessment } from "@/lib/procurement-request-funding";
 import { forecastCoverageLabel } from "@/lib/procurement-forecast-coverage";
 
+import { useProcurementApprovalStatuses } from '@/components/useProcurementApprovalStatuses';
+import { isPaymentCommandPending, procurementCommandLabel, type ProcurementApprovalStatus } from '@/lib/procurement-approval-status';
+
 type Plan = {
   oneCCashEvidence?: unknown;
   events?: PlanChangeEvent[];
@@ -99,6 +103,8 @@ type Plan = {
   evidence: {
     qrFunding?: import('@/lib/procurement-qr-funding').QrFunding;
     paymentReviewReasons?: {ref:string; message:string}[];
+    lastPreparation?: import('@/lib/procurement-day-preparation').DayPreparation;
+    preparationVerifiedAt?: string;
     verification?: 'current' | 'last-confirmed' | 'unavailable';
     verifiedAt?: string;
     collection?: import('@/lib/procurement-collection').ProcurementCollection;
@@ -247,6 +253,13 @@ export default function AdminProcurementClient({
 }) {
   const router = useRouter();
   const visualPreview = useProcurementVisualPreview();
+  const {statuses:approvalStatuses,remember:rememberApproval,completed:completedCommand} = useProcurementApprovalStatuses(!visualPreview);
+  const operationPending = (plan?:Plan) => !!plan && approvalStatuses[plan.id]?.version===plan.updatedAt && isPaymentCommandPending(approvalStatuses[plan.id]);
+  const approvalLabel = (plan: Plan) => {
+    const approval = approvalStatuses[plan.id];
+    if (!approval || (approval.state!=='rejected' && approval.version!==plan.updatedAt)) return null;
+    return procurementCommandLabel(approval);
+  };
   const [rateReceiptTarget,setRateReceiptTarget]=useState<HTMLDivElement|null>(null);
   const [refreshTarget,setRefreshTarget]=useState<HTMLDivElement|null>(null);
 
@@ -302,6 +315,18 @@ export default function AdminProcurementClient({
   const unknownPayments = active.filter(plan => plan.status === 'APPROVED' && plan.evidence.verification === 'unavailable');
   const disputedPayments = active.filter(plan => plan.evidence.paymentReviewReasons?.length);
   const stalePayments = active.some(plan => plan.evidence.verification === 'last-confirmed');
+  const paymentCheckTime = Date.parse(sourceCheckedAt);
+  const paymentCheckStamp = Number.isFinite(paymentCheckTime)
+    ? new Intl.DateTimeFormat('ru-RU', {
+      timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    }).format(paymentCheckTime).replace(', ', ' в ') + ' МСК'
+    : null;
+  const showSavedPayments = refreshState !== 'ready' || stalePayments;
+  const paymentCheckStatus = !paymentCheckStamp
+    ? 'Данные об оплатах ещё не проверены'
+    : showSavedPayments
+      ? `Показаны данные на ${paymentCheckStamp}${refreshState === 'error' ? ' · сверка не обновилась' : ''}`
+      : `Сверено ${paymentCheckStamp}`;
   const paymentTotalsUnavailable = disputedPayments.length > 0 || active.some(plan => plan.evidence.verification === 'last-confirmed' || plan.evidence.verification === 'unavailable');
   const calendarPlans = active.filter((plan) => plan.status === "APPROVED" && !isPaymentFinished(plan) && plan.evidence.verification !== 'unavailable' && !plan.evidence.paymentReviewReasons?.length);
   const urgentSubmitted = submitted.filter((plan) => ["SAME_DAY", "LATE"].includes(paymentPlanLeadTime(plan.createdAt, plan.plannedDate).state));
@@ -360,6 +385,7 @@ export default function AdminProcurementClient({
     usdtBalance.balance,
     todayKey,
   );
+  const preparationHistory=new Map(plans.flatMap(p=>p.evidence.lastPreparation&&p.evidence.preparationVerifiedAt?[[p.id,{preparation:p.evidence.lastPreparation,checkedAt:p.evidence.preparationVerifiedAt}]] as const:[]));
   const dailyPreparation=calculateDayPreparation(plans,{balance:usdtBalance.balance,current:!usdtBalance.error&&Number.isFinite(Date.parse(usdtBalance.checkedAt))&&new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(usdtBalance.checkedAt))===todayKey},refreshState==='ready');
   const nextDate = preparation.rows[0]?.plannedDate.slice(0, 10);
   const nextPlans = nextDate ? preparation.rows.filter((row) => row.plannedDate.slice(0, 10) === nextDate) : [];
@@ -521,6 +547,16 @@ export default function AdminProcurementClient({
     setBusy(id);
     setActionMessage("");
     try {
+    if (action === 'APPROVE' || action === 'CANCEL') {
+      const response = await fetch(action==='APPROVE'?'/api/admin/procurement/approvals':'/api/procurement/payment-commands',{
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({id,action,version:plans.find(plan=>plan.id===id)?.updatedAt}),
+      });
+      const result = await response.json() as {status?:ProcurementApprovalStatus;error?:string};
+      if (response.ok && result.status) {rememberApproval(result.status);setCancellingId('');}
+      else setActionMessage(result.error || 'Не удалось принять действие.');
+      return;
+    }
     const response = await fetch(`/api/admin/procurement/payment-plans/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -536,7 +572,6 @@ export default function AdminProcurementClient({
       setReturningId("");
       setReturnReason("");
       setCancellingId("");
-      if (action === "APPROVE" && submitted.length === 1 && revisionCount === 0) setTab("approved");
       router.refresh();
     } else {
       const payload = await response.json().catch(() => ({}));
@@ -553,7 +588,9 @@ export default function AdminProcurementClient({
       </nav>
       {!visualPreview?.fundingPlan&&visualPreview?.toolbar}
       {<div className="procurement-calendar-tools">{visualPreview?.rateSummary??<ProcurementCalendarRates admin today={todayKey} plans={plans} references={{USDT:usdtRateReference}}/>}<div className="procurement-calendar-refresh-target" ref={setRefreshTarget}/><div className="procurement-calendar-receipt-target" ref={setRateReceiptTarget}/></div>}
-      <div className="pam-toolbar">{tab==='approved'&&!visualPreview?<ProcurementRequisitesBatch plans={plans} today={todayKey}/>:null}{tab==='plan'&&visualPreview?.fundingPlan?visualPreview.toolbar:tab!=="plan"?<label className="pam-search"><Search size={17}/><input type="search" aria-label="Найти поставщика или заказ" placeholder="Поставщик или № заказа" value={searchQuery} onChange={e=>setSearchQuery(e.target.value)}/></label>:null}{!visualPreview?<ProcurementAdminCreate onCreated={()=>{setTab("pending");router.refresh();}}/>:null}<ProcurementDataRefresh checkedAt={sourceCheckedAt} label={visualPreview?.fundingPlan?'Снимок':refreshState==='ready'?'Сверка оплат':'Последняя сверка оплат'} intervalMs={60_000} refreshing={refreshState==='loading'} pauseWhileDialogOpen desktopTarget={refreshTarget}/>{visualPreview?.receiptControl ?? (!visualPreview || visualPreview.persistedReceipts ? <ProcurementReceipts admin plans={receiptPlans} allPlans={plans} onCounts={setReceiptCounts} onLoadState={setReceiptLoadState} renderEntry={state=><ProcurementCalendarReceiptEntry {...state} target={rateReceiptTarget}/>}/> : null)}</div>
+      <div className="pam-toolbar">{tab==='approved'&&!visualPreview?<ProcurementRequisitesBatch plans={plans} today={todayKey}/>:null}{tab==='plan'&&visualPreview?.fundingPlan?visualPreview.toolbar:tab!=="plan"?<label className="pam-search"><Search size={17}/><input type="search" aria-label="Найти поставщика или заказ" placeholder="Поставщик или № заказа" value={searchQuery} onChange={e=>setSearchQuery(e.target.value)}/></label>:null}{!visualPreview?<ProcurementAdminCreate availableUsdt={refreshState==='ready'?usdtRemainder:null} usdtRateReference={usdtRateReference} onCreated={()=>{setTab("pending");router.refresh();}}/>:null}{visualPreview?.fundingPlan&&<ProcurementDataRefresh checkedAt={sourceCheckedAt} label="Снимок" intervalMs={60_000} refreshing={refreshState==='loading'} pauseWhileDialogOpen desktopTarget={refreshTarget}/>}{visualPreview?.receiptControl ?? (!visualPreview || visualPreview.persistedReceipts ? <ProcurementReceipts admin plans={receiptPlans} allPlans={plans} onCounts={setReceiptCounts} onLoadState={setReceiptLoadState} renderEntry={state=><ProcurementCalendarReceiptEntry {...state} target={rateReceiptTarget}/>}/> : null)}</div>
+      {!visualPreview?.fundingPlan&&<ProcurementDataRefresh checkedAt={sourceCheckedAt} label="Сверка оплат" statusText={paymentCheckStatus} intervalMs={60_000} refreshing={refreshState==='loading'} pauseWhileDialogOpen compact/>}
+      {completedCommand&&completedCommand.operation!=='APPROVE'?<p role="status" className="text-sm text-green-800">{procurementCommandLabel(completedCommand)} · {completedCommand.supplierPartner}</p>:null}
       {actionMessage?<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{actionMessage}</p>:null}
       <ProcurementMissingOrderWarning refs={missingOrderRefs} plans={plans} />
       {sourceWarnings.length ? (
@@ -563,8 +600,7 @@ export default function AdminProcurementClient({
         </details>
       ) : null}
 
-      {!(tab==='plan'&&visualPreview?.fundingPlan)&&(refreshState==='loading'?<p role="status" className="text-sm text-slate-600">{sourceCheckedAt?'Обновляем оплаты из 1С. Пока показан результат последней подтверждённой проверки.':'Проверяем оплаты в 1С. Заявки уже доступны для просмотра.'}</p>:refreshState==='error'||stalePayments?<p role="status" className="text-sm text-slate-600">{sourceCheckedAt?'Свежие данные пока недоступны. Показан результат последней успешной проверки.':'Свежие данные пока недоступны.'} При сохранении изменений оплата проверяется отдельно. Обновление повторится автоматически.</p>:null)}
-      {unknownPayments.length ? <p role="status" className="text-sm text-amber-900">Статус оплаты уточняется: {unknownPayments.map(plan => plan.supplierPartner).join(', ')}. Эти заявки не считаются неоплаченными.</p> : null}
+      {unknownPayments.length ? <p role="status" className="text-sm text-amber-900">Оплата ещё не проверена: {unknownPayments.map(plan => plan.supplierPartner).join(', ')}. Эти заявки не считаются неоплаченными.</p> : null}
 
       {tab === 'plan' && visualPreview?.fundingPlan}
       {tab === 'plan' && !visualPreview?.fundingPlan && (forecast.funding
@@ -574,17 +610,18 @@ export default function AdminProcurementClient({
           </div>)}
       <section hidden={tab !== "pending"} className="space-y-4">
         {revisionReview || <ProcurementRevisionReview items={plans.flatMap(plan=>{const revision=readPaymentRevision(plan.oneCCashEvidence);return revision?[{id:plan.id,supplierPartner:plan.supplierPartner,revision}]:[];})}/>}
-        <ProcurementPreparationList openItemId={entryPlanId} dailyRateCurrencies={undefined} preparation={dailyPreparation} onOpen={()=>setForecastRequested(true)} key="pending" searchQuery={searchQuery} dirty={!!returnReason.trim()||pendingEditState.dirty} busy={!!busy||pendingEditState.busy||documentBusy} onClose={closeDecision} error={actionMessage}
-          renderFooter={(id,close)=>pendingEditState.editing?<button type="button" className="pam-button" disabled={pendingEditState.busy} onClick={close}>Закрыть</button>:returningId===id?<><button type="button" className="pam-button" disabled={!!busy} onClick={close}>Отмена</button><button type="button" className="pam-button pam-primary" disabled={!!busy||returnReason.trim().length<3} onClick={()=>act(id,"RETURN")}>{busy===id?"Сохраняем…":"Вернуть Астемиру"}</button></>:cancellingId===id?<><button type="button" className="pam-button" disabled={!!busy} onClick={()=>setCancellingId("")}>Назад</button><button type="button" className="pam-button pam-primary" disabled={!!busy} onClick={()=>act(id,"CANCEL")}>{busy===id?"Сохраняем…":"Отменить заявку"}</button></>:<><button type="button" className="pam-cancel" disabled={!!busy} onClick={()=>{setCancellingId(id);setActionMessage("");}}>Отменить заявку</button><button type="button" className="pam-button" disabled={!!busy} onClick={()=>{setReturningId(id);setReturnReason("");setActionMessage("");}}><Undo2 size={16}/>Вернуть на исправление</button><button type="button" className="pam-button pam-primary" disabled={!!busy} onClick={()=>act(id,"APPROVE")}><Check size={18}/>{busy===id?"Сохраняем…":"Согласовать"}</button></>}
-          items={[...submitted].sort((a,b)=>(paymentPreparationDate(a)||'9999-12-31').localeCompare(paymentPreparationDate(b)||'9999-12-31')).map(plan=>{const day=paymentPreparationDate(plan);return {id:plan.id,name:plan.supplierPartner,amount:amountLabel(plan),amountSecondary:amountBudgetLabel(plan),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',warning:paymentScheduleLabel(plan),basis:orderLabel(plan),method:methodLabel(plan),search:plan.orderNumbers.join(" "),priority:day&&day<todayKey?"overdue":day===todayKey?"today":"later",group:!day?'Дата уточняется':day<todayKey?"Срок прошёл":day===todayKey?"Сегодня":day===nextDayKey(todayKey)?"Завтра":"Предстоящие"};})}
+        <ProcurementPreparationList openItemId={entryPlanId} dailyRateCurrencies={undefined} preparation={dailyPreparation} preparationHistory={preparationHistory} sharedPreparationCheckedAt={showSavedPayments && !visualPreview?.fundingPlan ? sourceCheckedAt : undefined} onOpen={()=>setForecastRequested(true)} key="pending" searchQuery={searchQuery} dirty={!!returnReason.trim()||pendingEditState.dirty} busy={!!busy||pendingEditState.busy||documentBusy} onClose={closeDecision} error={actionMessage}
+          renderFooter={(id,close)=>pendingEditState.editing?<button type="button" className="pam-button" disabled={pendingEditState.busy} onClick={close}>Закрыть</button>:returningId===id?<><button type="button" className="pam-button" disabled={!!busy} onClick={close}>Отмена</button><button type="button" className="pam-button pam-primary" disabled={!!busy||returnReason.trim().length<3} onClick={()=>act(id,"RETURN")}>{busy===id?"Сохраняем…":"Вернуть Астемиру"}</button></>:cancellingId===id?<><button type="button" className="pam-button" disabled={!!busy} onClick={()=>setCancellingId("")}>Назад</button><button type="button" className="pam-button pam-primary" disabled={!!busy||operationPending(submitted.find(plan=>plan.id===id))} onClick={()=>act(id,"CANCEL")}>{busy===id?"Сохраняем…":"Отменить заявку"}</button></>:<><button type="button" className="pam-cancel" disabled={!!busy||operationPending(submitted.find(plan=>plan.id===id))} onClick={()=>{setCancellingId(id);setActionMessage("");}}>Отменить заявку</button><button type="button" className="pam-button" disabled={!!busy} onClick={()=>{setReturningId(id);setReturnReason("");setActionMessage("");}}><Undo2 size={16}/>Вернуть на исправление</button><button type="button" className="pam-button pam-primary" disabled={!!busy||Boolean(approvalStatuses[id] && approvalStatuses[id].state!=='rejected' && approvalStatuses[id].version===submitted.find(plan=>plan.id===id)?.updatedAt)} onClick={()=>act(id,"APPROVE")}><Check size={18}/>{busy===id?"Сохраняем…":"Согласовать"}</button></>}
+          items={[...submitted].sort((a,b)=>(paymentPreparationDate(a)||'9999-12-31').localeCompare(paymentPreparationDate(b)||'9999-12-31')).map(plan=>{const day=paymentPreparationDate(plan);return {id:plan.id,name:plan.supplierPartner,amount:amountLabel(plan),amountSecondary:amountBudgetLabel(plan),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',warning:approvalLabel(plan) || (pendingVerification(plan.oneCCashEvidence)?PENDING_VERIFICATION_LABEL:paymentScheduleLabel(plan)),basis:orderLabel(plan),method:methodLabel(plan),search:plan.orderNumbers.join(" "),priority:day&&day<todayKey?"overdue":day===todayKey?"today":"later",group:!day?'Дата уточняется':day<todayKey?"Срок прошёл":day===todayKey?"Сегодня":day===nextDayKey(todayKey)?"Завтра":"Предстоящие"};})}
           empty="Новых заявок на согласование нет." renderDetail={id=>{
           const plan=submitted.find(p=>p.id===id)!;const funding=fundingByPlanId.get(plan.id);
           if(returningId===id)return <div className="pam-return"><h3>{plan.supplierPartner}</h3><label>Что исправить<textarea autoFocus value={returnReason} onChange={e=>setReturnReason(e.target.value)} maxLength={300} rows={4} placeholder="Укажите, что нужно изменить в заявке"/></label><p>Астемир увидит пояснение и сможет изменить заявку.</p></div>;
           if(cancellingId===id)return <div className="pam-return"><h3>Отменить заявку?</h3><p>{plan.supplierPartner} · {amountLabel(plan)}</p><p>Заявка исчезнет из рабочего календаря. Документы 1С не изменятся.</p></div>;
           return (<article id={`payment-plan-${plan.id}`} key={plan.id} className="procurement-detail">
-              <div className="pam-identity"><div><h3>{plan.supplierPartner}</h3><p>{orderLabel(plan)}</p></div><span className="pam-state">Ждёт решения</span></div>
+              <div className="pam-identity"><div><h3>{plan.supplierPartner}</h3><p>{orderLabel(plan)}</p></div><span className="pam-state">{approvalLabel(plan) || (pendingVerification(plan.oneCCashEvidence)?PENDING_VERIFICATION_LABEL:'Ждёт решения')}</span></div>
+              {approvalStatuses[plan.id]?.message && approvalLabel(plan) ? <p role="status" className="text-sm text-amber-900">{approvalStatuses[plan.id].message}</p> : null}
               <div className="pam-key-info"><div><span>Сумма заявки</span><strong>{amountLabel(plan)}</strong>{!visualPreview?.hideRubleEstimate?<ProcurementFxBudget method={plan.paymentMethod} foreignAmount={Number(plan.foreignAmount)} rubles={Number(plan.plannedAmount)} rate={Number(plan.exchangeRate)}/>:null}{plan.paymentMethod==="USDT"&&!Number(plan.foreignAmount)&&!visualPreview?.hideRubleEstimate?<small>{usdtEstimateNote(plan)}</small>:null}</div><div><span>{activePaymentDeferral(plan)?paymentScheduleLabel(plan):dateKey(plan.plannedDate)<todayKey?"Срок прошёл":dateKey(plan.plannedDate)===todayKey?"Подготовить сегодня":"Подготовить к"}</span><strong>{paymentPreparationDate(plan)?date(paymentPreparationDate(plan)!):'Дата уточняется'}</strong></div></div>
-              <ProcurementApprovedEdit basisLocked={!!visualPreview||plan.evidence.state!=='NO_EVIDENCE'||!!plan.evidence.collection||plan.evidence.qrFunding?.state==='confirmed'} plan={plan} today={todayKey} beforeApproval disabled={!!busy} pending={!!readPaymentRevision(plan.oneCCashEvidence)} onStateChange={setPendingEditState} onSaved={saved=>setPlans(current=>current.map(row=>row.id===saved.id?{...row,...saved}:row))}/>
+              <ProcurementApprovedEdit onAccepted={visualPreview?undefined:rememberApproval} operationPending={operationPending(plan)} basisLocked={!!visualPreview||plan.evidence.state!=='NO_EVIDENCE'||!!plan.evidence.collection||plan.evidence.qrFunding?.state==='confirmed'} plan={plan} today={todayKey} beforeApproval disabled={!!busy} pending={!!readPaymentRevision(plan.oneCCashEvidence)} onStateChange={setPendingEditState} onSaved={saved=>setPlans(current=>current.map(row=>row.id===saved.id?{...row,...saved}:row))}/>
               <dl className="pam-payment-method"><dt>Способ оплаты</dt><dd>{methodLabel(plan)}</dd></dl>
               {!activePaymentDeferral(plan)&&["SAME_DAY","LATE"].includes(paymentPlanLeadTime(plan.createdAt,plan.plannedDate).state)?<p className="mb-3 text-sm font-semibold text-red-800">{paymentPlanLeadTime(plan.createdAt,plan.plannedDate).state==="SAME_DAY"?"Заявка внесена в день оплаты":"Дата оплаты уже прошла"}</p>:null}
               {forecastStatus}
@@ -621,11 +658,11 @@ export default function AdminProcurementClient({
           <span data-priority="today">Сегодня: <strong>{calendarPlans.filter(plan=>paymentPreparationDate(plan)===todayKey).length}</strong></span>
           <span data-priority="tomorrow">Завтра: <strong>{calendarPlans.filter(plan=>paymentPreparationDate(plan)===nextDayKey(todayKey)).length}</strong></span>
         </div>
-<ProcurementPreparationList openItemId={entryPlanId} dailyRateCurrencies={undefined} preparation={dailyPreparation} key="approved" dirty={rescheduleState.dirty} busy={rescheduleState.busy||documentBusy} searchQuery={searchQuery} items={groupedPlans.flatMap(([,rows])=>rows).map(plan=>{
+<ProcurementPreparationList openItemId={entryPlanId} dailyRateCurrencies={undefined} preparation={dailyPreparation} preparationHistory={preparationHistory} sharedPreparationCheckedAt={showSavedPayments && !visualPreview?.fundingPlan ? sourceCheckedAt : undefined} key="approved" dirty={rescheduleState.dirty} busy={rescheduleState.busy||documentBusy} searchQuery={searchQuery} items={groupedPlans.flatMap(([,rows])=>rows).map(plan=>{
  const day=paymentPreparationDate(plan), sortDay=day||'9999-12-31';
  const remainder = paymentListRemainder(plan);
- return {id:plan.id,name:plan.supplierPartner,amount:remainder?.replace(/^Доплатить /,'')||amountLabel(plan),amountCaption:remainder?'Доплатить':undefined,amountSecondary:amountBudgetLabel(plan, Boolean(remainder)),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',basis:orderLabel(plan),method:methodLabel(plan),priority:!stage(plan)&&sortDay<todayKey?'overdue' as const:day===todayKey?'today' as const:'later' as const,search:plan.orderNumbers.join(' '),group:stage(plan)?'Оплаты по QR':!day?'Дата уточняется':day<todayKey?'Просрочено':day===todayKey?'Сегодня':day===nextDayKey(todayKey)?'Завтра':'Далее',warning:plan.evidence.paymentAmountNeedsConfirmation?'Проверьте найденную оплату':plan.evidence.state==='MISMATCH'?'Расхождение с 1С':stage(plan)||paymentScheduleLabel(plan)||(['PARTIALLY_ISSUED','PARTIALLY_PAID_BY_ONE_C'].includes(plan.evidence.state)?'Частично оплачено':plan.evidence.state==='NO_EVIDENCE'&&day&&day>=todayKey&&!plan.evidence.collection?'Деньги будут готовы':undefined)};
- })} empty={disputedPayments.length ? "Проверьте расходники ниже, прежде чем планировать оплату." : unknownPayments.length ? "Статус оплат уточняется. Дождитесь обновления." : "Оплат в ожидании нет."} renderDetail={id=>{
+ return {id:plan.id,name:plan.supplierPartner,amount:remainder?.replace(/^Доплатить /,'')||amountLabel(plan),amountCaption:remainder?'Доплатить':undefined,amountSecondary:amountBudgetLabel(plan, Boolean(remainder)),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',basis:orderLabel(plan),method:methodLabel(plan),priority:!stage(plan)&&sortDay<todayKey?'overdue' as const:day===todayKey?'today' as const:'later' as const,search:plan.orderNumbers.join(' '),group:stage(plan)?'Оплаты по QR':!day?'Дата уточняется':day<todayKey?'Просрочено':day===todayKey?'Сегодня':day===nextDayKey(todayKey)?'Завтра':'Далее',warning:approvalLabel(plan)|| (plan.evidence.paymentAmountNeedsConfirmation?'Проверьте найденную оплату':plan.evidence.state==='MISMATCH'?'Расхождение с 1С':stage(plan)||paymentScheduleLabel(plan)||(['PARTIALLY_ISSUED','PARTIALLY_PAID_BY_ONE_C'].includes(plan.evidence.state)?'Частично оплачено':plan.evidence.state==='NO_EVIDENCE'&&plan.evidence.verification==='current'&&refreshState==='ready'&&day&&day>=todayKey&&!plan.evidence.collection?'Деньги будут готовы':undefined))};
+ })} empty={disputedPayments.length ? "Проверьте расходники ниже, прежде чем планировать оплату." : unknownPayments.length ? "Показаны сохранённые заявки. Сверка оплат не обновилась." : "Оплат в ожидании нет."} renderDetail={id=>{
           const plan=calendarPlans.find(p=>p.id===id)!;
           const deferred=activePaymentDeferral(plan);
           const deadline = paymentPreparationDate(plan)||'9999-12-31';
@@ -633,19 +670,20 @@ export default function AdminProcurementClient({
           const needsCheck = !!paymentCardActions?.[id] || plan.evidence.paymentAmountNeedsConfirmation || plan.evidence.state === "MISMATCH" || ["PARTIALLY_ISSUED", "PARTIALLY_PAID_BY_ONE_C"].includes(plan.evidence.state);
           return (<><div className="procurement-payment-deadline" data-priority={priority}>
             <div className="flex items-center gap-2">{priority === "overdue" ? <AlertTriangle className="h-5 w-5 shrink-0"/> : <CalendarDays className="h-5 w-5 shrink-0"/>}<strong>{stage(plan)||paymentScheduleLabel(plan)|| (paymentCardActions?.[id] ? 'Сверка расходника' : priority === "overdue" ? "Срок оплаты прошёл" : priority === "today" ? "Оплата сегодня" : priority === "tomorrow" ? "Оплата завтра" : "Предстоящая оплата")}</strong></div>
-            <p>{stage(plan)?stage(plan)==='Ожидает чека'?'Деньги переданы в подотчёт. После оплаты Астемир добавит чек.':'Чек добавлен. Оформите оплату поставщику в 1С.':<>{deferred?paymentScheduleDetail(plan):date(plan.plannedDate)} · {refreshState!=='ready' ? "Статус оплаты уточняется" : plan.evidence.collection ? "Выдача из кассы назначена" : needsCheck ? "Проверьте найденную оплату и остаток" : deferred ? (deferred.comment||'Согласование сохраняется') : priority === "overdue" ? "Проверьте оплату — срок уже прошёл" : priority === "today" ? "Подготовьте деньги к оплате сегодня" : priority === "tomorrow" ? "Подготовьте деньги заранее" : "Подготовьте деньги к указанной дате"}</>}</p>
+            <p>{stage(plan)?stage(plan)==='Ожидает чека'?'Деньги переданы в подотчёт. После оплаты Астемир добавит чек.':'Чек добавлен. Оформите оплату поставщику в 1С.':<>{deferred?paymentScheduleDetail(plan):date(plan.plannedDate)} · {refreshState!=='ready' ? "Сверка оплаты не обновилась" : plan.evidence.collection ? "Выдача из кассы назначена" : needsCheck ? "Проверьте найденную оплату и остаток" : deferred ? (deferred.comment||'Согласование сохраняется') : priority === "overdue" ? "Проверьте оплату — срок уже прошёл" : priority === "today" ? "Подготовьте деньги к оплате сегодня" : priority === "tomorrow" ? "Подготовьте деньги заранее" : "Подготовьте деньги к указанной дате"}</>}</p>
             {deferred?<p>В заявке: подготовить к {date(plan.plannedDate)}</p>:null}
             <ProcurementQrTransferDetails funding={plan.evidence?.qrFunding} plannedAmount={Number(plan.plannedAmount)}/>
             {plan.evidence.qrFunding?.lastConfirmed?<p>Перемещение: последняя проверка {new Date(plan.evidence.qrFunding.checkedAt).toLocaleString('ru-RU')}. Обновление пока не подтверждено.</p>:null}
           </div><article key={plan.id} data-confirmed-only={!needsCheck} className="procurement-detail procurement-approved-detail">
                     {plan.evidence.paymentAmountNeedsConfirmation ? <p className="rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900 sm:col-span-4">Оплата найдена: {plan.evidence.paidForeignAmount.toLocaleString('ru-RU')} USDT. Рублёвый эквивалент не подтверждён — проверьте выполнение заявки перед повторной оплатой.</p> : null}
                     <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="font-black text-slate-950">{plan.supplierPartner}</p><span className={`rounded-full px-2 py-0.5 text-[10px] font-black ${plan.evidence.state === "MISMATCH" ? "bg-red-100 text-red-800" : plan.evidence.state === "PARTIALLY_PAID_BY_ONE_C" ? "bg-blue-100 text-blue-800" : plan.evidence.state === "ISSUED_BY_ONE_C" ? "bg-blue-100 text-blue-800" : plan.evidence.state === "PARTIALLY_ISSUED" ? "bg-amber-100 text-amber-900" : "bg-green-100 text-green-800"}`}>{plan.evidence.state === "MISMATCH" ? "НЕ СОВПАДАЕТ С 1С" : plan.evidence.state === "ISSUED_BY_ONE_C" ? "ОПЛАЧЕНО ПО 1С" : plan.evidence.state === "PARTIALLY_PAID_BY_ONE_C" ? "ЧАСТИЧНО ОПЛАЧЕНО" : plan.evidence.state === "PARTIALLY_ISSUED" ? "ЧАСТИЧНО ПО 1С" : "СОГЛАСОВАНО"}</span></div><p className="mt-0.5 text-xs font-semibold leading-relaxed text-slate-500">{orderLabel(plan)}</p>{plan.evidence.state === "MISMATCH" ? <p className="mt-1 text-xs font-black text-red-700">В заявке: {plan.supplierPartner} · в 1С: {plan.evidence.actualSupplier || "другой поставщик"}</p> : plan.evidence.state === "PARTIALLY_ISSUED" ? <p className="mt-1 text-xs font-bold text-amber-800">По 1С оплачено {rub.format(plan.evidence.issuedAmount)} из {rub.format(Number(plan.plannedAmount))}</p> : plan.evidence.state === "PARTIALLY_PAID_BY_ONE_C" ? <p className="mt-1 text-xs font-bold text-blue-800">Оплачено {plan.evidence.paidForeignAmount.toLocaleString("ru-RU", { maximumFractionDigits: 4 })} USDT · осталось {plan.evidence.remainingForeignAmount != null ? `${plan.evidence.remainingForeignAmount.toLocaleString("ru-RU", { maximumFractionDigits: 4 })} USDT` : rub.format(plan.evidence.remainingAmount)}</p> : null}</div>
+                    {approvalLabel(plan)?<p role="status" className="text-sm text-amber-900 sm:col-span-4">{approvalLabel(plan)}{approvalStatuses[id]?.message? ` · ${approvalStatuses[id].message}` : ''}</p>:null}
                     {paymentCardActions?.[id] && <div className="sm:col-span-4">{paymentCardActions[id]}</div>}
                     {paymentCardActions?.[id] && <div className="sm:col-span-4"><ProcurementPartialCashDetails evidence={plan.evidence} plannedAmount={Number(plan.plannedAmount)} showDuringReview /></div>}
                     {!paymentCardActions?.[id] && plan.paymentMethod === 'CASH' && plan.evidence.state === 'PARTIALLY_ISSUED' &&
                       <p className="text-sm font-semibold">Доплатить {rub.format(plan.evidence.remainingAmount)}</p>}
-                    <ProcurementApprovedEdit inlineCashReview={!!paymentCardActions?.[id]} paidRubles={plan.paymentMethod==='CASH'&&plan.evidence.verification==='current'?plan.evidence.issuedAmount+plan.evidence.paidAmount:undefined} basisLocked={!!visualPreview||plan.evidence.state!=='NO_EVIDENCE'||!!plan.evidence.collection||plan.evidence.qrFunding?.state==='confirmed'} plan={plan} today={todayKey} pending={!!readPaymentRevision(plan.oneCCashEvidence)} disabled={plan.evidence.verification==='current'&&['MISMATCH','NEEDS_REVIEW'].includes(plan.evidence.state)} onStateChange={setRescheduleState} onSaved={saved=>setPlans(current=>current.map(row=>row.id===saved.id?{...row,...saved}:row))}/>
-                    {!visualPreview&&plan.evidence.state==='NO_EVIDENCE'&&!plan.evidence.collection&&plan.evidence.qrFunding?.state!=='confirmed'&&<ProcurementCancelAction admin id={plan.id} version={plan.updatedAt} disabled={rescheduleState.dirty||rescheduleState.busy||documentBusy||!!readPaymentRevision(plan.oneCCashEvidence)} onSaved={updated=>{setPlans(rows=>rows.map(p=>p.id===updated.id?{...p,...updated}:p));router.refresh();}}/>}
+                    <ProcurementApprovedEdit onAccepted={visualPreview?undefined:rememberApproval} operationPending={operationPending(plan)} inlineCashReview={!!paymentCardActions?.[id]} paidRubles={plan.paymentMethod==='CASH'&&plan.evidence.verification==='current'?plan.evidence.issuedAmount+plan.evidence.paidAmount:undefined} basisLocked={!!visualPreview||plan.evidence.state!=='NO_EVIDENCE'||!!plan.evidence.collection||plan.evidence.qrFunding?.state==='confirmed'} plan={plan} today={todayKey} pending={!!readPaymentRevision(plan.oneCCashEvidence)} disabled={plan.evidence.verification==='current'&&['MISMATCH','NEEDS_REVIEW'].includes(plan.evidence.state)} onStateChange={setRescheduleState} onSaved={saved=>setPlans(current=>current.map(row=>row.id===saved.id?{...row,...saved}:row))}/>
+                    {!visualPreview&&plan.evidence.state==='NO_EVIDENCE'&&!plan.evidence.collection&&plan.evidence.qrFunding?.state!=='confirmed'&&<ProcurementCancelAction id={plan.id} version={plan.updatedAt} disabled={operationPending(plan)||rescheduleState.dirty||rescheduleState.busy||documentBusy||!!readPaymentRevision(plan.oneCCashEvidence)} onAccepted={rememberApproval}/>}
                     <div><p className="text-xs font-bold text-slate-500">Сумма заявки</p><p className="mt-0.5 font-extrabold text-slate-950">{amountLabel(plan)}</p><ProcurementFxBudget method={plan.paymentMethod} foreignAmount={Number(plan.foreignAmount)} rubles={Number(plan.plannedAmount)} rate={Number(plan.exchangeRate)}/>{plan.paymentMethod === "USDT" && !Number(plan.foreignAmount || 0) ? <ProcurementUsdtEstimate amount={Number(plan.plannedAmount)} rate={usdtRateReference?.rate} conversionAt={usdtRateReference?.conversionAt} /> : null}</div>
                     <div><p className="text-xs font-bold text-slate-400">Способ</p><p className="mt-0.5 font-extrabold text-slate-800">{methodLabel(plan)}</p></div>
                     <div className="text-left sm:text-right"><p className="text-xs font-bold text-slate-400">Ответственный</p><p className="mt-0.5 text-sm font-extrabold text-slate-700">{plan.manager.name}</p></div>

@@ -1,4 +1,5 @@
 'use client';
+import { readPaymentDraft, discardPaymentDraft } from '@/lib/procurement-payment-draft';
 import {employeeObservedFetch} from '@/lib/employee-observed-fetch';
 import {workflowEvent,workflowJson} from '@/lib/employee-workflow-client';
 import { useEmployeePreview } from '@/components/EmployeePreviewProvider';
@@ -19,7 +20,7 @@ import {cnyCommentDraftPatch,cnyRateFromComment} from '@/lib/procurement-planned
 import {singlePaymentRequest,paymentOrderExcess} from '@/lib/procurement-single-payment';
 import {supplierAdvanceChoices,isAdvanceChoice,isSupplierChoice,SUPPLIER_ADVANCE_LABEL} from '@/lib/procurement-supplier-advance';
 
-type Props=ComponentProps<typeof ProcurementPaymentBatchForm> & {managerUserId?: number};
+type Props=ComponentProps<typeof ProcurementPaymentBatchForm> & {managerUserId?: number;sourceCheckedAt?:string;draftStorageKey?:string};
 type Order=Props['orders'][number];
 type Basis='ORDER'|'DEBT'|'ADVANCE';
 const choiceBasis=(ref?:string):Basis=>ref&&isAdvanceChoice(ref)?'ADVANCE':ref?.startsWith('debt:')?'DEBT':'ORDER';
@@ -28,8 +29,11 @@ const orderDate=(value:string)=>/^\d{4}-\d{2}-\d{2}/.test(value)?value.slice(0,1
 const empty=()=>({plannedAmount:'',paymentMethod:'CASH',foreignAmount:'',exchangeRate:'',fundingSource:'',condition:''});
 const input='mt-1.5 w-full rounded-xl border border-[var(--portal-border)] bg-white px-3 py-2.5 text-sm font-semibold';
 
-export function ProcurementPaymentForm({managerUserId,orders:sourceOrders,supplierBalances,initialSelectedRefs,onCreated,onCancel,onDraftStateChange,usdtRateReference,cnyRateReference,basisPreview=false,submissionBlocked=false,supplierDebtError=false,todayKey='',activeOrderRefs=[],activeSupplierNames=[],cargoAllowed=false,availableUsdt=null}:Props){
+export function ProcurementPaymentForm({managerUserId,sourceCheckedAt='',draftStorageKey,orders:sourceOrders,supplierBalances,initialSelectedRefs,onCreated,onCancel,onDraftStateChange,usdtRateReference,cnyRateReference,basisPreview=false,submissionBlocked=false,supplierDebtError=false,todayKey='',activeOrderRefs=[],activeSupplierNames=[],cargoAllowed=false,availableUsdt=null}:Props){
   const inspection = useEmployeePreview();
+  const requestKey=useRef('');
+  const [restored,setRestored]=useState(false);
+  const storageScope=!inspection&&!basisPreview?draftStorageKey:undefined;
   const orders:Order[]=[...sourceOrders,...supplierAdvanceChoices(supplierBalances,[],supplierDebtError),...Object.entries(supplierDebtError?{}:supplierBalances)
     .filter(([name,b])=>supplierPosition(b)==='debt')
     .map(([supplierPartner,b])=>({ref:'debt:'+supplierPartner,number:'',supplierPartner,supplierCounterparty:'',orderPaymentGap:0,supplierDebt:b.debt,plannedActiveAmount:0,unplannedAmount:b.debt,orderComment:''}))];
@@ -53,6 +57,17 @@ export function ProcurementPaymentForm({managerUserId,orders:sourceOrders,suppli
   const picker=useRef<HTMLDivElement>(null),search=useRef<HTMLInputElement>(null),dateInput=useRef<HTMLInputElement>(null);
   const resultId=useId(),previousCommentRate=useRef<number|null>(null);
   const hasDraft=Boolean(refs.length||date||draft.plannedAmount||draft.foreignAmount||draft.condition);
+  useEffect(()=>{
+    requestKey.current=crypto.randomUUID();
+    try {const saved=storageScope?readPaymentDraft(localStorage.getItem(`payment-draft:v1:${storageScope}`)):null;
+      if(saved){requestKey.current=saved.key;setRefs(saved.refs);setDate(saved.date);setDraft(saved.draft);setBasis(choiceBasis(saved.refs[0]));setChoosing(!saved.refs.length);setMessage('Восстановлен сохранённый черновик.');}
+    }catch{}
+    setRestored(true);
+  },[storageScope]);
+  useEffect(()=>{
+    if(!restored||!storageScope)return;
+    try {if(hasDraft)localStorage.setItem(`payment-draft:v1:${storageScope}`,JSON.stringify({version:1,key:requestKey.current,refs,date,draft}));else discardPaymentDraft(storageScope);}catch{}
+  },[restored,storageScope,refs,date,draft,hasDraft]);
   useEffect(()=>{onDraftStateChange?.({hasDraft:hasDraft||cargoDraft.hasDraft,saving:saving||cargoDraft.saving})},[hasDraft,saving,cargoDraft,onDraftStateChange]);
   useEffect(()=>{
     if(!hasDraft)return;
@@ -95,14 +110,17 @@ export function ProcurementPaymentForm({managerUserId,orders:sourceOrders,suppli
     setSaving(true);
     try{
       const request=singlePaymentRequest(selected,{...draft,plannedDate:date});
-      const response=await employeeObservedFetch(request.url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...request.body,...(managerUserId==null?{}:{managerUserId})})});
+      const options={method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':requestKey.current||crypto.randomUUID()},body:JSON.stringify({...request.body,...(managerUserId==null?{}:{managerUserId})})};
+      const response=await employeeObservedFetch('/api/procurement/payment-intake',options);
       const body=await workflowJson(response,'procurement_payment',undefined,'payment_create');
       if(!response.ok){setMessage(body.error||'Не удалось отправить заявку.');return;}
+      discardPaymentDraft(storageScope);
       onCreated(Array.isArray(body.plans)?body.plans:[body]);
     }catch{setMessage('Отправка не подтверждена. Проверьте календарь перед повторной попыткой. Введённые данные сохранены.');}
     finally{setSaving(false);}
   }
   return <div className="procurement-single-payment">
+    {<p role="status" className="px-4 pt-3 text-sm text-amber-900">Заявка будет сохранена с отметкой «Проверка 1С не завершена». Согласование — после актуальной проверки.{sourceCheckedAt?` Список поставщиков проверен ${new Date(sourceCheckedAt).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК.`:''}</p>}
     {cargoAllowed?<div className="flex gap-1 border-b border-[var(--portal-border)] px-4 pt-3 sm:px-5" role="group" aria-label="Назначение оплаты">
       {(['GOODS','DELIVERY'] as const).map(value=><button key={value} type="button" disabled={saving||cargoDraft.saving} aria-pressed={category===value} onClick={()=>{if(value===category)return;if(hasDraft||cargoDraft.hasDraft)setPendingCategory(value);else setCategory(value)}} className={`procurement-form-tab border-b-2 px-4 py-2.5 text-sm font-semibold ${category===value?'border-[#9a6d46] text-[#785537]':'border-transparent text-slate-500'}`}>{value==='GOODS'?'За товары':'За доставку'}</button>)}
     </div>:null}
