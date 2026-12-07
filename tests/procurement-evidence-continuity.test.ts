@@ -159,7 +159,7 @@ test('both screens consume persisted views; unknown is not awaiting; review acti
   const buyerUI = readFileSync('app/(dashboard)/procurement/ProcurementPaymentCalendarClient.tsx','utf8');
   assert.doesNotMatch(buyerUI,/evidenceSourceError \? \{ \.\.\.plan, evidence: undefined/);
   assert.match(buyerUI,/const reservesUnavailable =[^;]*unverifiedPaymentView/);
-  assert.match(buyerUI,/const planningBlocked =[^;]*unverifiedPaymentView/);
+  assert.match(buyerUI,/const planningBlocked =[^;]*planningDisplayAvailable/);
   for(const path of ['app/(dashboard)/admin/procurement/AdminProcurementClient.tsx','app/(dashboard)/procurement/ProcurementPaymentCalendarClient.tsx']) {
     assert.match(readFileSync(path,'utf8'),/verification\s*!==\s*'unavailable'/);
   }

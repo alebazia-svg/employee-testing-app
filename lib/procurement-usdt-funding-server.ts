@@ -1,3 +1,4 @@
+import { ACTIVE_PAYMENT_STATUSES } from '@/lib/procurement-pending-verification';
 import 'server-only';
 import type {Prisma} from '@prisma/client';
 import {getProcurementUsdtBalance} from './procurement-currency-balance';
@@ -17,7 +18,7 @@ export async function readFundingBalance(requests:Request[]) {
 export async function assertFundingBalance(tx:Prisma.TransactionClient,requests:Request[],balance:number|null,evidence:Awaited<ReturnType<typeof freshEvidence>>,excludeId?:string) {
   const wallet=requests.filter(p=>p.paymentMethod==='USDT'&&p.fundingSource==='WALLET');
   if(!wallet.length)return;
-  const plans=await tx.supplierPaymentPlan.findMany({where:{status:{in:['SUBMITTED','APPROVED','NEEDS_CHANGES']},...(excludeId?{id:{not:excludeId}}:{})}});
+  const plans=await tx.supplierPaymentPlan.findMany({where:{status:{in:ACTIVE_PAYMENT_STATUSES},...(excludeId?{id:{not:excludeId}}:{})}});
   const reserve=usdtReservedByPlans(plans.map(p=>({
     ...p,plannedAmount:Number(p.plannedAmount),foreignAmount:p.foreignAmount==null?null:Number(p.foreignAmount),
     evidence:evidence.versions?.get(p.id)===p.updatedAt.toISOString()?evidence.get(p.id):undefined,

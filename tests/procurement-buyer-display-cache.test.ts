@@ -16,8 +16,9 @@ test('presentation cache isolates base/user/manager/bucket and does not regress 
   assert.equal(await readBuyerDisplay('1:Astemir','planning'),null);
   process.env['1C_BASE_URL']='https://another.invalid';assert.equal(await readBuyerDisplay('1:Astemir','balances'),null);
 });
-test('corrupt, expired and future display records are rejected',()=>{
+test('last display remains available after long outages; corrupt and future records are rejected',()=>{
   const now=Date.now(),record={schema:1,scope:'u',bucket:'balances',startedAt:now,savedAt:new Date(now).toISOString(),data:{}};
   assert.equal(validBuyerDisplayRecord(record,'u','balances',now),true);
-  for(const row of [null,{}, {...record,schema:2},{...record,scope:'other'},{...record,startedAt:now+120000},{...record,savedAt:'bad'},{...record,savedAt:new Date(now-8*86400000).toISOString()}])assert.equal(validBuyerDisplayRecord(row,'u','balances',now),false);
+  assert.equal(validBuyerDisplayRecord({...record,savedAt:new Date(now-365*86400000).toISOString()},'u','balances',now),true);
+  for(const row of [null,{}, {...record,schema:2},{...record,scope:'other'},{...record,startedAt:now+120000},{...record,savedAt:'bad'}])assert.equal(validBuyerDisplayRecord(row,'u','balances',now),false);
 });

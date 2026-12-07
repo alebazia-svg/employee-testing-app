@@ -15,6 +15,8 @@ export function observedRequest(input:RequestInfo|URL,init?:RequestInit):Observe
  if(workday[path])return workday[path];
  let m=path.match(/^\/api\/procurement\/payment-plans(?:\/([a-zA-Z0-9_-]{1,80})(?:\/(schedule|receipts|requisites|qr-request|documents)(?:\/[a-zA-Z0-9_-]{1,80})?)?)?$/);
  if(m){const part=m[2];return {action:['receipts','requisites','qr-request','documents'].includes(part)?'procurement_receipt':'procurement_payment',ref:m[1]==='batch'?undefined:safeRef(m[1]),operation:part==='receipts'?'receipt_upload':part==='requisites'?'requisites_save':part==='qr-request'?'qr_request':part==='documents'?'document_change':part==='schedule'?'payment_schedule':m[1]&&m[1]!=='batch'?'payment_edit':'payment_create'};}
+ if(path==='/api/procurement/payment-intake')return {action:'procurement_payment',operation:'payment_create'};
+ if(path==='/api/procurement/payment-commands')return {action:'procurement_payment',operation:'payment_schedule'};
  if(path==='/api/procurement/delivery')return {action:'procurement_delivery',operation:'delivery_request'};
  m=path.match(/^\/api\/attestations\/([1-9]\d{0,8})\/(start|progress|finish)$/);
  if(m)return {action:'learning',ref:m[1],operation:m[2]==='start'?'learning_start':m[2]==='finish'?'learning_finish':'learning_progress'};

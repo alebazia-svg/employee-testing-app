@@ -233,9 +233,9 @@ test('late display joins reuse the whole graph but changed manual links and fina
   const late=fetchSupplierCurrencyPaymentDisplaySnapshot({...input,plans:[{...input.plans[0],oneCCashEvidence:{lastCompletePaymentView:{verifiedAt:'changed'}}}]});
   await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,4,'saving display evidence does not restart source reconciliation');
   const fresh=fetchSupplierCurrencyPaymentSnapshot(input);
-  await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,7,'a financial action rereads the document lists even during a display scan');
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,8,'a financial action rereads lists and proofs with its own cancellation budget');
   const changed=fetchSupplierCurrencyPaymentDisplaySnapshot({...input,plans:[{...input.plans[0],oneCCashEvidence:{manualRubleLinks:[{ref:'rko',fingerprint:'changed'}]}}]});
-  await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,10,'manual payment identity changes cannot join a prior display scan');
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,12,'manual payment identity changes cannot join a prior display scan');
   release();await Promise.all([first,late,fresh,changed]);
 });
 

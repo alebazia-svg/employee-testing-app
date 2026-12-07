@@ -1,3 +1,4 @@
+import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import { isFinishedPaymentState } from './procurement-small-remainder';
 import { paymentPreparationDate } from './procurement-schedule';
 import type { PreparationPlan } from './procurement-day-preparation';
@@ -18,7 +19,7 @@ export function supplierPaymentAttention(plans: AttentionPlan[], today: string,
   plansWithReceipts: ReadonlySet<string>, evidenceComplete: boolean) {
   const tomorrow = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10);
   const decisions = plans.filter(plan =>
-    plan.hasPendingRevision || (plan.status === 'SUBMITTED' && plan.evidence.state !== 'PAID_BY_ONE_C')).length;
+    plan.hasPendingRevision || (paymentDisplayStatus(plan.status) === 'SUBMITTED' && plan.evidence.state !== 'PAID_BY_ONE_C')).length;
   if (!evidenceComplete) return { decisions, preparation: null };
 
   const needsFunds = plans.filter(plan => {

@@ -1,3 +1,4 @@
+import { ACTIVE_PAYMENT_STATUSES, EDITABLE_PAYMENT_STATUSES, INTAKE_WAITING, INTAKE_RETURNED, pendingVerification, paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import { Prisma } from "@prisma/client";
 import {readFundingBalance,assertFundingBalance} from '@/lib/procurement-usdt-funding-server';
 import { preservePaymentReview } from '@/lib/procurement-buyer-comment';
@@ -38,7 +39,7 @@ export async function PATCH(
   });
   if (!existing)
     return Response.json({ error: "План не найден." }, { status: 404 });
-  if (!["SUBMITTED", "NEEDS_CHANGES", "APPROVED"].includes(existing.status))
+  if (existing.status !== 'APPROVED' && !EDITABLE_PAYMENT_STATUSES.includes(existing.status))
     return Response.json(
       { error: "Эту заявку уже нельзя изменить." },
       { status: 409 },
@@ -138,7 +139,7 @@ export async function PATCH(
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(73106241)`;
       await assertFundingBalance(tx,[checked.data],fundingBalance,overlapEvidence,id);
       if (basisChanged || existing.paymentMethod!==checked.data.paymentMethod) {
-        const current = await tx.supplierPaymentPlan.findFirst({where:{id,managerUserId:user.id,status:{in:['SUBMITTED','NEEDS_CHANGES']}}});
+        const current = await tx.supplierPaymentPlan.findFirst({where:{id,managerUserId:user.id,status:{in:EDITABLE_PAYMENT_STATUSES}}});
         if (!current || current.updatedAt.toISOString() !== existing.updatedAt.toISOString()
           || overlapEvidence.versions.get(id) !== current.updatedAt.toISOString()) throw new Error('Заявка изменилась. Обновите страницу.');
         const paid = overlapEvidence.get(id);
@@ -146,10 +147,10 @@ export async function PATCH(
         await assertUnpaidAction(tx,current,paid);
         assertRevisionPaymentSafety(current, {...checked.data, plannedAmount}, paid);
       }
-      const otherPlans = await tx.supplierPaymentPlan.findMany({ where: { id: { not: id }, status: { in: ['SUBMITTED', 'APPROVED', 'NEEDS_CHANGES'] } } });
+      const otherPlans = await tx.supplierPaymentPlan.findMany({ where: { id: { not: id }, status: { in: ACTIVE_PAYMENT_STATUSES } } });
       if (planningRequestOverlap([checked.data], otherPlans, overlapEvidence)) throw new Error('PLAN_OVERLAP');
       const changed = await tx.supplierPaymentPlan.updateMany({
-        where: { id, managerUserId: user.id, updatedAt: existing.updatedAt, status: { in: ["SUBMITTED", "NEEDS_CHANGES"] } },
+        where: { id, managerUserId: user.id, updatedAt: existing.updatedAt, status: { in: EDITABLE_PAYMENT_STATUSES } },
         data: {
           paymentPurpose: checked.data.paymentPurpose,
           supplierPartner: checked.data.supplierPartner,
@@ -176,7 +177,7 @@ export async function PATCH(
               : new Prisma.Decimal(checked.data.commissionAmount),
           exchangerName: checked.data.exchangerName,
           supplierConfirmation: checked.data.supplierConfirmation,
-          status: "SUBMITTED",
+          status: [INTAKE_WAITING, INTAKE_RETURNED].includes(existing.status) || pendingVerification(existing.oneCCashEvidence) ? INTAKE_WAITING : "SUBMITTED",
           approvedAt: null,
           approvedById: null,
           ...(basisChanged ? {oneCCashEvidence:jsonPlan({
@@ -218,5 +219,5 @@ export async function PATCH(
       { error: editError || (overlap ? 'Эта оплата уже включена в другую незавершённую заявку.' : "План уже рассмотрен и больше не может быть изменён.") },
       { status: 409 },
     );
-  return Response.json({ ...jsonPlan(plan), correctionReason: "" });
+  return Response.json({ ...jsonPlan({...plan,status:paymentDisplayStatus(plan.status)}), correctionReason: "" });
 }

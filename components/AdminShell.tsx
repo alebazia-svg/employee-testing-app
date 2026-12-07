@@ -73,7 +73,7 @@ function useNavigationAttention(item: NavigationItem) {
     const detail = [
       suppliers.decisions ? `На согласование: ${suppliers.decisions}` : '',
       suppliers.preparation ? `Подготовить деньги: ${suppliers.preparation}` : '',
-      suppliers.preparation === null ? 'Сроки подготовки уточняются' : '',
+      suppliers.preparation === null ? 'Сверка оплат не завершена' : '',
     ].filter(Boolean).join(' · ');
     if (count) return { count, detail };
   }

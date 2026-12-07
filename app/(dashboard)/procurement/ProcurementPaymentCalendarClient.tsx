@@ -1,4 +1,6 @@
 "use client";
+import {pendingVerification,PENDING_VERIFICATION_LABEL} from '@/lib/procurement-pending-verification';
+import {discardPaymentDraft} from '@/lib/procurement-payment-draft';
 import {ProcurementPartialCashDetails} from '@/components/ProcurementPartialCashDetails';
 import {ProcurementQrTransferDetails} from '@/components/ProcurementQrTransferDetails';
 import { workflowEvent,workflowJson } from '@/lib/employee-workflow-client';
@@ -8,6 +10,8 @@ import {ProcurementCalendarReceiptEntry} from '@/components/ProcurementCalendarR
 import {planBasis,type PaymentBasis} from '@/lib/procurement-debt-request';
 import {ProcurementCancelledHistory} from '@/components/ProcurementCancelledHistory';
 import {ProcurementCancelAction} from '@/components/ProcurementCancelAction';
+import { useProcurementApprovalStatuses } from '@/components/useProcurementApprovalStatuses';
+import { isPaymentCommandPending, procurementCommandLabel, type ProcurementApprovalStatus } from '@/lib/procurement-approval-status';
 import {basisLabels} from '@/components/ProcurementEditBasis';
 import {procurementListRate} from '@/lib/procurement-history-rate';
 import {ProcurementRequestMoney} from '@/components/ProcurementRequestMoney';
@@ -48,6 +52,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { buyerPaymentComment } from '@/lib/procurement-buyer-comment';
 import {
   AlertTriangle,
+  Info,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -248,6 +253,7 @@ export default function ProcurementPaymentCalendarClient({
   sourceRefreshing = false,
   planningDisplayAvailable = false,
   planningDisplayAt = '',
+  draftStorageKey,
   balancesDisplayAt = '',
   balancesRefreshing = false,
   balancesUnavailable = false,
@@ -276,6 +282,7 @@ export default function ProcurementPaymentCalendarClient({
   sourceRefreshing?: boolean;
   planningDisplayAvailable?: boolean;
   planningDisplayAt?: string;
+  draftStorageKey?: string;
   balancesDisplayAt?: string;
   balancesRefreshing?: boolean;
   balancesUnavailable?: boolean;
@@ -300,8 +307,20 @@ export default function ProcurementPaymentCalendarClient({
 }) {
   const preview = useEmployeePreview();
   const visualPreview = useProcurementVisualPreview();
+  const {statuses:paymentCommands,remember:rememberPaymentCommand,completed:completedPaymentCommand} =
+    useProcurementApprovalStatuses(!preview&&!visualPreview&&!readOnlyPreview&&!basisPreview);
+  const paymentCommandFor = (plan:Plan) => {
+    const command=paymentCommands[plan.id];
+    return command && (command.version===plan.updatedAt||command.state==='rejected') ? command : undefined;
+  };
+  const paymentCommandPending = (plan:Plan) => isPaymentCommandPending(paymentCommandFor(plan));
+  const paymentDisplayAt = initialPlans.flatMap(plan=>plan.evidence?.verifiedAt?[plan.evidence.verifiedAt]:[]).sort()[0];
+  const buyerSourceSummary = sourceError || supplierDebtError || evidenceSourceError || sourceRefreshing
+    ? planningDisplayAt || paymentDisplayAt ? 'Данные последней проверки' : 'Данные 1С ещё не проверены'
+    : 'Данные 1С проверены';
+
+
   const [rateReceiptTarget,setRateReceiptTarget]=useState<HTMLDivElement|null>(null);
-  const [refreshTarget,setRefreshTarget]=useState<HTMLDivElement|null>(null);
   const [paymentView, setPaymentView] = useState<'current' | 'accountable' | 'history'>(visualPreview?.initialBuyerTab??'current');
   const [mobile,setMobile]=useState(false);
   const [actionTarget,setActionTarget]=useState<HTMLDivElement|null>(null);
@@ -424,7 +443,7 @@ export default function ProcurementPaymentCalendarClient({
     return [...groups.entries()];
   }, [plans, plansSourceError, evidenceSourceError]);
   const mappingBlocked = managerMappingError && !sourceError;
-  const planningBlocked = mappingBlocked || Boolean(sourceError) || plansSourceError || evidenceSourceError || unverifiedPaymentView || supplierDebtError;
+  const planningBlocked = mappingBlocked || plansSourceError || ((Boolean(sourceError)||supplierDebtError) && !planningDisplayAvailable);
   // Stored requests can be opened/edited while the catalogue refreshes. The
   // mutation endpoint rechecks ownership, version, basis, payment and overlap.
   const editingBlocked = mappingBlocked || plansSourceError;
@@ -450,7 +469,7 @@ export default function ProcurementPaymentCalendarClient({
   function editPlan(plan: Plan) {
     setPaymentCreated(false);
     if (visualPreview?.edit) { visualPreview.edit(plan.id); return; }
-    if (editingBlocked) return;
+    if (editingBlocked||paymentCommandPending(plan)) return;
     paymentFormOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setChangeReason("");
     setEditingId(plan.id);
@@ -488,6 +507,7 @@ export default function ProcurementPaymentCalendarClient({
     setMessage("");
   }
   function closePaymentForm() {
+    if(!editingId)discardPaymentDraft(draftStorageKey);
     setDiscardOpen(false);
     setFormOpen(false);
     setEditingId("");
@@ -524,10 +544,16 @@ export default function ProcurementPaymentCalendarClient({
     }));
   }
   const dateOnlyEdit = editingPlan?.status === 'APPROVED' && editBasis === planBasis(editingPlan) && onlyPaymentDateChanged(originalEditDraft, draft);
+  function acceptPaymentCommand(status:ProcurementApprovalStatus) {
+    rememberPaymentCommand(status);
+    closePaymentForm();
+    setExpandedPlan(null);
+    setMessage('');
+  }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (preview) { setMessage("Режим проверки: изменения не сохранены."); return; }
-    if (basisPreview || (editingId ? editingBlocked : planningBlocked) || readOnlyPreview) {
+    if (basisPreview || (editingId ? editingBlocked || !!editingPlan && paymentCommandPending(editingPlan) : planningBlocked) || readOnlyPreview) {
       if(!basisPreview&&!readOnlyPreview)workflowEvent('procurement_payment','validation',undefined,undefined,editingId||undefined,{operation:editingId?'payment_edit':'payment_create'});
       setMessage(basisPreview || readOnlyPreview ? 'Проверка интерфейса: отправка отключена.' : 'Данные не загружены полностью. Обновите страницу перед сохранением.');
       return;
@@ -560,19 +586,24 @@ export default function ProcurementPaymentCalendarClient({
     };
     try {
     const response = await employeeObservedFetch(
-      editingId
-        ? `/api/procurement/payment-plans/${editingId}${dateOnlyEdit ? '/schedule' : ''}`
+      dateOnlyEdit ? '/api/procurement/payment-commands' : editingId
+        ? `/api/procurement/payment-plans/${editingId}`
         : "/api/procurement/payment-plans",
       {
-        method: editingId ? "PATCH" : "POST",
+        method: editingId && !dateOnlyEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(dateOnlyEdit ? {action:'RESCHEDULE',date:draft.plannedDate,comment:changeReason,version:editingVersion} : body),
+        body: JSON.stringify(dateOnlyEdit ? {action:'RESCHEDULE',id:editingId,date:draft.plannedDate,comment:changeReason,version:editingVersion} : body),
       },
     );
     const data = await workflowJson(response,'procurement_payment',editingId||undefined,editingId?(dateOnlyEdit?'payment_schedule':'payment_edit'):'payment_create');
     setSaving(false);
     if (!response.ok) {
       setMessage(data.error || "Не удалось сохранить заявку.");
+      return;
+    }
+    if (dateOnlyEdit) {
+      if (data.status) acceptPaymentCommand(data.status);
+      else setMessage('Не удалось принять перенос даты.');
       return;
     }
     const wasEditing = Boolean(editingId);
@@ -686,42 +717,34 @@ export default function ProcurementPaymentCalendarClient({
           onClick={()=>setPaymentView('history')}
           className={`-mb-px min-h-11 rounded-none border-0 border-b-[3px] bg-transparent px-1 py-2 text-sm font-bold disabled:opacity-50 ${paymentView==='history'?'border-[var(--portal-text)] text-[var(--portal-text)]':'border-transparent text-[var(--portal-text-muted)] hover:text-[var(--portal-text)]'}`}><span className="md:hidden">История</span><span className="hidden md:inline">История оплат</span></button>
       </nav>
-        {!mobile && <div className="buyer-calendar-freshness pb-1"><ProcurementDataRefresh checkedAt={checkedAt} label="Заказы 1С" mobileSummary unavailable={!!sourceError} refreshing={sourceRefreshing} pauseWhileDialogOpen desktopTarget={refreshTarget}/></div>}
       </div>
       {visualPreview?.toolbar}
       {!visualPreview || visualPreview.persistedReceipts ? <ProcurementReceipts plans={receiptPlans} allPlans={plans} request={visualPreview?.receiptRequest} onCounts={setReceiptCounts} onLoadState={setReceiptLoadState} renderEntry={state=>mobile?<ProcurementMobileReceiptEntry {...state}/>:<ProcurementCalendarReceiptEntry {...state} target={rateReceiptTarget}/>}/> : null}
       {mobile && <div className='procurement-mobile-accountable'>{deliveryCashPanel ?? (deliveryCash ? <ProcurementDeliveryCash snapshot={deliveryCash}/> : null)}{fundsSummary}</div>}
-      {sourceRefreshing ? <p role="status" className="text-sm text-slate-600"><span className="sm:hidden">Обновляем 1С. Показаны сохранённые данные.</span><span className="hidden sm:inline">Обновляем данные 1С. Сохранённые заявки доступны; изменения проверяются при сохранении.</span></p> : null}
-      {mobile ? (() => {
-        const warnings = [
-          {visible: !sourceRefreshing && sourceError, title: 'Заказы 1С сейчас недоступны', text: 'Сохранённые заявки видны, но создать новую можно после восстановления связи.'},
-          {visible: plansSourceError, title: 'Заявки сейчас недоступны', text: 'Не удалось загрузить действующие заявки. Резервы неизвестны. Обновите страницу — создавать новые заявки пока нельзя.'},
-          {visible: !sourceRefreshing && supplierDebtError, title: 'Долги поставщикам сейчас не проверены', text: 'Сохранённые заявки видны. Обновите данные перед новой оплатой.'},
-          {visible: !sourceRefreshing && evidenceSourceError, title: 'Оплаты обновляются', text: 'Статусы временно не обновляются. Сохранён результат последней проверки. Обновление повторится автоматически.'},
-        ].filter(warning => warning.visible);
-        return warnings.length ? <details className='procurement-source-status'>
-          <summary><AlertTriangle size={15} aria-hidden='true'/><span>Данные 1С не обновлены</span><small>Подробнее</small></summary>
-          <ul>{warnings.map(warning => <li key={warning.title}><strong>{warning.title}</strong><p>{warning.text}</p></li>)}</ul>
-        </details> : null;
-      })() : <>
-      {!sourceRefreshing && sourceError ? (
-        <Notice
-          title="Заказы 1С сейчас недоступны"
-          text="Сохранённые заявки видны, но создать новую можно после восстановления связи."
-        />
-      ) : null}
-      {plansSourceError ? <Notice title="Заявки сейчас недоступны" text="Не удалось загрузить действующие заявки. Резервы неизвестны. Обновите страницу — создавать новые заявки пока нельзя." /> : null}
-      {!sourceRefreshing && supplierDebtError ? <Notice title="Долги поставщикам сейчас не проверены" text="Сохранённые заявки видны. Обновите данные перед новой оплатой." /> : null}
-      {!sourceRefreshing && evidenceSourceError ? (
-        <Notice title="Оплаты обновляются" text="Статусы временно не обновляются. Сохранён результат последней проверки. Обновление повторится автоматически." />
-      ) : null}
-      </>}
+      {completedPaymentCommand?<p role="status" className="text-sm text-green-800">{procurementCommandLabel(completedPaymentCommand)} · {completedPaymentCommand.supplierPartner}</p>:null}
+      <details className="procurement-source-status procurement-source-status-neutral">
+        <summary><Info size={15} aria-hidden="true"/><span>{buyerSourceSummary}</span><small>Подробнее</small></summary>
+        <div className="procurement-source-status-details">
+          <dl>
+            <div><dt>Поставщики</dt><dd>{planningDisplayAt?displayCheckedAt(planningDisplayAt)+' МСК':'Ещё не проверены'}</dd></div>
+            <div><dt>Оплаты</dt><dd>{paymentDisplayAt?displayCheckedAt(paymentDisplayAt)+' МСК':'Ещё не проверены'}</dd></div>
+          </dl>
+          <div className="procurement-source-status-description">
+            {sourceRefreshing?<p>Портал загружает результаты проверки.</p>:null}
+            {!sourceRefreshing&&sourceError?<p>Список поставщиков из 1С пока не обновился.{planningDisplayAvailable&&!plansSourceError?' Можно подать заявку по сохранённому поставщику.':''}</p>:null}
+            {!sourceRefreshing&&supplierDebtError?<p>Долги поставщикам пока не удалось обновить.</p>:null}
+            {!sourceRefreshing&&evidenceSourceError?<p>Проверка оплат повторится автоматически.</p>:null}
+          </div>
+          <ProcurementDataRefresh checkedAt={checkedAt} label="Заказы 1С" statusText="Обновить список" compact refreshing={sourceRefreshing} pauseWhileDialogOpen />
+        </div>
+      </details>
+      {plansSourceError ? <Notice title="Заявки сейчас недоступны" text="Обновите список. До загрузки действующих заявок нельзя создать новую." /> : null}
       {unknownPayments.length ? <section className="rounded-xl border border-stone-200 bg-white p-3">
-        <h2 className="text-sm font-semibold">Сохранённые заявки · статус оплаты уточняется</h2>
+        <h2 className="text-sm font-semibold">Сохранённые заявки · оплата ещё не проверена</h2>
         <p className="mt-1 text-xs text-slate-600">Пока сверка не завершена, эти заявки не считаются неоплаченными.</p>
         <div className="mt-2 divide-y divide-stone-100">{unknownPayments.map(plan=><div key={plan.id} className="flex items-center justify-between gap-3 py-2">
           <span className="text-sm font-semibold">{plan.supplierPartner}<span className="ml-2 text-xs font-normal text-slate-500">{plan.orderNumbers.length?'Заказ '+plan.orderNumbers.join(', '):supplierOnlyPaymentLabel(plan)}</span></span>
-          {plan.evidence?.paymentReviewReasons?.length ? <span className="text-xs text-amber-800">Проверка расходника</span> : <button type="button" className="pam-button shrink-0" disabled={editingBlocked||!!plan.revision} onClick={()=>editPlan(plan)} aria-label={`Изменить оплату ${plan.supplierPartner}`}>Изменить</button>}
+          {plan.evidence?.paymentReviewReasons?.length ? <span className="text-xs text-amber-800">Проверка расходника</span> : <button type="button" className="pam-button shrink-0" disabled={editingBlocked||paymentCommandPending(plan)||!!plan.revision} onClick={()=>editPlan(plan)} aria-label={`Изменить оплату ${plan.supplierPartner}`}>Изменить</button>}
         </div>)}</div>
       </section> : null}
       {mappingBlocked ? (
@@ -732,7 +755,7 @@ export default function ProcurementPaymentCalendarClient({
         />
       ) : null}
 
-      {<div className="procurement-calendar-tools">{visualPreview?.rateSummary??<ProcurementCalendarRates today={todayKey} plans={plans} references={{USDT:usdtRateReference,CNY:cnyRateReference}}/>}<div className="procurement-calendar-refresh-target" ref={setRefreshTarget}/><div className="procurement-calendar-receipt-target" ref={setRateReceiptTarget}/></div>}
+      {<div className="procurement-calendar-tools">{visualPreview?.rateSummary??<ProcurementCalendarRates today={todayKey} plans={plans} references={{USDT:usdtRateReference,CNY:cnyRateReference}}/>}<div className="procurement-calendar-receipt-target" ref={setRateReceiptTarget}/></div>}
       <div className={compact ? 'compact-payment-calendar grid gap-4 min-[900px]:grid-cols-[minmax(0,1fr)_280px] min-[1180px]:grid-cols-[minmax(0,1fr)_360px] min-[1280px]:grid-cols-[minmax(0,1fr)_380px] items-start' : 'grid gap-5 min-[1180px]:grid-cols-[minmax(0,1.7fr)_minmax(360px,0.72fr)] min-[1180px]:items-start'}>
         {paymentView==='history' ? <div><ProcurementPaymentHistory plans={paidPlans} receiptCounts={receiptCounts} receiptLoadState={receiptLoadState} compactBuyer splitView={mobile} /><ProcurementCancelledHistory plans={plans}/></div> :
         <div className="flex min-w-0 flex-col gap-5">
@@ -777,14 +800,15 @@ export default function ProcurementPaymentCalendarClient({
                 </div>
                 <div className={compact ? 'divide-y divide-slate-100' : 'space-y-2'}>
                   {datePlans.map((plan) => {
+                    const command=paymentCommandFor(plan);
                     const planStatus=<>
                         {visualPreview?.badge?.(plan.id)}
                         <span
                           className={`block w-fit shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold leading-4 ${receiptStageUnknown(plan) ? "bg-amber-100 text-amber-900" : paymentScheduleLabel(plan)==='Оплата отложена' ? "bg-stone-100 text-stone-700" : plan.status === "APPROVED" ? "bg-green-100 text-green-800" : plan.status === "NEEDS_CHANGES" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}
                         >
                           {visibleStage(plan) || paymentScheduleLabel(plan) || (plan.status === "APPROVED"
-                            ? plan.evidence?.state === "MISMATCH" ? "Оплата на проверке" : plan.evidence?.state === "PARTIALLY_ISSUED" || plan.evidence?.state === "PARTIALLY_PAID_BY_ONE_C" ? "Частично оплачено" : "Деньги будут готовы"
-                            : plan.status === "NEEDS_CHANGES" ? "Нужно исправить" : "Ждёт решения")}
+                            ? plan.evidence?.state === "MISMATCH" ? "Оплата на проверке" : plan.evidence?.state === "PARTIALLY_ISSUED" || plan.evidence?.state === "PARTIALLY_PAID_BY_ONE_C" ? "Частично оплачено" : plan.evidence?.verification==='last-confirmed'?"Согласовано · последняя проверка":plan.evidence?.verification==='unavailable'?"Согласовано · оплата не проверена":"Деньги будут готовы"
+                            : plan.status === "NEEDS_CHANGES" ? "Нужно исправить" : pendingVerification(plan.oneCCashEvidence)?PENDING_VERIFICATION_LABEL:"Ждёт решения")}
                         </span>
                         {plan.status==='SUBMITTED'&&activePaymentDeferral(plan)?<p className="text-xs text-amber-800">Ждёт решения</p>:null}
                         {plan.status === "NEEDS_CHANGES" && plan.correctionReason ? <p className="max-w-[240px] text-xs font-bold text-red-700">{plan.correctionReason}</p> : null}
@@ -832,14 +856,14 @@ export default function ProcurementPaymentCalendarClient({
                       </div>
                       <div className="compact-payment-status space-y-1">{planStatus}</div>
                       {compact ? <div className="compact-payment-actions flex items-center justify-end gap-1">
-                        {!mobile && ['SUBMITTED','NEEDS_CHANGES','APPROVED'].includes(plan.status) ? <button type="button" disabled={editingBlocked||!!plan.revision} title={plan.revision?'Изменения уже на согласовании':editingBlocked?'Не удалось загрузить заявку или подтвердить доступ.':undefined} onClick={() => editPlan(plan)} aria-label={`Изменить оплату ${plan.supplierPartner}`} className="procurement-secondary-action inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700 disabled:opacity-50">Изменить</button> : null}
+                        {!mobile && ['SUBMITTED','NEEDS_CHANGES','APPROVED'].includes(plan.status) ? <button type="button" disabled={editingBlocked||paymentCommandPending(plan)||!!plan.revision} title={plan.revision?'Изменения уже на согласовании':editingBlocked?'Не удалось загрузить заявку или подтвердить доступ.':undefined} onClick={() => editPlan(plan)} aria-label={`Изменить оплату ${plan.supplierPartner}`} className="procurement-secondary-action inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-xs font-bold text-slate-700 disabled:opacity-50">Изменить</button> : null}
                         <button type="button" aria-expanded={expandedPlan === plan.id} aria-controls={`plan-details-${plan.id}`}
                         aria-label={`Подробности оплаты ${plan.supplierPartner}`} onClick={() => setExpandedPlan(expandedPlan === plan.id ? null : plan.id)}
                         className="inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900">
                         <ChevronDown className={`h-4 w-4 transition-transform ${expandedPlan === plan.id ? 'rotate-180' : ''}`} />
                       </button></div> : ["SUBMITTED", "NEEDS_CHANGES", "APPROVED"].includes(plan.status) ? (
                         <button
-                          disabled={editingBlocked||!!plan.revision}
+                          disabled={editingBlocked||paymentCommandPending(plan)||!!plan.revision}
                           title={plan.revision?'Изменения уже на согласовании':editingBlocked?'Не удалось загрузить заявку или подтвердить доступ.':undefined}
                           onClick={() => editPlan(plan)}
                           className="procurement-secondary-action inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 transition"
@@ -850,8 +874,12 @@ export default function ProcurementPaymentCalendarClient({
                       ) : (
                         <span />
                       )}
+                      {command&&command.state!=='done'?<p className="procurement-buyer-command-note" data-attention={command.state==='rejected'}>
+                        {command.state==='rejected'?<><strong>{procurementCommandLabel(command)}.</strong>{command.message?' '+command.message:''}</>
+                          : command.operation==='RESCHEDULE'?'Перенос принят. Пока действует прежняя дата.':'Отмена принята. Заявка пока в календаре.'}
+                      </p>:null}
                       <ProcurementCollectionNotice collection={plan.evidence?.collection} today={todayKey} />
-                      {compact && expandedPlan === plan.id && (!mobile||!formOpen) ? <BuyerPlanDetailSurface id={`plan-details-${plan.id}`} mobile={mobile} busy={planDocumentsBusy} onClose={()=>setExpandedPlan(null)} edit={['SUBMITTED','NEEDS_CHANGES','APPROVED'].includes(plan.status)?<button type="button" disabled={editingBlocked||!!plan.revision||planDocumentsBusy} title={plan.revision?'Изменения уже на согласовании':editingBlocked?'Не удалось загрузить заявку или подтвердить доступ.':undefined} onClick={()=>editPlan(plan)} aria-label={`Изменить оплату ${plan.supplierPartner}`} className="procurement-receipt-button">Изменить оплату</button>:null}>
+                      {compact && expandedPlan === plan.id && (!mobile||!formOpen) ? <BuyerPlanDetailSurface id={`plan-details-${plan.id}`} mobile={mobile} busy={planDocumentsBusy} onClose={()=>setExpandedPlan(null)} edit={['SUBMITTED','NEEDS_CHANGES','APPROVED'].includes(plan.status)?<button type="button" disabled={editingBlocked||paymentCommandPending(plan)||!!plan.revision||planDocumentsBusy} title={plan.revision?'Изменения уже на согласовании':editingBlocked?'Не удалось загрузить заявку или подтвердить доступ.':undefined} onClick={()=>editPlan(plan)} aria-label={`Изменить оплату ${plan.supplierPartner}`} className="procurement-receipt-button">Изменить оплату</button>:null}>
                         {mobile?<div className="buyer-plan-detail-identity"><div><h3>{plan.supplierPartner}</h3><div className="buyer-plan-detail-state">{planStatus}</div></div><div className="buyer-plan-detail-money">{paymentListRemainder(plan)?<p>Доплатить</p>:null}<ProcurementRequestMoney plan={plan} showRate={false}/>{plan.paymentMethod==='USDT'&&!Number(plan.foreignAmount||0)&&!requestEquivalent(plan)?<ProcurementUsdtEstimate amount={Number(plan.plannedAmount)} rate={usdtRateReference?.rate} conversionAt={usdtRateReference?.conversionAt}/>:null}</div><ProcurementCollectionNotice collection={plan.evidence?.collection} today={todayKey}/></div>:null}
                         <div className="min-w-0 flex-1 space-y-2 text-sm text-slate-600">
                           {mobile ? <dl className="mobile-payment-facts">
@@ -882,7 +910,7 @@ export default function ProcurementPaymentCalendarClient({
           ) : (
             <div className="rounded-2xl bg-slate-50 p-5 text-center">
               <CalendarDays className="mx-auto h-6 w-6 text-slate-400" />
-              <p className="mt-2 font-black text-slate-700">{plansSourceError ? 'Не удалось загрузить заявки' : unknownPayments.length ? 'Статус оплат уточняется' : basisPreview ? 'Заявки не загружены в просмотр' : paidPlans.length ? "Текущих оплат нет" : "Заявок пока нет"}</p>
+              <p className="mt-2 font-black text-slate-700">{plansSourceError ? 'Не удалось загрузить заявки' : unknownPayments.length ? 'Оплаты ещё не проверены' : basisPreview ? 'Заявки не загружены в просмотр' : paidPlans.length ? "Текущих оплат нет" : "Заявок пока нет"}</p>
               <p className="mt-1 text-sm text-slate-500">
                 {evidenceSourceError ? 'Статусы обновятся автоматически после восстановления связи с 1С.' : planningBlocked ? 'Обновите данные, чтобы продолжить.' : paidPlans.length ? 'Оплаченные заявки — во вкладке «История оплат».' : "Нажмите «Добавить оплату», чтобы создать заявку."}
               </p>
@@ -1085,10 +1113,10 @@ export default function ProcurementPaymentCalendarClient({
                 className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3"
               />
             </label>
-            {plans.find(plan => plan.id === editingId)?.status === "APPROVED" ? <label className="block text-sm font-bold">{dateOnlyEdit?'Комментарий к переносу · необязательно':'Причина изменения *'}<textarea required={!dateOnlyEdit} minLength={dateOnlyEdit?undefined:3} maxLength={500} value={changeReason} onChange={event => setChangeReason(event.target.value)} rows={2} placeholder="Например: поставщик перенёс отгрузку" className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3"/><span className="mt-1 block text-xs font-normal text-slate-500">{dateOnlyEdit?'Дата изменится сразу. Администратор получит уведомление, согласование оплаты сохранится.':'Изменение суммы и условий требует повторного согласования. Перенос только даты — без согласования, с уведомлением администратору. При частичной оплате укажите новую общую сумму, включая уже оплаченную часть.'}</span></label> : null}
+            {plans.find(plan => plan.id === editingId)?.status === "APPROVED" ? <label className="block text-sm font-bold">{dateOnlyEdit?'Комментарий к переносу · необязательно':'Причина изменения *'}<textarea required={!dateOnlyEdit} minLength={dateOnlyEdit?undefined:3} maxLength={500} value={changeReason} onChange={event => setChangeReason(event.target.value)} rows={2} placeholder="Например: поставщик перенёс отгрузку" className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3"/><span className="mt-1 block text-xs font-normal text-slate-500">{dateOnlyEdit?'Дата изменится после проверки оплаты. Администратор получит уведомление, согласование сохранится.':'Изменение суммы и условий требует повторного согласования. Перенос только даты — без согласования, с уведомлением администратору. При частичной оплате укажите новую общую сумму, включая уже оплаченную часть.'}</span></label> : null}
             {editingPlan&&!editBasisLocked&&<ProcurementCancelAction key={editingId} id={editingId} version={editingVersion}
               disabled={saving||!!readOnlyPreview||!!preview||basisPreview||editingBlocked||!!editingPlan.revision||JSON.stringify(draft)!==JSON.stringify(originalEditDraft)||editBasis!==planBasis(editingPlan)||!!changeReason}
-              onSaved={updated=>{setPlans(rows=>rows.map(p=>p.id===updated.id?{...p,...updated}:p));closePaymentForm();setExpandedPlan(null);setMessage('Заявка отменена.');router.refresh();}}/>}
+              onAccepted={acceptPaymentCommand}/>}
             {message ? (
               <p className="text-sm font-bold text-red-600">{message}</p>
             ) : null}
@@ -1121,11 +1149,13 @@ export default function ProcurementPaymentCalendarClient({
           </form>
         ) : (
           <ProcurementPaymentForm
+            draftStorageKey={draftStorageKey}
+            sourceCheckedAt={planningDisplayAt||checkedAt}
             availableUsdt={freeUsdt}
             cargoAllowed={cargoAllowed}
             basisPreview={basisPreview || Boolean(readOnlyPreview)}
             submissionBlocked={planningBlocked}
-            supplierDebtError={supplierDebtError}
+            supplierDebtError={supplierDebtError && !planningDisplayAvailable}
             key={batchSeedRefs.join("|")}
             orders={ordersForRequest(planningOrders, todayKey)}
             todayKey={todayKey}
@@ -1162,7 +1192,6 @@ export default function ProcurementPaymentCalendarClient({
           {!mobile && (deliveryCashPanel ?? (deliveryCash ? <ProcurementDeliveryCash snapshot={deliveryCash} /> : null))}
         </aside>
       </div>
-      {mobile && <div className="buyer-calendar-freshness pb-1"><ProcurementDataRefresh checkedAt={checkedAt} label="Заказы 1С" mobileSummary unavailable={!!sourceError} refreshing={sourceRefreshing} pauseWhileDialogOpen /></div>}
     </div>
     </ProcurementMobilePresentation.Provider>
   );

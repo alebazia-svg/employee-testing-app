@@ -97,7 +97,8 @@ function readPositiveInteger(value: string | undefined, fallback: number) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
-export async function fetchExpenseRequestSnapshot(input: { from: Date; to: Date; strictRequests?: boolean; includeHistory?: boolean; historyConcurrency?: 1 | 2 }): Promise<ExpenseRequestSnapshot> {
+export async function fetchExpenseRequestSnapshot(input: { from: Date; to: Date; strictRequests?: boolean; includeHistory?: boolean; historyConcurrency?: 1 | 2; signal?: AbortSignal }): Promise<ExpenseRequestSnapshot> {
+  input.signal?.throwIfAborted();
   const startedAt = new Date().toISOString();
   if (!(input.from instanceof Date) || Number.isNaN(input.from.getTime()) || !(input.to instanceof Date) || Number.isNaN(input.to.getTime())) {
     throw new Error('EXPENSE_REQUEST_PERIOD_INVALID');
@@ -121,9 +122,10 @@ export async function fetchExpenseRequestSnapshot(input: { from: Date; to: Date;
         .filter(from=>from<last).map(from=>({from,end:Math.min(last,from+31*dayMs)}));
       // Independent monthly reads overlap; pages within each month stay sequential.
       // Merge in chronological order with the original completeness/row-limit rules.
-      const parts = await Promise.all(windows.map(window=>fetchExpenseRequestSnapshot({
-        from:new Date(window.from),to:new Date(window.end),strictRequests:input.strictRequests,
+      const reads = await Promise.allSettled(windows.map(window=>fetchExpenseRequestSnapshot({
+        from:new Date(window.from),to:new Date(window.end),strictRequests:input.strictRequests,signal:input.signal,
       })));
+      const parts = reads.map(read=>{if(read.status==='rejected')throw read.reason;return read.value;});
       for (let index=0;index<parts.length;index++) {
         const part=parts[index],end=windows[index].end;
         all.push(...part.rows); errors.push(...part.errors); pageCount += part.pageCount;
@@ -152,6 +154,7 @@ export async function fetchExpenseRequestSnapshot(input: { from: Date; to: Date;
   let pageCount = 0;
 
   for (let offset = 0; offset <= MAX_ROWS; offset += PAGE_LIMIT) {
+    input.signal?.throwIfAborted();
     const query = new URLSearchParams({
       from: expenseRequestMoscowCalendarDate(input.from),
       to: expenseRequestMoscowCalendarDate(input.to),

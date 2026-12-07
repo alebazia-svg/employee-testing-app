@@ -1,5 +1,5 @@
-import { retainDisplayConfirmations } from '@/lib/procurement-confirmed-payment-server';
-import { type PaymentConfirmation } from '@/lib/procurement-confirmed-payment';
+import {readSharedPaymentDisplay} from '@/lib/procurement-shared-payment-display';
+import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import {Suspense} from 'react';
 import {randomUUID} from 'node:crypto';
 import {readAdminPlans,sameAdminPlanVersions,type AdminPlans} from '@/lib/procurement-admin-plans';
@@ -24,12 +24,10 @@ import { fetchRequestOrderCatalogue } from '@/lib/procurement-request-catalogue'
 import { fetchManagerSupplierNames } from '@/lib/procurement-supplier-roster';
 import {cargoManagerAllowed} from '@/lib/procurement-cargo';
 import { getProcurementBalances } from "@/lib/procurement-currency-balance";
-import { expenseRequestMoscowCalendarDate, expenseRequestMoscowDayEnd, fetchExpenseRequestSnapshot } from "@/lib/expense-request-source";
+import { expenseRequestMoscowCalendarDate } from "@/lib/expense-request-source";
 import { getLatestProcurementUsdtRate } from "@/lib/procurement-usdt-rate";
-import { fetchSupplierCurrencyPaymentDisplaySnapshot } from "@/lib/procurement-currency-payment-source";
 import { matchProcurementPaymentEvidence } from "@/lib/procurement-currency-payment-evidence";
 import {readQrFunding,attachQrFunding} from '@/lib/procurement-qr-funding-source';
-import { paymentEvidenceFrom } from "@/lib/procurement-ruble-payment-evidence";
 import { manualPaymentLinks } from "@/lib/procurement-manual-payment-links";
 import { paymentCompletion } from '@/lib/procurement-payment-completion';
 import { readPaymentRevision, paymentMatchCreatedAt } from "@/lib/procurement-plan-revision";
@@ -45,6 +43,7 @@ export async function ProcurementHome({user, readOnly = false}: {user: Procureme
   const generation=randomUUID();
   const initial=buyerInitialView(plans,user.id,expenseRequestMoscowCalendarDate(new Date()),cargoManagerAllowed(user.oneCManagerName?.trim()||user.name));
   const scope=`${user.id}:${user.oneCManagerName?.trim()||user.name}`;
+  initial.draftStorageKey=readOnly?undefined:`procurement:${user.id}:${user.id}`;
   const startedAt=Date.now();
   const [savedPlanning,savedBalances,savedDelivery]=await Promise.all([
     readBuyerDisplay<PlanningDisplay>(scope,'planning'),readBuyerDisplay<BalanceDisplay>(scope,'balances'),
@@ -65,6 +64,11 @@ export async function ProcurementHome({user, readOnly = false}: {user: Procureme
     </ProcurementDeliveryCash>;
   }
   async function Planning() {
+    if (initial.planningDisplayAvailable) {
+      const current = Date.now() - Date.parse(initial.planningDisplayAt || '') < 15 * 60_000;
+      return <ProcurementCalendarUpdate generation={generation} part="planning"
+        data={{sourceError:current?'':'SOURCE_UNAVAILABLE',supplierDebtError:!current}}/>;
+    }
     try {
       const manager=user.oneCManagerName?.trim()||user.name;
       const [source,settlements,names]=await Promise.all([fetchRequestOrderCatalogue(),fetchSupplierSettlements(),fetchManagerSupplierNames(manager)]);
@@ -113,11 +117,9 @@ export async function ProcurementHome({user, readOnly = false}: {user: Procureme
 }
 
 async function readLive({user,initialPlans,generation,readOnly}:{user:ProcurementUser;readOnly:boolean;initialPlans:AdminPlans;generation:string}) {
-  const evidenceReadStartedAt = new Date();
+  const shared = await readSharedPaymentDisplay(initialPlans);
+  const evidenceReadStartedAt = shared ? new Date(shared.checkedAt) : new Date();
   const todayKey = expenseRequestMoscowCalendarDate(new Date());
-  const requestTo = expenseRequestMoscowDayEnd();
-  const requestFrom = new Date(requestTo);
-  requestFrom.setDate(requestFrom.getDate() - 31);
   // Match globally so an RKO cannot independently close requests in two cabinets.
   // Only the authenticated manager's plans are serialized below.
   const plansQuery = Promise.resolve(initialPlans);
@@ -128,15 +130,14 @@ async function readLive({user,initialPlans,generation,readOnly}:{user:Procuremen
   const [plansResult, rateResult, requestsResult, currencyPaymentsResult] = await Promise.allSettled([
     plansQuery,
     getLatestProcurementUsdtRate(todayKey),
-    plansQuery.then(rows => fetchExpenseRequestSnapshot({ from: paymentEvidenceFrom(rows, requestFrom), to: requestTo, includeHistory: true, historyConcurrency: 2 })),
-    plansQuery.then((rows) => fetchSupplierCurrencyPaymentDisplaySnapshot({ from: paymentEvidenceFrom(rows, requestFrom), to: requestTo, timeoutMs: 15_000, plans: rows })),
+    shared ? Promise.resolve(shared.requests) : Promise.reject(Error("PAYMENT_DISPLAY_UNAVAILABLE")),
+    shared ? Promise.resolve(shared.payments) : Promise.reject(Error("PAYMENT_DISPLAY_UNAVAILABLE")),
   ]);
   const { plansSourceError, evidenceSourceError } = procurementSourceHealth(plansResult, requestsResult, currencyPaymentsResult);
   const allPlans = plansResult.status === "fulfilled" ? plansResult.value : [];
   const plans = allPlans.filter((plan) => plan.managerUserId === user.id);
   const requests = requestsResult.status === "fulfilled" ? requestsResult.value.rows : [];
   const currencySource = currencyPaymentsResult.status === "fulfilled" ? currencyPaymentsResult.value : null;
-  const confirmations: PaymentConfirmation[] = [];
   const paymentEvidence = matchProcurementPaymentEvidence(
     allPlans.map((plan) => ({
       id: plan.id,
@@ -161,19 +162,18 @@ async function readLive({user,initialPlans,generation,readOnly}:{user:Procuremen
     requests,
     currencySource?.complete ? currencySource.payments : [],
     currencySource?.conversions || [],
-    { confirmations, allowSmallRemainder: !evidenceSourceError && !plansSourceError },
+    { allowSmallRemainder: !evidenceSourceError && !plansSourceError },
   );
-  const retention = await retainDisplayConfirmations(allPlans, !readOnly && !evidenceSourceError && !plansSourceError ? confirmations : [], evidenceReadStartedAt);
   attachQrFunding(paymentEvidence,await qrFundingPromise);
-  const displayEvidence = await preservePaymentEvidenceViews(retention.plans, paymentEvidence,
-    !evidenceSourceError && !plansSourceError, evidenceReadStartedAt, prisma.supplierPaymentPlan, new Date(), { persist: !readOnly, deferred: retention.deferred });
+  const displayEvidence = await preservePaymentEvidenceViews(allPlans, paymentEvidence,
+    !evidenceSourceError && !plansSourceError, evidenceReadStartedAt, prisma.supplierPaymentPlan, evidenceReadStartedAt, { persist: !readOnly });
   const serializedPlans = plans.map((plan) => {
     const latestSnapshot = plan.events[0]?.snapshot;
     const snapshot = latestSnapshot && typeof latestSnapshot === "object" && !Array.isArray(latestSnapshot)
       ? latestSnapshot as Record<string, unknown>
       : {};
     return {
-      ...JSON.parse(JSON.stringify(plan)),
+      ...JSON.parse(JSON.stringify(plan)), status:paymentDisplayStatus(plan.status),
       revision: readPaymentRevision(plan.oneCCashEvidence),
       correctionReason: typeof snapshot.correctionReason === "string" ? snapshot.correctionReason : "",
       evidence: displayEvidence.get(plan.id),

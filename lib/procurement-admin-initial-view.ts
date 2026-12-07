@@ -1,3 +1,4 @@
+import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import type { ComponentProps } from 'react';
 import type AdminProcurementClient from '@/app/(dashboard)/admin/procurement/AdminProcurementClient';
 import type { AdminPlans } from './procurement-admin-plans';
@@ -14,7 +15,7 @@ export function adminInitialView(plans: AdminPlans, todayKey: string): Component
       orderRefs:Array.isArray(plan.orderRefs)?plan.orderRefs.map(String):[],
       plannedDate:plan.plannedDate.toISOString(), createdAt:plan.createdAt.toISOString(),
     }], [], [], []).get(plan.id)!;
-    return {...JSON.parse(JSON.stringify(plan)), evidence:paymentEvidenceView(plan, empty, false, '')};
+    return {...JSON.parse(JSON.stringify(plan)), status:paymentDisplayStatus(plan.status), evidence:paymentEvidenceView(plan, empty, false, '')};
   });
   const times = plans.flatMap(p => {const saved=savedPaymentEvidence(p);return saved?[saved.verifiedAt]:[];}).sort();
   const balance = {balance:null,checkedAt:'',sourceLabel:'',error:'NOT_CHECKED'};

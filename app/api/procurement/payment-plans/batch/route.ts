@@ -1,3 +1,4 @@
+import { ACTIVE_PAYMENT_STATUSES } from '@/lib/procurement-pending-verification';
 import { resolveProcurementCreator } from '@/lib/procurement-plan-creator';
 import { Prisma } from "@prisma/client";
 import {readFundingBalance,assertFundingBalance} from '@/lib/procurement-usdt-funding-server';
@@ -136,7 +137,7 @@ export async function POST(req: Request) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(73106241)`;
     await assertFundingBalance(tx,fundingRequests,fundingBalance,debtEvidence);
     {
-      const existing = await tx.supplierPaymentPlan.findMany({ where: { status: { in: ['SUBMITTED', 'APPROVED', 'NEEDS_CHANGES'] } } });
+      const existing = await tx.supplierPaymentPlan.findMany({ where: { status: { in: ACTIVE_PAYMENT_STATUSES } } });
       const currentEvidence = new Map(debtEvidence);
       if ('versions' in debtEvidence && debtEvidence.versions instanceof Map) {
         for (const plan of existing) {
@@ -218,6 +219,6 @@ export async function POST(req: Request) {
     if (phase === 'save') return Response.json({
       error: 'Не удалось подтвердить сохранение заявки. Проверьте календарь перед повторной отправкой. Если заявки нет, обратитесь к администратору.',
     }, {status: 503});
-    return Response.json({ error: 'Не удалось проверить данные 1С или подтвердить сохранение. Проверьте календарь перед повторной отправкой.' }, { status: 503 });
+    return Response.json({ error: 'Не удалось проверить данные 1С или подтвердить сохранение. Проверьте календарь перед повторной отправкой.' }, { status: 503,headers:{'X-Portal-Activity-Failure':'source'} });
   }
 }

@@ -1,3 +1,4 @@
+import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import type {ComponentProps} from 'react';
 import type Calendar from '@/app/(dashboard)/procurement/ProcurementPaymentCalendarClient';
 import type {AdminPlans} from './procurement-admin-plans';
@@ -14,7 +15,7 @@ export function buyerInitialView(plans:AdminPlans, ownerId:number, todayKey:stri
       plannedDate:plan.plannedDate.toISOString(),createdAt:plan.createdAt.toISOString(),
     }],[],[],[]).get(plan.id)!;
     const snapshot=plan.events[0]?.snapshot as Record<string,unknown>|undefined;
-    return {...JSON.parse(JSON.stringify(plan)),revision:readPaymentRevision(plan.oneCCashEvidence),
+    return {...JSON.parse(JSON.stringify(plan)), status:paymentDisplayStatus(plan.status),revision:readPaymentRevision(plan.oneCCashEvidence),
       correctionReason:typeof snapshot?.correctionReason==='string'?snapshot.correctionReason:'',
       evidence:paymentEvidenceView(plan,empty,false,''),
     };
