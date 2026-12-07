@@ -1,7 +1,7 @@
 'use client';
 
-import { MUHAMED_DAY_NAME, MUHAMED_DAY_FROM } from '@/lib/payroll-muhamed-day-source';
-import { MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, MUHAMED_SPLIT_FROM } from '@/lib/payroll-muhamed-schedule';
+import { MUHAMED_DAY_NAME } from '@/lib/payroll-muhamed-day-source';
+import { MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, MUHAMED_SPLIT_FROM, muhamedConfirmedAttendance } from '@/lib/payroll-muhamed-schedule';
 
 import { useAdminNavigationAttention } from '@/components/AdminNavigationAttention';
 import { payrollIndividualNote, withPayrollIndividualNote } from '@/lib/payroll-individual-note';
@@ -4132,17 +4132,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
   const paymentNames = workspaceEmployees ? workspaceEmployees.map(row => row.employeeName)
     : savedPaymentPlan ? savedPaymentPlan.accruals.map(row => row.name)
       : savedCardRun ? savedCardRun.employeeResults.map(row => row.employeeName) : (oneCShadowCalculation?.shadowRows ?? fullPayrollRows).map(row => row.manager);
-  const muhamedAttendance = selectedPayrollPeriodKey >= MUHAMED_SPLIT_FROM
-    && attendancePreview?.period.periodKey === selectedPayrollPeriodKey
-    && Number.isFinite(Date.parse(attendancePreview.snapshot.sourceCheckedAt))
-    ? attendancePreview.attendanceSources?.find(row => row.employee === MUHAMED_DAY_NAME
-      && row.fromDate === MUHAMED_DAY_FROM && row.ownerConfirmedDates !== undefined)
-    : undefined;
-  const midMonthAttendance = muhamedAttendance && attendancePreview ? {
-    dates: muhamedAttendance.appDates,
-    checkedThrough: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' })
-      .format(new Date(attendancePreview.snapshot.sourceCheckedAt)),
-  } : undefined;
+  const midMonthAttendance = muhamedConfirmedAttendance(selectedPayrollPeriodKey, attendancePreview);
   const earnedAt = !workspaceFinalRun && isSelectedPayrollPeriodCurrent ? oneCShadowSource?.period.verifiedThrough : undefined;
   const monthEnd = new Date(Date.UTC(Number(year), Number(month) + 1, 0)).toISOString().slice(0, 10);
   const toDate = Boolean(earnedAt && earnedAt < monthEnd);
@@ -4173,7 +4163,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
       partnerPaidAmount: row.manager === agentCreditCommissionEmployee ? row.agentCreditCommission : undefined,
       midMonthAttendance: row.manager === MUHAMED_DAY_NAME ? midMonthAttendance : undefined,
       fixedDeduction: row.fixedDeduction, advance: row.advance,
-    })) ?? (muhamedAttendance ? [{
+    })) ?? (midMonthAttendance ? [{
       name: MUHAMED_DAY_NAME, grossPay: 0, dayPay: 0, fixedDeduction: 0, advance: 0,
       midMonthAttendance, midMonthOnly: true as const,
     }] : []),

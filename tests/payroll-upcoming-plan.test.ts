@@ -323,6 +323,26 @@ test('the live statement shows the payroll balance, and flags only employees who
   assert.doesNotMatch(blocked, /Частичный итог/);
 });
 
+test('the 16 December column includes the current-month exit payment once and labels its period', async () => {
+  const { default: React } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { PayrollMonthlyPlan, buildMonthlyPaymentPlans } = await import('../app/(dashboard)/admin/payroll/PayrollMonthlyPlan');
+  Object.assign(globalThis, { React });
+  const accruals = [{ name: 'Чеченова Милана', dayPay: 0, grossPay: 61_000, fixedDeduction: 0, advance: 0 }];
+  const evidence = { asOf: '2026-12-07', cashCheckedAt: '2026-12-07T10:00:00Z', agreement: null, documentsFor: () => ({ documents: [] }) };
+  const plans = buildMonthlyPaymentPlans(accruals, period, evidence);
+  const render = (amount: number | null, paidAmount?: number) => renderToStaticMarkup(React.createElement(PayrollMonthlyPlan, {
+    period, plans, accruals, evidence, approved: true, accrualsOutdated: false, layoutReview: true, onEmployee: () => {},
+    alongsidePayment: { date: '2026-12-16', name: MUHAMED_PAYROLL_NAME, amount, paidAmount, basis: '5 выходов', onOpen: () => {} },
+  }));
+  const due = render(1_200_000);
+  assert.match(due, /Кумыков Мухамед.*12\u00a0000\u00a0₽.*За выходы декабря/);
+  assert.match(due, /Итого к выдаче.*73\u00a0000\u00a0₽/);
+  assert.doesNotMatch(due, /<h3[^>]*>16 декабря/);
+  assert.match(render(null), /Кумыков Мухамед.*Сумма уточняется.*За выходы декабря/);
+  assert.match(render(0, 1_200_000), /Кумыков Мухамед.*Выдано 12\u00a0000\u00a0₽.*За выходы декабря/);
+});
+
 test('the payout schedule heading changes only when the selected month is closed', async () => {
   const { default: React } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
