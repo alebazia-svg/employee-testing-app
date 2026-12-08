@@ -1,3 +1,4 @@
+import { readCalendarPayrollCorrections } from '@/lib/payroll-calendar-corrections';
 import { getRetailPromoSaveEvidence, RETAIL_PROMO_CHANGED, retailPromoChangedMessage } from '@/lib/payroll-retail-promo-store';
 import { payrollDayAccountingEnabled } from '@/lib/payroll-day-review';
 import { requireAdminApi } from '@/lib/admin-api-auth';
@@ -130,6 +131,9 @@ export async function POST(req: Request) {
 
     if (automatic) {
       await tx.$queryRaw`SELECT id FROM "PayrollPeriod" WHERE id = ${period.id} FOR UPDATE`;
+        const corrections = await readCalendarPayrollCorrections(tx, periodKey);
+        const expectedCorrections = sourceSummary.scheduleCorrectionIds;
+        if (JSON.stringify(corrections.map(row => row.id).sort()) !== JSON.stringify(Array.isArray(expectedCorrections) ? [...expectedCorrections].sort() : [])) throw new Error('PAYROLL_INPUT_CHANGED');
       const finbox = await tx.payrollFinboxRevision.findFirst({ where: { periodKey }, orderBy: { revision: 'desc' } });
       if ((finbox?.revision ?? 0) !== sourceSummary.finboxRevision || (finbox ? (finbox.amountCents / 100).toFixed(2) : null) !== sourceSummary.finboxAmount) throw new Error('PAYROLL_INPUT_CHANGED');
       if(payrollDayAccountingEnabled()){

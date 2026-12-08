@@ -1,3 +1,4 @@
+import { readCalendarPayrollCorrections } from '@/lib/payroll-calendar-corrections';
 import { getRetailPromoSaveEvidence, RETAIL_PROMO_CHANGED, retailPromoChangedMessage } from '@/lib/payroll-retail-promo-store';
 import { readSavedRetailPromoBreakdown } from '@/lib/payroll-retail-promo-breakdown';
 import { payrollDayAccountingEnabled } from '@/lib/payroll-day-review';
@@ -58,6 +59,12 @@ export async function PATCH(req: Request, props: RouteContext) {
 
       if (nextStatus === 'FINAL') {
         await tx.$queryRaw`SELECT id FROM "PayrollPeriod" WHERE id = ${run.periodId} FOR UPDATE`;
+        const scheduleSource = run.sourceSummary as Record<string, unknown> | null;
+        if (scheduleSource?.kind === 'automatic-1c-v1') {
+          const corrections = await readCalendarPayrollCorrections(tx, run.period.periodKey);
+          const expectedCorrections = scheduleSource.scheduleCorrectionIds;
+          if (JSON.stringify(corrections.map(row => row.id).sort()) !== JSON.stringify(Array.isArray(expectedCorrections) ? [...expectedCorrections].sort() : [])) return {error:'DAY_REVIEW_CHANGED' as const};
+        }
         if(payrollDayAccountingEnabled()){
           if(await tx.payrollDayReview.count({where:{periodKey:run.period.periodKey,status:'pending',accessOnly:false}}))return {error:'DAY_REVIEW_PENDING' as const};
           const source=run.sourceSummary as Record<string,unknown>|null;

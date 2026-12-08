@@ -24,7 +24,8 @@ export function muhamedConfirmedAttendance(period: string, preview?: PayrollAtte
   const source = preview.attendanceSources?.find(row => row.employee === MUHAMED_DAY_NAME
     && row.fromDate === MUHAMED_DAY_FROM && row.ownerConfirmedDates !== undefined);
   if (source) return {
-    dates: source.appDates,
+    dates: [...source.appDates, ...(source.calendarConfirmedDates ?? [])]
+      .filter(date => !source.calendarExcludedDates?.includes(date)),
     checkedThrough: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' })
       .format(new Date(preview.snapshot.sourceCheckedAt)),
   };

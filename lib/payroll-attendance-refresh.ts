@@ -1,6 +1,5 @@
 import { mergeMuhamedPayrollDays, MUHAMED_DAY_FROM, MUHAMED_DAY_NAME } from './payroll-muhamed-day-source';
 import { overlayApprovedDays } from './payroll-day-review-store';
-import { payrollDayAccountingEnabled } from './payroll-day-review';
 import { buildReviewDaySources } from './payroll-day-review-sources';
 import { getAttendanceRows, getScheduleRows } from '@/lib/google-sheets';
 import { prisma } from '@/lib/prisma';
@@ -137,9 +136,9 @@ export async function refreshPayrollAttendance(request: Request) {
       dianaDates = merged.dates;
       scheduleMessage = `${scheduleMessage} ${merged.message}`;
     }
-    const dayReviewSources = payrollDayAccountingEnabled() ? buildReviewDaySources({ periodKey: period.periodKey, through: throughDate,
+    const dayReviewSources = buildReviewDaySources({ periodKey: period.periodKey, through: throughDate,
       users: await prisma.user.findMany({select:{id:true,name:true,payrollName:true,role:true,isActive:true,portalArea:true}}),
-      googleRows: attendanceData.rows, formSummaries: attendance.formSummaries, appSources: attendance.sources, dianaDates }) : undefined;
+      googleRows: attendanceData.rows, formSummaries: attendance.formSummaries, appSources: attendance.sources, dianaDates });
     const payload = createPayrollAttendanceSnapshotPayload({
       period,
       attendanceMode: attendance.sources.length ? 'google-sheets+pwa' : attendanceData.mode,

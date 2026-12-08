@@ -9,6 +9,7 @@ export const CALENDAR_CORRECTION_SOURCE = 'workday_calendar_fact';
 export const calendarCorrectionSourceId = (userId: number, date: string) => `${userId}:${date}`;
 export type CalendarWorkingCorrection = {
   version: 1; userId: number; date: string; status: 'working' | 'reset';
+  countsForPayroll?: boolean;
   actorId: number; actorName: string; reason: string; correctedAt: string;
 };
 export function parseCalendarWorkingCorrection(body: string): CalendarWorkingCorrection | null {

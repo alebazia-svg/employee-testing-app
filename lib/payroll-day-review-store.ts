@@ -1,4 +1,6 @@
 import 'server-only';
+import { readCalendarPayrollCorrections } from './payroll-calendar-corrections';
+import { applyPayrollScheduleCorrections } from './payroll-schedule-correction';
 import { createHash } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from './prisma';
@@ -21,11 +23,62 @@ export function ensureDianaZeroProvenance(payload:PayrollAttendanceSnapshotPaylo
  if(name!==DIANA_REVIEW_NAME||rows.length!==1||rows[0].scheduleDays!==0)return payload;
  return {...payload,dayReviewSources:[...(payload.dayReviewSources??[]),{userId,employee:name,sourceEmployee:rows[0].employee,kind:'schedule' as const,dates:[]}]};
 }
-export async function overlayApprovedDays(db:Pick<Tx,'payrollDayReview'>,payload:PayrollAttendanceSnapshotPayload,employeeId?:number):Promise<PayrollAttendanceSnapshotPayload & {approvedDayReviewIds?:string[]}> {
- if(!payrollDayAccountingEnabled())return payload;
- const rows=await db.payrollDayReview.findMany({where:{periodKey:payload.period.periodKey,status:'approved',accessOnly:false,...(employeeId!==undefined?{employeeId}:{})},orderBy:[{submittedAt:'asc'},{id:'asc'}]});
- let raw=payload;for(const row of rows)raw=ensureDianaZeroProvenance(raw,row.employeeId,row.payrollName);
- return {...applyApprovedPayrollDays(raw,rows),approvedDayReviewIds:rows.map(row=>row.id).sort()};
+export async function overlayApprovedDays(
+ db: Pick<Tx, 'payrollDayReview' | 'adminInboxEvent' | 'payrollPeriod'>,
+ payload: PayrollAttendanceSnapshotPayload,
+ employeeId?: number,
+): Promise<PayrollAttendanceSnapshotPayload & { approvedDayReviewIds?: string[]; scheduleCorrectionIds?: string[] }> {
+ const periodKey = payload.period.periodKey;
+ const rows = payrollDayAccountingEnabled() ? await db.payrollDayReview.findMany({
+  where: { periodKey, status: 'approved', accessOnly: false, ...(employeeId !== undefined ? { employeeId } : {}) },
+  orderBy: [{ submittedAt: 'asc' }, { id: 'asc' }],
+ }) : [];
+ let raw = payload;
+ for (const row of rows) raw = ensureDianaZeroProvenance(raw, row.employeeId, row.payrollName);
+ const result = { ...applyApprovedPayrollDays(raw, rows), approvedDayReviewIds: rows.map(row => row.id).sort() };
+ const sources = [...(raw.dayReviewSources ?? [])];
+ for (const app of raw.attendanceSources ?? []) {
+  if (sources.some(source => source.userId === app.userId)) continue;
+  const dates = [...new Set([...app.appDates, ...app.googleFallbackDates, ...(app.ownerConfirmedDates ?? [])])];
+  const summary = raw.formSummaries.find(row => row.employee === app.employee);
+  if (summary?.uniqueFormDates !== dates.length) continue;
+  sources.push({ userId: app.userId, employee: app.employee, sourceEmployee: app.employee, kind: 'form', dates });
+ }
+ const period = await db.payrollPeriod.findUnique({
+  where: { periodKey }, select: { status: true, runs: { where: { status: 'FINAL' }, take: 1, select: { id: true } } },
+ });
+ if (period?.status === 'CLOSED' || period?.runs.length) return result;
+
+ const changes = await readCalendarPayrollCorrections(db, periodKey, employeeId);
+ if (!changes.length) return result;
+ const corrected = { ...structuredClone(result), scheduleCorrectionIds: changes.map(change => change.id).sort() };
+ for (const source of sources) {
+  const corrections = changes.filter(change => change.userId === source.userId);
+  if (!corrections.length) continue;
+  const approved = rows.filter(row => row.employeeId === source.userId).flatMap(row => row.dates as string[]);
+  const dates = applyPayrollScheduleCorrections({
+   periodKey, today: getMoscowDateKey(new Date()), dates: [...source.dates, ...approved], corrections, monthOpen: true,
+  });
+  const app = corrected.attendanceSources?.find(row => row.userId === source.userId);
+  if (app) {
+   app.calendarConfirmedDates = dates.filter(date => !source.dates.includes(date) && !approved.includes(date));
+   const includedDates = new Set(dates);
+   app.calendarExcludedDates = source.dates.filter(date => !includedDates.has(date));
+  }
+  if (source.kind === 'schedule') {
+   const summary = corrected.scheduleSummaries.find(row => row.employee === source.sourceEmployee);
+   if (summary) summary.scheduleDays = dates.length;
+  } else {
+   const summary = corrected.formSummaries.find(row => row.employee === source.sourceEmployee);
+   if (summary) {
+    summary.uniqueFormDates = dates.length;
+    summary.workedDays = dates.length;
+   } else {
+    corrected.formSummaries.push({ employee: source.sourceEmployee, formRows: 0, uniqueFormDates: dates.length, workedDays: dates.length, lateCount: 0 });
+   }
+  }
+ }
+ return corrected;
 }
 async function reviewPeriod(tx:Tx,periodKey:string,lock=false) {
  if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(periodKey))fail('Некорректный месяц.',400);
