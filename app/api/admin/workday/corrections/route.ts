@@ -24,6 +24,8 @@ export async function POST(req: Request) {
     try {
       await markCalendarWorking(prisma, { employeeId: employee.id, date: payload.date, reason: payload.reason, status: payload.status, requestId: payload.requestId, expectedCorrectionId: payload.expectedCorrectionId, actor: admin });
       revalidatePath('/admin/attendance');
+      revalidatePath('/admin/workday');
+      revalidatePath('/admin/payroll');
       return Response.json({ ok: true }, { headers: noStoreHeaders });
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('CALENDAR_')) {

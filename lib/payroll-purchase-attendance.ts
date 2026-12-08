@@ -6,7 +6,7 @@ export function purchasePayrollAttendance(periodKey: string, attendance?: Payrol
   const sources = attendance.attendanceSources?.filter(row => row.userId === 10 && row.employee === 'Тохов Астемир');
   const summaries = attendance.formSummaries.filter(row => row.employee === 'Тохов Астемир');
   if (sources?.length !== 1 || summaries.length !== 1) return missing;
-  const dates = new Set([...sources[0].appDates, ...sources[0].googleFallbackDates]);
+  const dates = new Set([...sources[0].appDates, ...sources[0].googleFallbackDates, ...(sources[0].calendarConfirmedDates ?? [])]);
   if ([...dates].some(date => !date.startsWith(periodKey + '-')) || dates.size > 31
     || summaries[0].workedDays !== dates.size || summaries[0].uniqueFormDates !== dates.size) return missing;
   return { periodKey, workedDays: dates.size };

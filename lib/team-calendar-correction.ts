@@ -28,6 +28,12 @@ export async function markCalendarWorking(db: PrismaClient, input: {
         const employee = await tx.user.findFirst({ where: { id: input.employeeId, role: 'EMPLOYEE', isActive: true,
           department: { in: ['retail', 'wholesale', 'procurement'] } }, select: { id: true } });
         if (!employee) throw new Error('CALENDAR_EMPLOYEE_NOT_FOUND');
+        const periodKey = input.date.slice(0, 7);
+        await tx.$queryRaw`SELECT id FROM "PayrollPeriod" WHERE "periodKey" = ${periodKey} FOR UPDATE`;
+        const closed = await tx.payrollPeriod.findFirst({
+          where: { periodKey, OR: [{ status: 'CLOSED' }, { runs: { some: { status: 'FINAL' } } }] },
+          select: { id: true },
+        });
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${employee.id} FOR UPDATE`;
         const existing = await tx.adminInboxEvent.findUnique({ where: { eventKey } });
         if (existing) {
@@ -40,7 +46,7 @@ export async function markCalendarWorking(db: PrismaClient, input: {
         return tx.adminInboxEvent.create({ data: {
           eventKey, type: 'workday.calendar_corrected', title: input.status === 'working' ? 'Учтён рабочий день без QR' : 'Отменено ручное исправление дня',
           body: JSON.stringify({ version: 1, userId: employee.id, date: input.date, status: input.status,
-            actorId: input.actor.id, actorName: input.actor.name, reason, correctedAt: now.toISOString() }),
+            countsForPayroll: !closed, actorId: input.actor.id, actorName: input.actor.name, reason, correctedAt: now.toISOString() }),
           href: `/admin/attendance?date=${input.date}`, sourceType: CALENDAR_CORRECTION_SOURCE,
           sourceId, occurredAt: now,
         } });

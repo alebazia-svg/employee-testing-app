@@ -1,3 +1,4 @@
+import { TeamCalendarCorrection } from '@/components/admin/TeamCalendarCorrection';
 import { RetailCashHandoverControl } from '@/components/admin/RetailCashHandoverControl';
 import { loadTeamCalendarEvidence } from '@/lib/team-calendar-evidence';
 import { calendarCorrectionSourceId } from '@/lib/team-calendar-fact';
@@ -1666,6 +1667,7 @@ export default async function AdminWorkdayPage(
         attendance,
         attendanceStartControl,
         calendarDay,
+        factCorrection: evidence?.history[0],
         schedule,
         vacation,
         effectiveScheduleStatus,
@@ -1892,6 +1894,12 @@ export default async function AdminWorkdayPage(
                           department={row.employee.department}
                           departmentName={departmentLabel(row.employee.department)}
                           attendance={row.attendance ?? undefined}
+                          attendanceCorrection={<TeamCalendarCorrection
+                            employeeId={row.employee.id} date={selectedDate}
+                            correctionId={row.factCorrection?.id ?? null}
+                            active={row.factCorrection?.status === 'working'}
+                            canMarkWorking={row.calendarDay.fact.canMarkWorking}
+                          />}
                           attendanceNote={row.attendance ? undefined : !row.plan.app ? `Google: начало ${clockLabel(googleControl.arrival)}, завершение ${clockLabel(googleControl.departure)}. Отметки приложения показаны отдельно.` : undefined}
                           scheduleLabel={row.vacation ? `Отпуск · ${formatDateLabel(row.vacation.dateFrom)} — ${formatDateLabel(row.vacation.dateTo)}` : `${row.plan.label}${row.plan.app ? '' : ' · Google'}`}
                           run={serializeShiftControlRun(row.run)}

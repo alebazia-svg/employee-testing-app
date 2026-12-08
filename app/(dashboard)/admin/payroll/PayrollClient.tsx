@@ -6099,6 +6099,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
       approvalIssues,
       finboxRevision: finboxRead.data.revision,
       approvedDayReviewIds: attendancePreview?.approvedDayReviewIds ?? [],
+      scheduleCorrectionIds: attendancePreview?.scheduleCorrectionIds ?? [],
       finboxAmount: finboxRead.data.amount,
       advancesCheckedAt: calculation.advancesCheckedAt,
       // Preserve source provenance without depending on a later live 1C read.

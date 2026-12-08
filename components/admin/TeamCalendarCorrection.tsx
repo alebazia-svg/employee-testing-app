@@ -29,7 +29,7 @@ export function TeamCalendarCorrection({ employeeId, date, correctionId, active,
   </div>;
   return <form className='mt-4 rounded-xl border border-stone-200 p-4' onSubmit={event => { event.preventDefault(); void save(); }}>
     <p className='font-semibold'>{mode === 'working' ? 'Учесть день как рабочий' : 'Отменить ручное исправление'}</p>
-    <p className='mt-2 text-sm text-stone-600'>{mode === 'working' ? 'Изменится только отметка в календаре. QR и время прихода задним числом не создаются.' : 'Календарь снова определит день по QR и времени окончания работы. История исправления сохранится.'}</p>
+    <p className='mt-2 text-sm text-stone-600'>{mode === 'working' ? 'Выход за прошедший день появится в календаре и в открытом расчёте зарплаты, если она считается по дням. Время прихода останется пустым.' : 'Календарь снова определит день по QR и времени окончания работы. История исправления сохранится.'}</p>
     <label className='mt-3 block text-sm font-medium'>Причина исправления
       <textarea required maxLength={500} rows={3} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} className='mt-1 w-full rounded-lg border border-stone-300 p-2' />
     </label>
