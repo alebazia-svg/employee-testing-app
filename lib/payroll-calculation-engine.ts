@@ -932,7 +932,7 @@ export function applyAutomaticAttendanceInputs(
     // November cutover: editable plans and legacy 20-day drafts are not attendance.
     if (employeeName === 'Кумыков Мухаммед' && periodKey >= '2026-11') {
       const source = preview.attendanceSources?.find(row => row.employee === employeeName && row.fromDate === '2026-11-01' && row.ownerConfirmedDates !== undefined);
-      const expectedDates = source ? new Set([...source.appDates, ...source.ownerConfirmedDates!, ...(source.calendarConfirmedDates ?? [])]).size : null;
+      const expectedDates = source ? new Set([...source.appDates, ...source.ownerConfirmedDates!, ...(source.calendarConfirmedDates ?? [])].filter(date => !source.calendarExcludedDates?.includes(date))).size : null;
       const matches = preview.formSummaries.filter(row => row.employee === employeeName);
       const previous = getPayrollManualInput(employeeName, currentInputs);
       next[employeeName] = { workedDays: source && matches.length === 1 && matches[0].uniqueFormDates === expectedDates ? String(matches[0].uniqueFormDates) : '',

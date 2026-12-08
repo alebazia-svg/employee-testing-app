@@ -24,6 +24,7 @@ export type PayrollAttendanceSourceSummary = {
   /** Explicit owner-confirmed exception, distinct from a QR start. */
   ownerConfirmedDates?: string[];
   calendarConfirmedDates?: string[];
+  calendarExcludedDates?: string[];
 };
 
 export type PayrollAttendanceSnapshotPayload = {

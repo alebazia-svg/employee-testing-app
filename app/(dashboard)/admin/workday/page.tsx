@@ -1,3 +1,4 @@
+import { PAYROLL_DAY_EXCLUSION_SOURCE, parsePayrollDayExclusion } from '@/lib/payroll-calendar-corrections';
 import { TeamCalendarCorrection } from '@/components/admin/TeamCalendarCorrection';
 import { RetailCashHandoverControl } from '@/components/admin/RetailCashHandoverControl';
 import { loadTeamCalendarEvidence } from '@/lib/team-calendar-evidence';
@@ -1518,6 +1519,18 @@ export default async function AdminWorkdayPage(
   const acquiringDiscrepancyCount = acquiringTaskRows.filter((row) => row.task.integerValue === 2).length;
   const acquiringNoPaymentsCount = acquiringTaskRows.filter((row) => row.task.integerValue === 0).length;
   const googleSnapshot = await googleRead;
+  const [payrollPeriod, payrollDayChanges] = selectedDate < today ? await Promise.all([
+    prisma.payrollPeriod.findUnique({
+      where: { periodKey: selectedDate.slice(0, 7) },
+      select: { status: true, runs: { where: { status: 'FINAL' }, select: { id: true }, take: 1 } },
+    }),
+    prisma.adminInboxEvent.findMany({
+      where: { sourceType: PAYROLL_DAY_EXCLUSION_SOURCE, sourceId: { endsWith: ':' + selectedDate } },
+      select: { id: true, sourceId: true, body: true }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
+    }),
+  ]) : [null, []];
+  const closedPayroll = payrollPeriod?.status === 'CLOSED' || Boolean(payrollPeriod?.runs.length);
+  const recentExclusions = new Map(payrollDayChanges.map(row => [row.sourceId, row]));
   const employeeControlRows = employees
     .filter(employee => employee.department === 'retail' || employee.department === 'wholesale' || employee.department === 'procurement')
     .map((employee) => {
@@ -1668,6 +1681,9 @@ export default async function AdminWorkdayPage(
         attendanceStartControl,
         calendarDay,
         factCorrection: evidence?.history[0],
+        payrollDayAction: selectedDate < today && (evidence?.qrAccepted || googleControl.arrival || googleControl.departure
+          || recentExclusions.has(calendarCorrectionSourceId(employee.id, selectedDate))),
+
         schedule,
         vacation,
         effectiveScheduleStatus,
@@ -1899,6 +1915,12 @@ export default async function AdminWorkdayPage(
                             correctionId={row.factCorrection?.id ?? null}
                             active={row.factCorrection?.status === 'working'}
                             canMarkWorking={row.calendarDay.fact.canMarkWorking}
+                            payroll={row.payrollDayAction ? {
+                              id: recentExclusions.get(calendarCorrectionSourceId(row.employee.id, selectedDate))?.id ?? null,
+                              excluded: parsePayrollDayExclusion(recentExclusions.get(calendarCorrectionSourceId(row.employee.id, selectedDate))?.body ?? '') === 'exclude',
+                              closed: closedPayroll,
+                            } : undefined}
+
                           />}
                           attendanceNote={row.attendance ? undefined : !row.plan.app ? `Google: начало ${clockLabel(googleControl.arrival)}, завершение ${clockLabel(googleControl.departure)}. Отметки приложения показаны отдельно.` : undefined}
                           scheduleLabel={row.vacation ? `Отпуск · ${formatDateLabel(row.vacation.dateFrom)} — ${formatDateLabel(row.vacation.dateTo)}` : `${row.plan.label}${row.plan.app ? '' : ' · Google'}`}

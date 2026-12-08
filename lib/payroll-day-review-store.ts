@@ -60,7 +60,11 @@ export async function overlayApprovedDays(
    periodKey, today: getMoscowDateKey(new Date()), dates: [...source.dates, ...approved], corrections, monthOpen: true,
   });
   const app = corrected.attendanceSources?.find(row => row.userId === source.userId);
-  if (app) app.calendarConfirmedDates = dates.filter(date => !source.dates.includes(date) && !approved.includes(date));
+  if (app) {
+   app.calendarConfirmedDates = dates.filter(date => !source.dates.includes(date) && !approved.includes(date));
+   const includedDates = new Set(dates);
+   app.calendarExcludedDates = source.dates.filter(date => !includedDates.has(date));
+  }
   if (source.kind === 'schedule') {
    const summary = corrected.scheduleSummaries.find(row => row.employee === source.sourceEmployee);
    if (summary) summary.scheduleDays = dates.length;

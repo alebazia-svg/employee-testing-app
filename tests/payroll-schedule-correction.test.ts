@@ -42,3 +42,11 @@ test('cancelling a manual confirmation removes only the added date', () => {
     { date: '2026-11-03', status: 'reset' },
   ] }), input.dates);
 });
+
+test('a recorded day can be excluded and restored without changing the source dates', () => {
+  const exclusion = { date: '2026-11-01', status: 'exclude' } as const;
+  const restoration = { date: '2026-11-01', status: 'restore' } as const;
+  assert.deepEqual(applyPayrollScheduleCorrections({ ...input, corrections: [exclusion] }), ['2026-11-02']);
+  assert.deepEqual(applyPayrollScheduleCorrections({ ...input, corrections: [exclusion, restoration] }), input.dates);
+  assert.deepEqual(applyPayrollScheduleCorrections({ ...input, monthOpen: false, corrections: [exclusion] }), input.dates);
+});

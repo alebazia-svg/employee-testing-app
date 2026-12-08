@@ -29,6 +29,8 @@ export async function POST(req: Request) {
       return Response.json({ ok: true }, { headers: noStoreHeaders });
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('CALENDAR_')) {
+        if (error.message === 'CALENDAR_PAYROLL_CLOSED') return Response.json({ error: 'Ведомость уже утверждена. Исправление возможно в отдельной корректировке ведомости.' }, { status: 409, headers: noStoreHeaders });
+        if (error.message === 'CALENDAR_PAYROLL_DAY_NOT_COUNTED') return Response.json({ error: 'Этот день не найден в сохранённых данных для расчёта зарплаты.' }, { status: 422, headers: noStoreHeaders });
         if (error.message === 'CALENDAR_STALE_CORRECTION') return Response.json({ error: 'Этот день уже исправили. Обновите календарь и проверьте запись.' }, { status: 409, headers: noStoreHeaders });
         return Response.json({ error: error.message === 'CALENDAR_EMPLOYEE_NOT_FOUND' ? 'Сотрудник не найден.' : 'Укажите прошедшую или сегодняшнюю дату и причину исправления (до 500 символов).' }, { status: 400, headers: noStoreHeaders });
       }
