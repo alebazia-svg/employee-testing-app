@@ -1,5 +1,6 @@
 import type { PayrollManualInput, FixedPayrollInput, PurchasePayrollInput } from './payroll-calculation-engine';
 import type { PayrollBonusDraft } from './payroll-compensation';
+import { validPayrollDate } from './payroll-day-review';
 import { validateFinboxPeriod } from './payroll-finbox-input';
 
 export type PayrollDraft = {
@@ -53,9 +54,12 @@ export function validatePayrollDraft(value: unknown): PayrollDraft {
   const root = object(value);
   keys(root, ['manual', 'fixed', 'purchase', 'bonuses']);
   const manual = dictionary(root.manual, row => {
-    keys(row, ['workedDays', 'lateCount', 'advance', 'agentCreditCommission', 'comment', 'source']);
+    keys(row, ['workedDays', 'lateCount', 'advance', 'agentCreditCommission', 'comment', 'source', 'excludedWorkday']);
     if (row.source !== undefined && !['manual', 'attendance', 'schedule', 'manualCorrection'].includes(String(row.source))) fail();
+    if (row.excludedWorkday !== undefined && (row.source !== 'manualCorrection'
+      || typeof row.excludedWorkday !== 'string' || !validPayrollDate(row.excludedWorkday))) fail();
     return {
+      ...(typeof row.excludedWorkday === 'string' ? { excludedWorkday: row.excludedWorkday } : {}),
       workedDays: number(row.workedDays, 31), lateCount: number(row.lateCount, 100, true),
       advance: number(row.advance), comment: text(row.comment),
       ...(row.agentCreditCommission !== undefined ? { agentCreditCommission: number(row.agentCreditCommission) } : {}),
@@ -117,7 +121,7 @@ export function payrollDraftComparisonFingerprint(draft: PayrollDraft | null, pe
 
 export function payrollDraftDifferences(local: PayrollDraft, saved: PayrollDraft | null, period = '') {
   const differences: Array<{ employee: string; field: string; local: string; saved: string }> = [];
-  const labels: Record<string, string> = { workedDays: 'Дни', lateCount: 'Опоздания', advance: 'Аванс', agentCreditCommission: 'Финбокс', comment: 'Комментарий', source: 'Источник дней', bonus: 'Доплата', deduction: 'Удержание', amount: 'Премия', reason: 'Основание премии', employeeName: 'Получатель премии' };
+  const labels: Record<string, string> = { workedDays: 'Дни', excludedWorkday: 'Исключённая дата', lateCount: 'Опоздания', advance: 'Аванс', agentCreditCommission: 'Финбокс', comment: 'Комментарий', source: 'Источник дней', bonus: 'Доплата', deduction: 'Удержание', amount: 'Премия', reason: 'Основание премии', employeeName: 'Получатель премии' };
   const display = (value: unknown) => value === undefined || value === '' ? 'Не указано' : String(value);
   function compare(employee: string, a: Record<string, unknown>, b: Record<string, unknown>) {
     for (const field of new Set([...Object.keys(a), ...Object.keys(b)])) {

@@ -81,6 +81,7 @@ export type PayrollManualInput = {
   advance: string;
   agentCreditCommission?: string;
   comment: string;
+  excludedWorkday?: string;
   source?: PayrollDaysSource;
 };
 
