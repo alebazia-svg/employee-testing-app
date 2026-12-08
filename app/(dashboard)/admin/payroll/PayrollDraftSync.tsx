@@ -132,7 +132,7 @@ export function usePayrollDraftSync(enabled: boolean, period: string, payload: P
   }
   return { enabled, ready, saving, dirty, canSave, locked, state, savedNotice, choose, save, restore, reload: () => setRefresh(value => value + 1) };
 }
-export function PayrollDraftStatus({ sync, compact = false, historyOnly = false, layoutReview = false }: { sync: ReturnType<typeof usePayrollDraftSync>; compact?: boolean; historyOnly?: boolean; layoutReview?: boolean }) {
+export function PayrollDraftStatus({ sync, compact = false, historyOnly = false, layoutReview = false, saveLabel }: { sync: ReturnType<typeof usePayrollDraftSync>; compact?: boolean; historyOnly?: boolean; layoutReview?: boolean; saveLabel?: string }) {
   const [history, setHistory] = useState<Array<{ revision: number; savedAt: string; author: string; payload: PayrollDraft }>>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyError, setHistoryError] = useState('');
@@ -169,7 +169,7 @@ export function PayrollDraftStatus({ sync, compact = false, historyOnly = false,
     <div className='flex flex-wrap items-center justify-between gap-2'>
       {!historyOnly && label && <p role={state.phase === 'error' ? 'alert' : 'status'}>{label}</p>}
       <div className='flex flex-wrap gap-2'>
-        {!historyOnly && showSave && <button type='button' className={layoutReview ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50' : 'min-h-11 rounded-lg bg-primary px-3 py-2 font-semibold text-white disabled:opacity-50'} disabled={!sync.canSave} onClick={() => void sync.save()}>{sync.saving ? 'Сохраняю…' : layoutReview ? 'Сохранить ввод' : state.record?.revision === 0 ? 'Подтвердить данные' : 'Сохранить изменения'}</button>}
+        {!historyOnly && showSave && <button type='button' className={layoutReview ? 'min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50' : 'min-h-11 rounded-lg bg-primary px-3 py-2 font-semibold text-white disabled:opacity-50'} disabled={!sync.canSave} onClick={() => void sync.save()}>{sync.saving ? 'Сохраняю…' : saveLabel ?? (layoutReview ? 'Сохранить ввод' : state.record?.revision === 0 ? 'Подтвердить данные' : 'Сохранить изменения')}</button>}
         {!historyOnly && state.phase === 'error' && <button type='button' className='min-h-11 rounded-lg border px-3 py-2 font-semibold' onClick={sync.reload}>Загрузить данные</button>}
         {!historyOnly && state.phase === 'choice' && <>
           <button type='button' className='min-h-11 rounded-lg border px-3 py-2 font-semibold' onClick={() => sync.choose(false)}>{state.record?.payload ? 'Открыть сохранённые' : 'Начать без прежних правок'}</button>

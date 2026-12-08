@@ -1,5 +1,7 @@
 'use client';
 
+import { PayrollWorkdayCorrection } from './PayrollWorkdayCorrection';
+
 import { MUHAMED_DAY_NAME } from '@/lib/payroll-muhamed-day-source';
 import { MUHAMED_NOVEMBER_ADJUSTMENT_LABEL, MUHAMED_SPLIT_FROM, muhamedConfirmedAttendance } from '@/lib/payroll-muhamed-schedule';
 
@@ -3805,17 +3807,18 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
 
   const currentFinalRun = correctingPayroll ? null : actualFinalRun;
   const currentFinalRunId = currentFinalRun?.id;
+  const actualFinalRunId = actualFinalRun?.id;
 
   useEffect(() => {
     let cancelled = false;
     setOneCShadowBaseline(null);
     setOneCShadowBaselineError('');
-    if (!currentFinalRunId) {
+    if (!actualFinalRunId) {
       setIsOneCShadowBaselineLoading(false);
       return () => { cancelled = true; };
     }
     setIsOneCShadowBaselineLoading(true);
-    void fetch(`/api/admin/payroll/runs/${currentFinalRunId}`, { cache: 'no-store' })
+    void fetch(`/api/admin/payroll/runs/${actualFinalRunId}`, { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) throw new Error('Не удалось открыть финальный расчёт для сопоставления.');
         const body = await response.json() as SavedPayrollRunDetail;
@@ -3828,7 +3831,7 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
         if (!cancelled) setIsOneCShadowBaselineLoading(false);
       });
     return () => { cancelled = true; };
-  }, [currentFinalRunId]);
+  }, [actualFinalRunId]);
 
   const oneCShadowCalculation = useMemo(() => {
     if (!isSelectedPayrollPeriodAvailable || (!oneCShadowSource?.sales.payroll && !oneCShadowSource?.sales.rows)) return null;
@@ -6437,6 +6440,11 @@ export default function AdminPayrollPage({ visualPreview = true, liveWorkspace =
           <span>Исправление ведомости №{correction.runNumber}. До сохранения действует прежняя финальная версия.</span>
           <button type='button' disabled={isSavingPayroll || draftSync.saving} className='min-h-11 font-semibold' onClick={() => { setAutomaticDraft(null); setPayrollFinalApproval(null); setSelectedManager(null); setCorrection(null); }}>Вернуться к финальной</button>
         </div>}
+        {correctingPayroll && savedFinalBaseline?.id === correction?.runId && savedFinalBaseline && (
+          <PayrollWorkdayCorrection key={savedFinalBaseline.id} employees={savedFinalBaseline.employeeResults}
+            attendance={isAttendancePreviewPeriodCurrent ? attendancePreview : null} manual={manualPayroll} sync={draftSync}
+            onApply={(name, input) => setManualPayroll(current => ({ ...current, [name]: input }))} />
+        )}
         {workspaceFinalRun && <PayrollFinalOverview periodKey={workspaceFinalRun.period.periodKey} individualAttendanceNote={individualAttendanceNote} employees={workspaceEmployees!} periodPicker={periodPicker} runNumber={workspaceFinalRun.runNumber} savedAt={workspaceFinalRun.createdAt} verifiedThrough={getSavedPayrollVerifiedThrough(workspaceFinalRun.sourceSummary)} onEmployee={name => { setSelectedManagerSource('saved'); setSelectedManager(name); }} onExport={() => void exportSavedPayrollWorkbookData(workspaceFinalRun)} exporting={isSavedRunExporting} comparing={showCurrentComparison} onCompare={() => setShowCurrentComparison(value => !value)} onCorrect={() => void beginPayrollCorrection()} correcting={payrollHistoryActionId === 'correction'} />}
         {workspaceFinalRun && showCurrentComparison && !oneCShadowCalculation && <p role='status' className='rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-600'>Текущие данные для сверки ещё недоступны. Утверждённые суммы выше сохранены и не изменяются. Состояние загрузки можно посмотреть в «Источниках и настройках».</p>}
         {retailPromoCard}
