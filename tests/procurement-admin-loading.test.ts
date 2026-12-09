@@ -27,7 +27,7 @@ test('first page streams verification separately and never starts forecast-only 
   assert.ok(page.includes('<Suspense fallback={null}>'));
   assert.ok(page.includes('adminInitialView(plans,'));
   assert.ok(!page.includes('await AdminProcurementLive'));
-  assert.ok(page.indexOf('getCurrentUser()')<page.indexOf('await readAdminPlans()'));
+  assert.ok(page.indexOf("user.role !== 'ADMIN'")<page.indexOf('readAdminPlans()'));
   const client=readFileSync('app/(dashboard)/admin/procurement/AdminProcurementClient.tsx','utf8');
   assert.ok(client.includes("forecastRequested||tab==='plan'"));
   assert.ok(client.includes('onOpen={()=>setForecastRequested(true)}'));

@@ -85,4 +85,17 @@ test('both calendars reuse one read; changing actual coverage or age disables th
   assert.equal((await readSharedPaymentDisplay([],now))?.checkedAt,admin.checkedAt);
   assert.equal(fullPaymentRefreshDue(now.getTime(),now.getTime()+3*60_000),false);
   assert.equal(fullPaymentRefreshDue(now.getTime(),now.getTime()+COMPLETE_PAYMENT_REFRESH_MS),true);
+
+  fail=false;
+  const cargo={id:'cargo',status:'SUBMITTED',createdAt:now,updatedAt:now,plannedDate:now,plannedAmount:128148,orderRefs:[],supplierPartner:'Карго Юра',paymentPurpose:'DELIVERY',manager:{name:'Buyer'}};
+  await refreshSharedPaymentDisplay([cargo] as unknown as Parameters<typeof refreshSharedPaymentDisplay>[0],new Date(now.getTime()+2000));
+  const checkedAt=(await readSharedPaymentDisplay([cargo],now))?.checkedAt;
+  assert.ok(checkedAt);
+  const approved={...cargo,status:'APPROVED',updatedAt:new Date(now.getTime()+3000)};
+  const callsAfterRefresh=requests;
+  assert.equal((await readSharedPaymentDisplay([approved],now))?.checkedAt,checkedAt,'approval does not invalidate source rows');
+  assert.equal((await readSharedPaymentDisplay([approved,{...approved,id:'another-cargo'}],now))?.checkedAt,checkedAt,'another request for an already covered carrier is covered');
+  assert.equal(await readSharedPaymentDisplay([{...approved,supplierPartner:'Different carrier'}],now),null);
+  assert.equal(await readSharedPaymentDisplay([{...approved,orderRefs:['new-reference']}],now),null);
+  assert.equal(requests,callsAfterRefresh,'display continuity makes no new 1C reads');
 });

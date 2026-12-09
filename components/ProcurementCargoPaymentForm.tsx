@@ -22,6 +22,7 @@ export function ProcurementCargoPaymentForm({managerUserId,preview=false,blocked
   const [fundingSource,setFundingSource]=useState('');
   const [usdtRubles,setUsdtRubles]=useState('');
   const [cnyRubles,setCnyRubles]=useState('');
+  const requestKey=useRef<string>();
   const previousCommentRate=useRef<number|null>(null);
   const fx=method==='CNY'||method==='USDT';
   const total=method==='USDT'?Number(usdtRubles):method==='CNY'?(amount?plannedFxRubles(amount,rate):Number(cnyRubles)):Number(amount);
@@ -35,15 +36,16 @@ export function ProcurementCargoPaymentForm({managerUserId,preview=false,blocked
     if(preview){setError('Проверка интерфейса: отправка отключена.');return;}
     if(blocked||!date||!total||total<=0){workflowEvent('procurement_payment','validation',undefined,undefined,undefined,{operation:'payment_create'});setError('Проверьте дату, сумму и доступность данных.');return;}
     setSaving(true);
+    requestKey.current ??= crypto.randomUUID();
     try{
-      const response=await employeeObservedFetch('/api/procurement/payment-plans',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      const response=await employeeObservedFetch('/api/procurement/payment-intake',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':requestKey.current},body:JSON.stringify({
         ...(managerUserId==null?{}:{managerUserId}),paymentPurpose:'DELIVERY',supplierPartner:PROCUREMENT_CARGO.supplierPartner,orderRefs:[],orderNumbers:[],plannedDate:date,
         plannedAmount:total,paymentMethod:method,currency:fx?method:'RUB',foreignAmount:fx?amount:null,exchangeRate:fx?rate:null,condition:comment,
         fundingSource:null,
       })});
       const body=await workflowJson(response,'procurement_payment',undefined,'payment_create');
       if(!response.ok){setError(body.error||'Не удалось создать заявку.');return;}
-      onCreated([body]);
+      onCreated(body.plans);
     }catch{setError('Не удалось подтвердить отправку. Проверьте календарь перед повторной попыткой.');}
     finally{setSaving(false);}
   }
