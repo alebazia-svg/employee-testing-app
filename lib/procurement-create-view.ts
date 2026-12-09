@@ -14,6 +14,8 @@ export type ProcurementCreateView = {
   activeOrderRefs: string[];
   activeSupplierNames: string[];
   cargoAllowed: boolean;
+  submissionBlocked?: boolean;
+  cargoSubmissionBlocked?: boolean;
   todayKey: string;
   availableUsdt: number | null;
   usdtRateReference?: { rate: number | null; checkedAt: string; sourceLabel: string; conversionAt?: string };

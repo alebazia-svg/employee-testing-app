@@ -28,6 +28,7 @@ type Plan = NonNullable<Parameters<typeof fetchSupplierCurrencyPaymentSnapshot>[
 };
 type PaymentSources = {
   identity: string;
+  coverageIdentity?: string;
   checkedAt: string;
   requests: Awaited<ReturnType<typeof fetchExpenseRequestSnapshot>>;
   payments: Awaited<ReturnType<typeof fetchSupplierCurrencyPaymentSnapshot>>;
@@ -39,24 +40,31 @@ function paymentSourceInputs(allPlans: Plan[], now: Date) {
   const plans = allPlans.filter(plan => ![INTAKE_WAITING, INTAKE_RETURNED].includes(plan.status));
   const to = expenseRequestMoscowDayEnd(now);
   const from = paymentEvidenceFrom(plans, new Date(to.getTime() - 31 * 86400_000));
-  const identity = createHash('sha256').update(JSON.stringify([
-    from.toISOString(), to.toISOString(),
-    [...plans].sort((a,b) => a.id.localeCompare(b.id)).map(plan => [
-      plan.id, plan.updatedAt.toISOString(), plan.orderRefs, plan.supplierPartner, plan.supplierCounterparty,
-      plan.paymentPurpose, manualPaymentLinks(plan.oneCCashEvidence), confirmedHeaderOrderRefs(plan.oneCCashEvidence),
-    ]),
+  const ordered = [...plans].sort((a,b) => a.id.localeCompare(b.id));
+  const lookup = (plan: Plan) => [
+    plan.orderRefs, plan.supplierPartner, plan.supplierCounterparty, plan.paymentPurpose,
+    manualPaymentLinks(plan.oneCCashEvidence), confirmedHeaderOrderRefs(plan.oneCCashEvidence),
+  ];
+  const range = [from.toISOString(), to.toISOString()];
+  const legacyIdentity = createHash('sha256').update(JSON.stringify([
+    ...range, ordered.map(plan => [plan.id, plan.updatedAt.toISOString(), ...lookup(plan)]),
   ])).digest('hex');
-  return { plans, from, to, identity };
+  // The cache stores source rows. Each caller matches them against the current
+  // portal requests. Approval can change a request without changing what 1C was asked for.
+  const scopes = [...new Set(ordered.map(plan => JSON.stringify(lookup(plan))))].sort();
+  const coverageIdentity = createHash('sha256').update(JSON.stringify([...range, scopes])).digest('hex');
+  return { plans, from, to, legacyIdentity, coverageIdentity };
 }
 
 /** For calendars and navigation only. Approval always reads 1C independently. */
 export async function readSharedPaymentDisplay(plans: Plan[], now = new Date()) {
-  const { identity } = paymentSourceInputs(plans, now);
+  const { legacyIdentity, coverageIdentity } = paymentSourceInputs(plans, now);
   const saved = await readBuyerDisplay<PaymentSources>(scope, 'payment-sources');
   const data = saved?.data;
   const age = data ? now.getTime() - Date.parse(data.checkedAt) : NaN;
+  const covered = data?.coverageIdentity ? data.coverageIdentity === coverageIdentity : data?.identity === legacyIdentity;
   if (!data || !Number.isFinite(age) || age < -60_000 || age > DISPLAY_MAX_AGE_MS
-    || data.identity !== identity || data.requests?.complete !== true || data.payments?.complete !== true
+    || !covered || data.requests?.complete !== true || data.payments?.complete !== true
     || data.payments.rubPaymentsSupported !== true || !Array.isArray(data.requests.rows)
     || !Array.isArray(data.payments.payments) || !Array.isArray(data.payments.conversions)) return null;
   return data;
@@ -83,9 +91,9 @@ export async function refreshSharedPaymentDisplay(allPlans: AdminPlans, startedA
   const retained = await retainDisplayConfirmations(allPlans, confirmations, startedAt);
   if (retained.deferred?.size) throw Error('PAYMENT_CONFIRMATIONS_SUPERSEDED');
   // Newly retained links were proved by this same complete read.
-  const publishedIdentity = paymentSourceInputs(retained.plans, startedAt).identity;
+  const published = paymentSourceInputs(retained.plans, startedAt);
   const checkedAt = new Date().toISOString();
-  await writeBuyerDisplay(scope, 'payment-sources', { identity: publishedIdentity, requests, payments, checkedAt }, startedAt.getTime());
+  await writeBuyerDisplay(scope, 'payment-sources', { identity: published.legacyIdentity, coverageIdentity: published.coverageIdentity, requests, payments, checkedAt }, startedAt.getTime());
   const confirmed = await readBuyerDisplay<PaymentSources>(scope, 'payment-sources');
   if (confirmed?.data.checkedAt !== checkedAt) throw Error('PAYMENT_DISPLAY_SAVE_FAILED');
 }

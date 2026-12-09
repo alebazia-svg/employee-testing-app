@@ -7,7 +7,7 @@ type Update = {generation:string;data:Props|null};
 const Updates = createContext<((update:Update)=>void)|null>(null);
 
 /** One stable calendar instance: streamed data never remounts dialogs/search/forms. */
-export function AdminProcurementStream({initial,generation,children}:{initial:Props;generation:string;children:ReactNode}) {
+export function AdminProcurementStream({initial,generation,children,savedForecast}:{initial:Props;generation:string;children:ReactNode;savedForecast?:Props['savedForecast']}) {
   const [result,setResult]=useState<Update|null>(null);
   const current=useRef(generation);
   current.current=generation;
@@ -23,7 +23,7 @@ export function AdminProcurementStream({initial,generation,children}:{initial:Pr
   const settled=result?.generation===generation;
   const data=settled&&result.data?result.data:initial;
   return <Updates.Provider value={publish}>
-    <AdminProcurementClient {...data} refreshState={settled?result.data?.refreshState||'error':'loading'}/>
+    <AdminProcurementClient {...data} savedForecast={savedForecast} refreshState={settled?result.data?.refreshState||'error':'loading'}/>
     {children}
   </Updates.Provider>;
 }

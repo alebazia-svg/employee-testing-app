@@ -31,7 +31,7 @@ test('real PostgreSQL reception, retries, permissions and fresh approval boundar
       export const writeBuyerDisplay=async()=>{globalThis.intakeTest.backgroundIntervals=(globalThis.intakeTest.backgroundIntervals||0)+1;};`,
 
     'procurement-request-context':`export const refreshRequestContexts=async()=>[];export const savedRequestContext=async manager=>globalThis.intakeTest.cached&&manager.id===${buyer.id}?structuredClone(globalThis.intakeTest.context):null;export const freshRequestContext=async manager=>{globalThis.intakeTest.sourceReads=(globalThis.intakeTest.sourceReads||0)+1;if(!globalThis.intakeTest.online||globalThis.intakeTest.basisOffline)throw Error('SOURCE_OFFLINE');return manager.id===${buyer.id}?structuredClone(globalThis.intakeTest.context):{initialOrders:[],supplierBalances:{},checkedAt:new Date().toISOString()}};`,
-    'procurement-plan-revision-server':`export const proposeApprovedRevision=()=>{throw Error("unexpected revision")};export const freshEvidence=async()=>{const s=globalThis.intakeTest;if(!s.online)throw Error('SOURCE_OFFLINE');const plans=await s.db.supplierPaymentPlan.findMany();if(s.race){s.race=false;await s.db.supplierPaymentPlan.update({where:{id:s.raceId},data:{condition:'changed',updatedAt:new Date(Date.now()+1000)}});}return Object.assign(new Map(plans.map(p=>[p.id,{state:s.paid?'PAID_BY_ONE_C':s.partial?'PARTIALLY_ISSUED':'NO_EVIDENCE',issuedAmount:0,paidAmount:0,paidForeignAmount:0,remainingAmount:Number(p.plannedAmount),remainingForeignAmount:null,cashOrders:[],currencyPayments:[],actualExchangeRate:null}])),{versions:new Map(plans.map(p=>[p.id,p.updatedAt.toISOString()]))});};`,
+    'procurement-plan-revision-server':`export const proposeApprovedRevision=()=>{throw Error("unexpected revision")};export const freshEvidence=async()=>{const s=globalThis.intakeTest;if(!s.online)throw Error('SOURCE_OFFLINE');const plans=await s.db.supplierPaymentPlan.findMany();if(s.race){s.race=false;await s.db.supplierPaymentPlan.update({where:{id:s.raceId},data:{condition:'changed',updatedAt:new Date(Date.now()+1000)}});}return Object.assign(new Map(plans.map(p=>[p.id,{state:(s.paid||s.paidPlanId===p.id)?'PAID_BY_ONE_C':s.partial?'PARTIALLY_ISSUED':'NO_EVIDENCE',issuedAmount:0,paidAmount:0,paidForeignAmount:0,remainingAmount:Number(p.plannedAmount),remainingForeignAmount:null,cashOrders:[],currencyPayments:[],actualExchangeRate:null}])),{versions:new Map(plans.map(p=>[p.id,p.updatedAt.toISOString()]))});};`,
     'procurement-planning-submit':"export const planningSubmissionError=async()=>globalThis.intakeTest.online?null:'Нет свежих данных';",
     'procurement-usdt-funding-server':'export const readFundingBalance=async()=>null;export const assertFundingBalance=async()=>{};',
   };
@@ -222,6 +222,32 @@ test('real PostgreSQL reception, retries, permissions and fresh approval boundar
     assert.equal((await commands.readApprovalStatuses(buyer.id)).find((x:any)=>x.id===buyerCancel.id).state,'done');
     assert.equal((await db.supplierPaymentPlan.findUniqueOrThrow({where:{id:ordinary.id}})).status,'CANCELLED');
     assert.equal(await db.supplierPaymentPlanEvent.count({where:{planId:ordinary.id,action:'CANCELLED'}}),1);
+    const cargo={paymentPurpose:'DELIVERY',supplierPartner:'Карго Юра',orderRefs:[],orderNumbers:[],
+      paymentMethod:'CASH',plannedDate:'2099-12-24',plannedAmount:128148};
+    state.actor=other;state.cached=false;state.online=false;
+    assert.equal((await send(cargo,'cargo-key-00000001')).status,409,'carrier access still requires the approved buyer');
+    state.actor=await db.user.update({where:{id:buyer.id},data:{oneCManagerName:'Астемир Тохов'}});
+    assert.equal((await send({...cargo,supplierPartner:'Another carrier'},'cargo-key-00000002')).status,409);
+    response=await send(cargo,'cargo-key-00000001');
+    assert.equal(response.status,201,await response.clone().text());
+    const cargoPlan=(await response.json()).plans[0];
+    assert.equal((await db.supplierPaymentPlan.findUniqueOrThrow({where:{id:cargoPlan.id}})).status,INTAKE_WAITING);
+    assert.equal((await send(cargo,'cargo-key-00000001')).status,200,'cargo retries are idempotent');
+    assert.equal((await send(cargo,'cargo-key-00000003')).status,409,'duplicate carrier payment stays blocked');
+    state.actor=admin;
+    assert.equal((await decide(cargoPlan.id)).status,503,'cargo approval still requires fresh payments');
+    state.online=true;
+    response=await decide(cargoPlan.id);
+    assert.equal(response.status,200,await response.clone().text());
+    assert.equal((await db.supplierPaymentPlan.findUniqueOrThrow({where:{id:cargoPlan.id}})).status,'APPROVED');
+    state.online=false;
+    assert.equal((await send({...cargo,managerUserId:buyer.id},'cargo-key-00000004')).status,409,'unknown prior delivery remains reserved');
+    state.online=true;
+    state.paidPlanId=cargoPlan.id;
+    response=await send({...cargo,managerUserId:buyer.id},'cargo-key-00000004');
+    assert.equal(response.status,201,await response.clone().text());
+    assert.equal((await db.supplierPaymentPlan.findUniqueOrThrow({where:{id:(await response.json()).plans[0].id}})).status,INTAKE_WAITING);
+    delete state.paidPlanId;
     state.actor=null;assert.equal((await send(body('2026-12-17'))).status,401);
   }finally{
     delete (globalThis as any).intakeTest;

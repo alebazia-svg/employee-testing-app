@@ -20,7 +20,7 @@ import {cnyCommentDraftPatch,cnyRateFromComment} from '@/lib/procurement-planned
 import {singlePaymentRequest,paymentOrderExcess} from '@/lib/procurement-single-payment';
 import {supplierAdvanceChoices,isAdvanceChoice,isSupplierChoice,SUPPLIER_ADVANCE_LABEL} from '@/lib/procurement-supplier-advance';
 
-type Props=ComponentProps<typeof ProcurementPaymentBatchForm> & {managerUserId?: number;sourceCheckedAt?:string;draftStorageKey?:string};
+type Props=ComponentProps<typeof ProcurementPaymentBatchForm> & {managerUserId?: number;sourceCheckedAt?:string;draftStorageKey?:string;cargoSubmissionBlocked?:boolean};
 type Order=Props['orders'][number];
 type Basis='ORDER'|'DEBT'|'ADVANCE';
 const choiceBasis=(ref?:string):Basis=>ref&&isAdvanceChoice(ref)?'ADVANCE':ref?.startsWith('debt:')?'DEBT':'ORDER';
@@ -29,7 +29,7 @@ const orderDate=(value:string)=>/^\d{4}-\d{2}-\d{2}/.test(value)?value.slice(0,1
 const empty=()=>({plannedAmount:'',paymentMethod:'CASH',foreignAmount:'',exchangeRate:'',fundingSource:'',condition:''});
 const input='mt-1.5 w-full rounded-xl border border-[var(--portal-border)] bg-white px-3 py-2.5 text-sm font-semibold';
 
-export function ProcurementPaymentForm({managerUserId,sourceCheckedAt='',draftStorageKey,orders:sourceOrders,supplierBalances,initialSelectedRefs,onCreated,onCancel,onDraftStateChange,usdtRateReference,cnyRateReference,basisPreview=false,submissionBlocked=false,supplierDebtError=false,todayKey='',activeOrderRefs=[],activeSupplierNames=[],cargoAllowed=false,availableUsdt=null}:Props){
+export function ProcurementPaymentForm({managerUserId,sourceCheckedAt='',draftStorageKey,orders:sourceOrders,supplierBalances,initialSelectedRefs,onCreated,onCancel,onDraftStateChange,usdtRateReference,cnyRateReference,basisPreview=false,submissionBlocked=false,supplierDebtError=false,todayKey='',cargoSubmissionBlocked=submissionBlocked,activeOrderRefs=[],activeSupplierNames=[],cargoAllowed=false,availableUsdt=null}:Props){
   const inspection = useEmployeePreview();
   const requestKey=useRef('');
   const [restored,setRestored]=useState(false);
@@ -50,7 +50,7 @@ export function ProcurementPaymentForm({managerUserId,sourceCheckedAt='',draftSt
   const [basis,setBasis]=useState<Basis>(choiceBasis(first?.ref));
   const [choosing,setChoosing]=useState(!first);
   const [query,setQuery]=useState(''),[open,setOpen]=useState(false),[earlier,setEarlier]=useState(false);
-  const [category,setCategory]=useState<'GOODS'|'DELIVERY'>('GOODS');
+  const [category,setCategory]=useState<'GOODS'|'DELIVERY'>(cargoAllowed&&submissionBlocked&&!cargoSubmissionBlocked?'DELIVERY':'GOODS');
   const [pendingCategory,setPendingCategory]=useState<'GOODS'|'DELIVERY'|null>(null),[pendingOrder,setPendingOrder]=useState<Order|null>(null);
   const [cargoKey,setCargoKey]=useState(0),[cargoDraft,setCargoDraft]=useState({hasDraft:false,saving:false});
   const [saving,setSaving]=useState(false),[message,setMessage]=useState('');
@@ -179,7 +179,7 @@ export function ProcurementPaymentForm({managerUserId,sourceCheckedAt='',draftSt
         <button disabled={saving||!first||!date||!validAmount||selectionInvalid||submissionBlocked} className="admin-material-primary rounded-xl px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40">{saving?'Отправка…':'Отправить заявку'}</button>
       </div>
     </form></div>
-    {cargoAllowed?<div hidden={category!=='DELIVERY'}><ProcurementCargoPaymentForm managerUserId={managerUserId} key={cargoKey} preview={basisPreview} blocked={submissionBlocked} onCancel={onCancel} onCreated={onCreated} onDraftStateChange={setCargoDraft} cnyRateReference={cnyRateReference} usdtRateReference={usdtRateReference} availableUsdt={availableUsdt}/></div>:null}
+    {cargoAllowed?<div hidden={category!=='DELIVERY'}><ProcurementCargoPaymentForm managerUserId={managerUserId} key={cargoKey} preview={basisPreview} blocked={cargoSubmissionBlocked} onCancel={onCancel} onCreated={onCreated} onDraftStateChange={setCargoDraft} cnyRateReference={cnyRateReference} usdtRateReference={usdtRateReference} availableUsdt={availableUsdt}/></div>:null}
     <ProcurementDiscardDraftDialog open={pendingCategory!==null||pendingOrder!==null} editing={false} onKeep={()=>{setPendingCategory(null);setPendingOrder(null)}} onDiscard={()=>{
       if(pendingOrder){applyChoice(pendingOrder);setPendingOrder(null);return;}
       setRefs([]);setDraft(empty());setDate('');setChoosing(true);setOpen(false);setQuery('');setMessage('');setCargoDraft({hasDraft:false,saving:false});setCargoKey(k=>k+1);

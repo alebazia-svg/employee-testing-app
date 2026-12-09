@@ -447,8 +447,9 @@ export default function ProcurementPaymentCalendarClient({
   // Stored requests can be opened/edited while the catalogue refreshes. The
   // mutation endpoint rechecks ownership, version, basis, payment and overlap.
   const editingBlocked = mappingBlocked || plansSourceError;
+  const cargoReady = cargoAllowed && !editingBlocked;
   function openNew(supplier = "", selectedRefs?: string[]) {
-    if (planningBlocked && !preview) return;
+    if (planningBlocked && !cargoReady && !preview) return;
     setPaymentCreated(false);
     paymentFormOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const refs = selectedRefs || workingCatalogue.working.filter(order => !existingPlanForOrder(order))
@@ -692,7 +693,7 @@ export default function ProcurementPaymentCalendarClient({
           </h1>
         </div>
         <div className="flex flex-col gap-2 sm:items-end xl:flex-row-reverse xl:items-center xl:gap-3">
-          {!planningBlocked || preview ? (
+          {!planningBlocked || cargoReady || preview ? (
             <button
               aria-label='Добавить оплату' title='Добавить оплату'
               aria-hidden={paymentView !== 'current' || undefined}
@@ -1153,6 +1154,7 @@ export default function ProcurementPaymentCalendarClient({
             sourceCheckedAt={planningDisplayAt||checkedAt}
             availableUsdt={freeUsdt}
             cargoAllowed={cargoAllowed}
+            cargoSubmissionBlocked={!cargoReady}
             basisPreview={basisPreview || Boolean(readOnlyPreview)}
             submissionBlocked={planningBlocked}
             supplierDebtError={supplierDebtError && !planningDisplayAvailable}

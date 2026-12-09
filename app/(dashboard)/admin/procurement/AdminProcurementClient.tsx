@@ -60,7 +60,7 @@ import { useRouter } from "next/navigation";
 import { calculateCashPreparation, paymentPlanLeadTime } from "@/lib/procurement-payment-control";
 import {fundingSourceLabel} from '@/lib/procurement-usdt-funding';
 import { ProcurementDataRefresh } from "@/components/ProcurementDataRefresh";
-import type { ProcurementForecastHistoryView } from "@/lib/procurement-forecast-history";
+import type { ProcurementForecastHistoryView, SavedProcurementForecast } from "@/lib/procurement-forecast-history";
 import type { ProcurementDebtAllocation } from "@/lib/procurement-debt-allocation";
 import type { ProcurementCashPreparation } from "@/lib/procurement-cash-preparation";
 import type { ProcurementFinancialAssistant } from "@/lib/procurement-financial-assistant";
@@ -197,7 +197,7 @@ const nextDayKey = (value: string) => {
 };
 
 export default function AdminProcurementClient({
-  initialPlans, forecastInput, refreshState = 'ready',
+  initialPlans, forecastInput, savedForecast, refreshState = 'ready',
   revisionReview, revisionCount = 0, paymentLinks, paymentCardActions, paymentHistoryActions,
   sourceCheckedAt,
   sourceWarnings,
@@ -224,6 +224,7 @@ export default function AdminProcurementClient({
   initialPlans: Plan[];
   refreshState?: 'loading' | 'ready' | 'error';
   forecastInput?: AdminForecastInput;
+  savedForecast?: SavedProcurementForecast | null;
   revisionReview?: ReactNode; revisionCount?: number; paymentLinks?: ReactNode; paymentCardActions?: Record<string, ReactNode>; paymentHistoryActions?: Record<string, ReactNode>;
   sourceCheckedAt: string;
   sourceWarnings: string[];
@@ -349,7 +350,7 @@ export default function AdminProcurementClient({
     ? new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "Europe/Moscow" }).format(parsedRateDate)
     : "";
   const groupedPlans = useMemo(() => {
-    const ordered = [...calendarPlans].sort(
+    const ordered = [...calendarPlans, ...unknownPayments].sort(
       (a, b) =>
         (paymentPreparationDate(a)||'9999-12-31').localeCompare(paymentPreparationDate(b)||'9999-12-31'),
     );
@@ -359,7 +360,7 @@ export default function AdminProcurementClient({
       groups.set(key, [...(groups.get(key) || []), plan]);
     });
     return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [calendarPlans]);
+  }, [calendarPlans, unknownPayments]);
   const preparation = calculateCashPreparation(
     (paymentTotalsUnavailable ? [] : active).map((plan) => {
       const plannedRub = Number(plan.plannedAmount);
@@ -605,6 +606,15 @@ export default function AdminProcurementClient({
       {tab === 'plan' && visualPreview?.fundingPlan}
       {tab === 'plan' && !visualPreview?.fundingPlan && (forecast.funding
         ? <ProcurementFundingPlan data={forecast.funding} stale={forecast.fundingStatus==='stale'} refreshing={forecast.fundingStatus==='refreshing'}/>
+        : savedForecast
+        ? <section className="rounded-xl border border-stone-200 bg-white p-4 text-sm" aria-label="Сохранённый прогноз">
+            <p role="status">Данные прогноза на {new Date(savedForecast.checkedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК</p>
+            <dl className="mt-3 grid gap-2 sm:grid-cols-3">
+              <div><dt>Остатки</dt><dd className="font-semibold">{rub.format(savedForecast.liquidityMinor / 100)}</dd></div>
+              <div><dt>Зарплата</dt><dd className="font-semibold">{savedForecast.salaryMinor === null ? 'Нет данных' : rub.format(savedForecast.salaryMinor / 100)}</dd></div>
+              <div><dt>Оценка аренды</dt><dd className="font-semibold">{rub.format(savedForecast.rentMinor / 100)}</dd></div>
+            </dl>
+          </section>
         : <div role="status" className="rounded-xl border border-stone-200 bg-white p-4 text-sm text-stone-600">
             {forecast.error || refreshState==='error' ? 'Не удалось обновить расчёт. Повторим автоматически.' : 'Подбираем источники денег по остаткам и заявкам…'}
           </div>)}
@@ -660,9 +670,26 @@ export default function AdminProcurementClient({
         </div>
 <ProcurementPreparationList openItemId={entryPlanId} dailyRateCurrencies={undefined} preparation={dailyPreparation} preparationHistory={preparationHistory} sharedPreparationCheckedAt={showSavedPayments && !visualPreview?.fundingPlan ? sourceCheckedAt : undefined} key="approved" dirty={rescheduleState.dirty} busy={rescheduleState.busy||documentBusy} searchQuery={searchQuery} items={groupedPlans.flatMap(([,rows])=>rows).map(plan=>{
  const day=paymentPreparationDate(plan), sortDay=day||'9999-12-31';
+ if (plan.evidence.verification === 'unavailable') {
+   return {id:plan.id,name:plan.supplierPartner,amount:amountLabel(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',
+     basis:orderLabel(plan),method:methodLabel(plan),search:plan.orderNumbers.join(' '),
+     priority:'later' as const,group:'Ожидают сверки',warning:'Согласовано · сверка оплаты обновляется'};
+ }
  const remainder = paymentListRemainder(plan);
  return {id:plan.id,name:plan.supplierPartner,amount:remainder?.replace(/^Доплатить /,'')||amountLabel(plan),amountCaption:remainder?'Доплатить':undefined,amountSecondary:amountBudgetLabel(plan, Boolean(remainder)),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',basis:orderLabel(plan),method:methodLabel(plan),priority:!stage(plan)&&sortDay<todayKey?'overdue' as const:day===todayKey?'today' as const:'later' as const,search:plan.orderNumbers.join(' '),group:stage(plan)?'Оплаты по QR':!day?'Дата уточняется':day<todayKey?'Просрочено':day===todayKey?'Сегодня':day===nextDayKey(todayKey)?'Завтра':'Далее',warning:approvalLabel(plan)|| (plan.evidence.paymentAmountNeedsConfirmation?'Проверьте найденную оплату':plan.evidence.state==='MISMATCH'?'Расхождение с 1С':stage(plan)||paymentScheduleLabel(plan)||(['PARTIALLY_ISSUED','PARTIALLY_PAID_BY_ONE_C'].includes(plan.evidence.state)?'Частично оплачено':plan.evidence.state==='NO_EVIDENCE'&&plan.evidence.verification==='current'&&refreshState==='ready'&&day&&day>=todayKey&&!plan.evidence.collection?'Деньги будут готовы':undefined))};
  })} empty={disputedPayments.length ? "Проверьте расходники ниже, прежде чем планировать оплату." : unknownPayments.length ? "Показаны сохранённые заявки. Сверка оплат не обновилась." : "Оплат в ожидании нет."} renderDetail={id=>{
+          const unverified = unknownPayments.find(p => p.id === id);
+          if (unverified) return <article className="procurement-detail procurement-approved-detail">
+            <div className="sm:col-span-4">
+              <p className="font-black text-slate-950">{unverified.supplierPartner}</p>
+              <p role="status" className="text-sm text-amber-900">Согласовано · сверка оплаты обновляется</p>
+            </div>
+            <div><p className="text-xs font-bold text-slate-500">Сумма заявки</p><p className="font-extrabold">{amountLabel(unverified)}</p></div>
+            <div><p className="text-xs font-bold text-slate-500">Подготовить к</p><p className="font-extrabold">{paymentPreparationDate(unverified)?date(paymentPreparationDate(unverified)!):'Дата уточняется'}</p></div>
+            <div><p className="text-xs font-bold text-slate-500">Способ</p><p className="font-extrabold">{methodLabel(unverified)}</p></div>
+            <div className="procurement-comment-section"><ProcurementAdminComment value={planComment(unverified)} /></div>
+            <div className="sm:col-span-4"><ProcurementChangeHistory events={unverified.events} /></div>
+          </article>;
           const plan=calendarPlans.find(p=>p.id===id)!;
           const deferred=activePaymentDeferral(plan);
           const deadline = paymentPreparationDate(plan)||'9999-12-31';

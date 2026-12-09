@@ -29,6 +29,7 @@ export async function GET(req: Request) {
   const manager = creator.manager;
   const managerName = manager.oneCManagerName?.trim() || manager.name;
   const todayKey = expenseRequestMoscowCalendarDate(new Date());
+  const cargoAllowed = cargoManagerAllowed(managerName);
   if(new URL(req.url).searchParams.get('references')==='1'){
     const plans=await readAdminPlans();
     const own=plans.filter(p=>p.managerUserId===manager.id);
@@ -36,11 +37,11 @@ export async function GET(req: Request) {
     return reply({...(usdtRateReference?.rate?{usdtRateReference}:{}),...(cnyRateReference?.rate?{cnyRateReference}:{})});
   }
   try {
-    const [plans, context] = await Promise.all([readAdminPlans(), savedRequestContext(manager).then(saved=>saved??freshRequestContext(manager))]);
+    const [plans, context] = await Promise.all([readAdminPlans(), savedRequestContext(manager).then(saved=>saved || (cargoAllowed ? null : freshRequestContext(manager)))]);
     const own=plans.filter(plan=>plan.managerUserId===manager.id);
-    const choices=creationOrderChoices(context.initialOrders,own.map(plan=>({...plan,plannedAmount:Number(plan.plannedAmount),evidence:savedPaymentEvidence(plan)?.evidence??{state:'SOURCE_UNAVAILABLE',issuedAmount:0,paidAmount:0}})),todayKey);
-    return reply({...choices,manager:{id:manager.id,name:manager.name},todayKey,cargoAllowed:cargoManagerAllowed(managerName),
-      supplierBalances:context.supplierBalances,availableUsdt:null,sourceCheckedAt:context.checkedAt,draftStorageKey:`procurement:${actor.id}:${manager.id}`});
+    const choices=creationOrderChoices(context?.initialOrders ?? [],own.map(plan=>({...plan,plannedAmount:Number(plan.plannedAmount),evidence:savedPaymentEvidence(plan)?.evidence??{state:'SOURCE_UNAVAILABLE',issuedAmount:0,paidAmount:0}})),todayKey);
+    return reply({...choices,manager:{id:manager.id,name:manager.name},todayKey,cargoAllowed,submissionBlocked:!context,cargoSubmissionBlocked:!cargoAllowed,
+      supplierBalances:context?.supplierBalances ?? {},availableUsdt:null,sourceCheckedAt:context?.checkedAt,draftStorageKey:`procurement:${actor.id}:${manager.id}`});
   } catch {
     return reply({error:'Не удалось получить список поставщиков. Сохранённого списка для этого закупщика ещё нет.'},503);
   }
