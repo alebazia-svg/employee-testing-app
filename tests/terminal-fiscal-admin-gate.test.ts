@@ -416,3 +416,16 @@ test('a retail cash handover shift never changes the recipient or shared notific
     assert.deepEqual(fallback.users.map(u => u.id).sort(), [3,5]);
   }
 });
+
+test('ambiguous terminal payment updates the administrator alert without requesting another receipt', async () => {
+  const f = fixture();
+  await stageFiscalAdminReview(f.db, f.record);
+  const review = {...f.record, reasonCode: 'ONE_C_CHECK_REUSED' as const};
+  await stageFiscalAdminReview(f.db, review);
+  await stageFiscalAdminReview(f.db, review);
+  assert.equal(f.reviews[0].status, 'admin_review');
+  assert.equal(f.events.length, 1);
+  assert.equal(f.events[0].title, 'Уточнить оплату по чеку');
+  assert.match(f.events[0].body, /Повторно пробивать чек до проверки не нужно/);
+  assert.equal(f.notifications.length, 0);
+});

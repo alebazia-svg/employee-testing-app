@@ -7,7 +7,7 @@ export type DailyFiscalEvidence = {
   records: MatchingAuditRecord[]; complete: {bank:boolean;oneC:boolean;ofd:boolean};
 };
 export type DailyFiscalRow = {key:string;name:string;bankKopecks:number;oneCKopecks:number;ofdKopecks:number;bankDifferenceKopecks:number;fiscalDifferenceKopecks:number};
-export function buildDailyFiscalReport(input:{from:Date;to:Date;parts:DailyFiscalEvidence[]}) {
+export function buildDailyFiscalReport(input:{from:Date;to:Date;parts:DailyFiscalEvidence[];allowSettledAmountCoverage?:boolean | ReadonlySet<string>}) {
   const inside=(at:string)=>Date.parse(at)>=input.from.getTime()&&Date.parse(at)<input.to.getTime();
   const complete={bank:input.parts.length>0&&input.parts.every(p=>p.complete.bank),oneC:input.parts.length>0&&input.parts.every(p=>p.complete.oneC),ofd:input.parts.length>0&&input.parts.every(p=>p.complete.ofd)};
   const sourceComplete={...complete};
@@ -31,12 +31,17 @@ export function buildDailyFiscalReport(input:{from:Date;to:Date;parts:DailyFisca
   // while its fiscal receipt is unresolved. This is not financial confirmation.
   const matchedAcquiring=new Set([...records.values()].filter(r=>r.oneCCheckKey
     && checkUses.get(r.oneCCheckKey)===1 && r.reasonCode!=='ONE_C_CHECK_REUSED').map(r=>r.oneCCheckKey));
+  for (const transaction of transactions) {
+    if (transaction.status === 'covered' && transaction.settledAmountCoverage) {
+      for (const cell of transaction.oneC) matchedAcquiring.add(cell.key);
+    }
+  }
   for(const b of banks.values()){
     const record=records.get(bankOperationKey(b));const c=record?.status==='confirmed'&&record.oneCCheckKey?checks.get(record.oneCCheckKey):undefined;
     const value=(b.type==='Credit'?-1:1)*b.amountKopecks;
     if(b.type==='Other'){complete.bank=false;continue;}
     const covered=transactions.find(t=>t.status==='covered'&&t.bank.some(v=>v.key===bankOperationKey(b)));
-    const coveredCashiers=covered?.oneC.flatMap(v=>checks.get(v.key)?.cashier.ref?[checks.get(v.key)!.cashier]:[])??[];
+    const coveredCashiers=covered?.settledAmountCoverage ? [] : covered?.oneC.flatMap(v=>checks.get(v.key)?.cashier.ref?[checks.get(v.key)!.cashier]:[])??[];
     const groupCashier=coveredCashiers.length&&new Set(coveredCashiers.map(v=>v.ref)).size===1?coveredCashiers[0]:undefined;
     const owner=row(c?.cashier??groupCashier); owner.bankKopecks+=value;
     movements.push({key:bankOperationKey(b),managerKey:owner.key,source:'bank',at:b.transactionDate,amountKopecks:value,reference:b.type==='Credit'?'Возврат по терминалу':'Оплата по терминалу'});
@@ -75,3 +80,18 @@ export function buildDailyFiscalReport(input:{from:Date;to:Date;parts:DailyFisca
     status:!complete.bank||!complete.oneC||!complete.ofd?'incomplete':total.bankDifferenceKopecks||total.fiscalDifferenceKopecks?'difference':unresolved||result.some(r=>r.bankDifferenceKopecks!==0||r.fiscalDifferenceKopecks!==0)?'review':'balanced'};
 }
 export type DailyFiscalReport=ReturnType<typeof buildDailyFiscalReport>;
+
+export function excludeDocumentsForEarlierPayments(report: DailyFiscalReport) {
+  const included = new Set(report.movements.filter(movement => movement.source === 'oneC').map(movement => movement.key));
+  const excluded = new Map(report.transactions.filter(row => row.originalPaymentDay)
+    .flatMap(row => row.oneC.filter(cell => !included.has(cell.key)).map(cell => [cell.key, cell.amountKopecks])));
+  if (!excluded.size || excluded.size > report.unlinkedAcquiringCount) return;
+  report.unlinkedAcquiringCount -= excluded.size;
+  report.unlinkedAcquiringKopecks -= [...excluded.values()].reduce((sum, value) => sum + value, 0);
+  if (report.unlinkedAcquiringCount || !report.nativeFiscalComplete) return;
+  report.complete.oneC = true;
+  if (!Object.values(report.complete).every(Boolean)) return;
+  report.status = report.total.bankDifferenceKopecks || report.total.fiscalDifferenceKopecks ? 'difference'
+    : report.unresolved || report.rows.some(row => row.bankDifferenceKopecks || row.fiscalDifferenceKopecks) ? 'review'
+      : 'balanced';
+}

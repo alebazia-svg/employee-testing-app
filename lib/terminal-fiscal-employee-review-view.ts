@@ -31,6 +31,7 @@ const moscowDateTimeFormatter = new Intl.DateTimeFormat('ru-RU', {
 export function terminalFiscalAdminReviewView(input: {
   status: string;
   archivedUnresolved?: boolean;
+  settledAmountCovered?: boolean;
   bankOperationAt: string | Date;
   amountKopecks: number;
   match?: {
@@ -52,7 +53,7 @@ export function terminalFiscalAdminReviewView(input: {
     };
   }
   if (input.status === 'resolved' || input.match?.status === 'confirmed') {
-    if(input.match?.reasonCode==='MATCH_AMOUNT_COVERED')return {tone:'resolved' as const,statusLabel:'Проверка завершена',title:'Сумма покрыта чеками',operationMeta,message:'Сумма оплаты покрыта подтверждёнными чеками 1С и ОФД. Действий от сотрудника не требуется.',discussionMessage:'Проверка завершена. История сообщений сохранена.'};
+    if(input.settledAmountCovered||input.match?.reasonCode==='MATCH_AMOUNT_COVERED')return {tone:'resolved' as const,statusLabel:'Проверка завершена',title:'Сумма покрыта чеками',operationMeta,message:'Сумма оплаты покрыта подтверждёнными чеками 1С и ОФД. Действий от сотрудника не требуется.',discussionMessage:'Проверка завершена. История сообщений сохранена.'};
     const check = input.match?.oneCSourceRef ? ` ${input.match.oneCSourceRef}` : '';
     const awaitingSourceRetry = input.match?.reasonCode?.startsWith('SOURCE_') === true && Boolean(input.match.oneCSourceRef);
     if (awaitingSourceRetry) {

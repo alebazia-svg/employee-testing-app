@@ -3,7 +3,7 @@ import type { OneCCheck } from './terminal-fiscal-matching';
 
 export const ACQUIRING_RECEIPT_NOT_FOUND = 'ACQUIRING_RECEIPT_NOT_FOUND';
 
-export function acquiringReceiptDocumentNumber(check?: OneCCheck) {
+export function acquiringReceiptDocumentNumber(check?: Pick<OneCCheck, 'documentNumber' | 'sourceRef'>) {
   const number = check?.documentNumber ?? /Эквайринговая операция\s+([\p{L}\d-]+)/u.exec(check?.sourceRef ?? '')?.[1];
   return number && /^[\p{L}\d-]{1,40}$/u.test(number) ? number : null;
 }

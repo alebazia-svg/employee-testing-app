@@ -23,7 +23,7 @@ export function TerminalFiscalDailyReport({report}:{report:DailyFiscalReport & {
    {report.configurationComplete===false&&<p>Для части рабочих мест нет однозначной привязки терминала и ККМ.</p>}
    {report.updatedAt&&<p>Обновлено {time(report.updatedAt)} МСК</p>}
    {report.status==='incomplete'&&<p>{sourcesComplete?'* Источники получены. Полнота итогов пока не подтверждена; проверьте несопоставленные документы.':'* Получена только часть данных. Разница пока не рассчитывается.'}</p>}
-   {report.unlinkedAcquiringCount>0&&<p>Эквайринговые документы без однозначной связи: {report.unlinkedAcquiringCount} · {money(report.unlinkedAcquiringKopecks)}. Не добавлены повторно к чекам 1С.</p>}
+   {report.unlinkedAcquiringCount>0&&<p>{report.transactions.some(row=>row.originalPaymentDay)?'Эквайринговые документы вне итога за этот день':'Эквайринговые документы без однозначной связи'}: {report.unlinkedAcquiringCount} · {money(report.unlinkedAcquiringKopecks)}. Не добавлены повторно к чекам 1С.</p>}
    {report.unresolved>0&&<p>Оплат без однозначного сопоставления: {report.unresolved}. Равенство итогов их не закрывает.</p>}
    {report.lateLinkedKopecks!==0&&<p>Оплаты с документом другого дня: {money(report.lateLinkedKopecks)}. В таблице каждый источник показан по дате своей операции.</p>}
    {report.transactions.some(t=>t.managerAttribution?.state==='conflict'||t.managerAttribution?.state==='unknown')&&<p className='font-medium text-amber-800'>Проверьте ответственного в составе продаж: есть расхождение с 1С или неоднозначное назначение по смене. Это отдельный вопрос от сверки сумм.</p>}
