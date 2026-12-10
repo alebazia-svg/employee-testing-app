@@ -1,4 +1,4 @@
-import { ACQUIRING_RECEIPT_NOT_FOUND } from './terminal-acquiring-receipt-review';
+import { ACQUIRING_RECEIPT_NOT_FOUND, acquiringReceiptDocumentNumber } from './terminal-acquiring-receipt-review';
 import { fiscalWorkstationLabel } from './retail-workstation-responsibility';
 import { portalPersonName } from '@/lib/portal-person';
 import 'server-only';
@@ -12,7 +12,7 @@ import {technicalHash, aqsiTerminalIdForPortalKey} from './terminal-fiscal-sourc
 import {isFiscalChainReason} from './terminal-fiscal-chain-review';
 import type {FiscalChainEvidence} from './terminal-fiscal-chain-review';
 import {TERMINAL_FISCAL_ADMIN_FIRST, fiscalProposedRecipients} from './terminal-fiscal-admin-gate';
-import {TERMINAL_FISCAL_OWNER_ARCHIVED_UNRESOLVED} from './terminal-fiscal-day-closure';
+import {TERMINAL_FISCAL_OWNER_ARCHIVED_UNRESOLVED, TERMINAL_FISCAL_SETTLED_AMOUNT_COVERED} from './terminal-fiscal-day-closure';
 import {terminalFiscalAdminReviewView} from './terminal-fiscal-employee-review-view';
 export async function loadFiscalReviewData(id:string,currentUserId:number) {
   const review = await prisma.terminalFiscalEmployeeReview.findUnique({
@@ -35,6 +35,7 @@ export async function loadFiscalReviewData(id:string,currentUserId:number) {
   const view = terminalFiscalAdminReviewView({
     status: review.status,
     archivedUnresolved: review.reasonCode === TERMINAL_FISCAL_OWNER_ARCHIVED_UNRESOLVED,
+    settledAmountCovered: review.reasonCode === TERMINAL_FISCAL_SETTLED_AMOUNT_COVERED,
     bankOperationAt: review.bankOperationAt,
     amountKopecks: review.amountKopecks,
     match,
@@ -108,6 +109,8 @@ export async function loadFiscalReviewData(id:string,currentUserId:number) {
     canArchiveUnresolved:pendingAdmin,
     canTest:pendingAdmin&&!match?.oneCSourceRef,
     hasOneCCheck:Boolean(match?.oneCSourceRef),
+    acquiringDocumentNumber: review.reasonCode === ACQUIRING_RECEIPT_NOT_FOUND && match?.oneCSourceRef
+      ? acquiringReceiptDocumentNumber({sourceRef:match.oneCSourceRef}) : null,
     reasonCode:review.reasonCode===ACQUIRING_RECEIPT_NOT_FOUND&&match?.reasonCode==='OFD_RECEIPT_NOT_FOUND'?ACQUIRING_RECEIPT_NOT_FOUND:match?.reasonCode??review.reasonCode,
     sources:{bank:match?.tbankComplete??null,oneC:match?.oneCComplete??null,ofd:match?.ofdComplete??null},
     checkedAt:review.lastCheckedAt.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),

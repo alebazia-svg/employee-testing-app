@@ -3,6 +3,8 @@ import test from 'node:test';
 import type { PrismaClient } from '@prisma/client';
 import {
   TERMINAL_FISCAL_DAY_SETTLEMENT_RESOLVED,
+  TERMINAL_FISCAL_SETTLED_AMOUNT_COVERED,
+  canUseSettledAmountCoverage,
   resolveTerminalFiscalReviewsForDay,
   terminalFiscalDayClosureDecision,
   terminalFiscalReviewHasFinalResolution,
@@ -98,4 +100,67 @@ test('day resolution closes active reviews and cancels only pending deliveries',
   assert.equal(reviews[2].status, 'admin_review');
   assert.equal(notifications[0].status, 'cancelled');
   assert.equal(notifications[1].status, 'sent');
+});
+
+test('settled amount coverage needs a closed day, complete sources and matching statement', () => {
+  const clean = {
+    closedDay: true,
+    configurationComplete: true,
+    sourcesComplete: true,
+    fiscalReceiptsComplete: true,
+    terminalKopecks: 1_580_000,
+    ofdKopecks: 1_580_000,
+    settlement: settlement(),
+  };
+  assert.equal(canUseSettledAmountCoverage(clean), true);
+  assert.equal(canUseSettledAmountCoverage({...clean, closedDay: false}), false);
+  assert.equal(canUseSettledAmountCoverage({...clean, sourcesComplete: false}), false);
+  assert.equal(canUseSettledAmountCoverage({...clean, fiscalReceiptsComplete: false}), false);
+  assert.equal(canUseSettledAmountCoverage({...clean, terminalKopecks: 1_579_999}), false);
+  assert.equal(canUseSettledAmountCoverage({...clean, settlement: {...clean.settlement, complete: false}}), false);
+});
+
+test('settled coverage closes only the verified payment group and checks for older unresolved reviews again', async () => {
+  const from = new Date('2026-12-08T21:00:00Z');
+  const to = new Date('2026-12-09T21:00:00Z');
+  const resolvedAt = new Date('2026-12-10T09:00:00Z');
+  let olderAmount = 200000;
+  const reviews = [
+    {id: 'first', matchingHash: '733', status: 'admin_review', reasonCode: 'ONE_C_CHECK_REUSED'},
+    {id: 'second', matchingHash: '734', status: 'admin_review', reasonCode: 'ONE_C_CHECK_REUSED'},
+    {id: 'unrelated', matchingHash: '1500', status: 'open', reasonCode: 'ONE_C_CANDIDATE_NOT_FOUND'},
+    {id: 'hard-conflict', matchingHash: '735', status: 'open', reasonCode: 'OFD_RECEIPT_NOT_FOUND'},
+  ];
+  const pending = new Set(reviews.map(review => review.id));
+  const db = {
+    terminalFiscalEmployeeReview: {
+      findFirst: async ({where}: any) => {
+        assert.equal(where.AND[1].OR[0].mapping.terminalKey, '11085322');
+        return where.amountKopecks.in.includes(olderAmount) ? {id: 'older'} : null;
+      },
+      findMany: async ({where}: any) => reviews.filter(review =>
+        where.matchingHash.in.includes(review.matchingHash) && where.status.in.includes(review.status)
+        && where.reasonCode.in.includes(review.reasonCode)),
+      updateMany: async ({where, data}: any) => {
+        const selected = reviews.filter(review => where.id.in.includes(review.id) && where.status.in.includes(review.status));
+        selected.forEach(review => Object.assign(review, data));
+        return {count: selected.length};
+      },
+    },
+    workdayNotification: {
+      updateMany: async ({where}: any) => ({
+        count: where.reviewId.in.filter((id: string) => pending.delete(id)).length,
+      }),
+    },
+    $transaction: async (run: any) => run(db),
+  } as unknown as PrismaClient;
+  const args = {from, to, resolvedAt, coverage: {matchingHashes: ['733', '734', '735'],
+    terminalKey: '11085322', amountsKopecks: [200000, 400000], checkedAt: resolvedAt}};
+  assert.deepEqual(await resolveTerminalFiscalReviewsForDay(db, args), {resolved: 0, notificationsCancelled: 0});
+  olderAmount = 150000;
+  assert.deepEqual(await resolveTerminalFiscalReviewsForDay(db, args), {resolved: 2, notificationsCancelled: 2});
+  assert.deepEqual(await resolveTerminalFiscalReviewsForDay(db, args), {resolved: 0, notificationsCancelled: 0});
+  assert.ok(reviews.slice(0, 2).every(review => review.reasonCode === TERMINAL_FISCAL_SETTLED_AMOUNT_COVERED
+    && terminalFiscalReviewHasFinalResolution(review)));
+  assert.deepEqual([...pending], ['unrelated', 'hard-conflict']);
 });

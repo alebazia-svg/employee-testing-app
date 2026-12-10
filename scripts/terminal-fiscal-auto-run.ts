@@ -4,6 +4,8 @@ import { runTerminalFiscalHistoricalDryRun } from '../lib/terminal-fiscal-runner
 import { syncTerminalFiscalEmployeeReviews } from '../lib/terminal-fiscal-employee-review';
 import { loadDailyFiscalReport } from '../lib/terminal-fiscal-daily-report-loader';
 import { resolveTerminalFiscalReviewsForDay, terminalFiscalDayClosureDecision } from '../lib/terminal-fiscal-day-closure';
+import { settledGroupAmounts } from '../lib/terminal-fiscal-cross-day';
+import { technicalHash } from '../lib/terminal-fiscal-sources';
 import { getMoscowDateKey } from '../lib/workday';
 
 async function main() {
@@ -76,6 +78,7 @@ async function main() {
     }
     if (!pendingTick && options.persist && terminalFiscalShouldEvaluateDayClosure(options.mode, period, now)) {
       const day = getMoscowDateKey(period.periodFrom);
+      const checkedAt = new Date();
       const report = await loadDailyFiscalReport(day);
       const decision = terminalFiscalDayClosureDecision({
         configurationComplete: report.configurationComplete,
@@ -92,7 +95,27 @@ async function main() {
           resolvedAt: now,
         })
         : { resolved: 0, notificationsCancelled: 0 };
-      dayClosures.push({ day, ...decision, ...resolution });
+      const coverage = { resolved: 0, notificationsCancelled: 0 };
+      for (const group of report.transactions.filter(row => row.status === 'covered' && row.settledAmountCoverage)) {
+        const outcome = await resolveTerminalFiscalReviewsForDay(prisma, {
+          from: period.periodFrom,
+          to: period.periodTo,
+          resolvedAt: new Date(),
+          coverage: {
+            matchingHashes: group.bank.map(bank => technicalHash(`terminal-fiscal:${bank.key}`)),
+            terminalKey: group.bank[0].key.split('|', 1)[0],
+            amountsKopecks: [...new Set([...settledGroupAmounts(group)].map(Math.abs))],
+            checkedAt,
+          },
+        });
+        coverage.resolved += outcome.resolved;
+        coverage.notificationsCancelled += outcome.notificationsCancelled;
+      }
+      dayClosures.push({
+        day, ...decision,
+        resolved: resolution.resolved + coverage.resolved,
+        notificationsCancelled: resolution.notificationsCancelled + coverage.notificationsCancelled,
+      });
     }
   }
   process.stdout.write(`${JSON.stringify({
