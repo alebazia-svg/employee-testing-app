@@ -6,7 +6,7 @@ import type { ProcurementPaymentEvidence } from './procurement-currency-payment-
 
 export type PaymentAttention = {
   expenses: number | null;
-  suppliers: { decisions: number; preparation: number | null } | null;
+  suppliers: { decisions: number; preparation: number | null; coveragePending?: boolean } | null;
 };
 
 type AttentionPlan = Pick<PreparationPlan, 'id' | 'status' | 'plannedDate' | 'paymentMethod' | 'oneCCashEvidence'> & {

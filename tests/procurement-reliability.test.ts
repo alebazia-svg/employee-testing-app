@@ -56,7 +56,7 @@ test('both calendars reuse one read; changing actual coverage or age disables th
   const {mkdtemp}=await import('node:fs/promises');
   const {tmpdir}=await import('node:os');
   const {join}=await import('node:path');
-  const {readSharedPaymentDisplay,refreshSharedPaymentDisplay,COMPLETE_PAYMENT_REFRESH_MS}=await import('../lib/procurement-shared-payment-display');
+  const {readSharedPaymentDisplay,readSharedPaymentDisplayState,refreshSharedPaymentDisplay,COMPLETE_PAYMENT_REFRESH_MS}=await import('../lib/procurement-shared-payment-display');
   const {fullPaymentRefreshDue}=await import('../lib/procurement-readiness-probe');
   const env={...process.env};t.after(()=>{process.env=env;});delete process.env.DATABASE_URL;
   process.env.PROCUREMENT_PLANNING_CACHE_DIR=await mkdtemp(join(tmpdir(),'shared-procurement-'));
@@ -78,7 +78,11 @@ test('both calendars reuse one read; changing actual coverage or age disables th
   const waiting={id:'pending',status:'PENDING_SOURCE_VERIFICATION',createdAt:now,updatedAt:now,orderRefs:['new'],supplierPartner:'Luxo'};
   const [admin,buyer]=await Promise.all([readSharedPaymentDisplay([],now),readSharedPaymentDisplay([waiting],now)]);
   assert.ok(admin);assert.equal(admin.checkedAt,buyer?.checkedAt);assert.equal(requests,calls);
-  assert.equal(await readSharedPaymentDisplay([{...waiting,status:'APPROVED'}],now),null);
+  const approvedPlans = [{...waiting,status:'APPROVED'}];
+  assert.deepEqual(await readSharedPaymentDisplayState(approvedPlans,now),{snapshot:null,coveragePending:true});
+  assert.equal(await readSharedPaymentDisplay(approvedPlans,now),null);
+  assert.deepEqual(await readSharedPaymentDisplayState(approvedPlans,new Date(now.getTime()+21*60_000)),
+    {snapshot:null,coveragePending:false},'expired source evidence is still unavailable');
   assert.equal(await readSharedPaymentDisplay([],new Date(now.getTime()+21*60_000)),null);
   fail=true;
   await assert.rejects(refreshSharedPaymentDisplay([],new Date(now.getTime()+1000)),/PAYMENT_DISPLAY_INCOMPLETE/);

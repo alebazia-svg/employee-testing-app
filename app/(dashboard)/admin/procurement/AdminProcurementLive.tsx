@@ -1,4 +1,4 @@
-import {readSharedPaymentDisplay} from '@/lib/procurement-shared-payment-display';
+import {readSharedPaymentDisplayState} from '@/lib/procurement-shared-payment-display';
 import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import {calculateDayPreparation} from '@/lib/procurement-day-preparation';
 import { confirmedPayments } from '@/lib/procurement-confirmed-payment';
@@ -41,7 +41,7 @@ export async function AdminProcurementLive({ initialPlans, generation }: { initi
 }
 
 async function readLive(initialPlans: AdminPlans, generation: string) {
-  const shared = await readSharedPaymentDisplay(initialPlans);
+  const { snapshot: shared, coveragePending } = await readSharedPaymentDisplayState(initialPlans);
   const evidenceReadStartedAt = shared ? new Date(shared.checkedAt) : new Date();
   const todayKey = expenseRequestMoscowCalendarDate(new Date());
   const plansQuery = Promise.resolve(initialPlans);
@@ -71,13 +71,13 @@ async function readLive(initialPlans: AdminPlans, generation: string) {
   else if (!ordersSource.complete) warnings.push("неполная выгрузка заказов");
   const requestSource =
     requestsResult.status === "fulfilled" ? requestsResult.value : null;
-  if (!requestSource) warnings.push("расходные кассовые ордера");
-  else if (!requestSource.complete) warnings.push("неполная выгрузка РКО");
+  if (!requestSource && !coveragePending) warnings.push("расходные кассовые ордера");
+  else if (requestSource && !requestSource.complete) warnings.push("неполная выгрузка РКО");
   const requests = requestSource?.rows || [];
   const currencySource = currencyPaymentsResult.status === "fulfilled" ? currencyPaymentsResult.value : null;
-  if (!currencySource) warnings.push("оплаты поставщикам");
-  else if (!currencySource.complete) warnings.push("неполная выгрузка оплат поставщикам");
-  else if (!currencySource.rubPaymentsSupported) warnings.push("для сверки рублёвых оплат требуется обновление API 1С");
+  if (!currencySource && !coveragePending) warnings.push("оплаты поставщикам");
+  else if (currencySource && !currencySource.complete) warnings.push("неполная выгрузка оплат поставщикам");
+  else if (currencySource && !currencySource.rubPaymentsSupported) warnings.push("для сверки рублёвых оплат требуется обновление API 1С");
   const paymentEvidence = matchProcurementPaymentEvidence(
     plans.map((plan) => ({
       id: plan.id,
@@ -274,6 +274,7 @@ async function readLive(initialPlans: AdminPlans, generation: string) {
           sourceCheckedAt={displayComplete && shared ? shared.checkedAt : lastCheckedAt}
           missingOrderRefs={currencySource?.missingOrderRefs}
           sourceWarnings={warnings}
+          paymentCoveragePending={coveragePending}
           unplannedOrderCount={unplannedOrderCount}
           openOrderCount={ordersSource ? scopedOrders.length : null}
           orderPaymentGapTotal={orderPaymentGapTotal}

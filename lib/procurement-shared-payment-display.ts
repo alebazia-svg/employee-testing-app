@@ -57,17 +57,25 @@ function paymentSourceInputs(allPlans: Plan[], now: Date) {
 }
 
 /** For calendars and navigation only. Approval always reads 1C independently. */
-export async function readSharedPaymentDisplay(plans: Plan[], now = new Date()) {
+export async function readSharedPaymentDisplayState(plans: Plan[], now = new Date()) {
   const { legacyIdentity, coverageIdentity } = paymentSourceInputs(plans, now);
   const saved = await readBuyerDisplay<PaymentSources>(scope, 'payment-sources');
   const data = saved?.data;
   const age = data ? now.getTime() - Date.parse(data.checkedAt) : NaN;
-  const covered = data?.coverageIdentity ? data.coverageIdentity === coverageIdentity : data?.identity === legacyIdentity;
   if (!data || !Number.isFinite(age) || age < -60_000 || age > DISPLAY_MAX_AGE_MS
-    || !covered || data.requests?.complete !== true || data.payments?.complete !== true
+    || data.requests?.complete !== true || data.payments?.complete !== true
     || data.payments.rubPaymentsSupported !== true || !Array.isArray(data.requests.rows)
-    || !Array.isArray(data.payments.payments) || !Array.isArray(data.payments.conversions)) return null;
-  return data;
+    || !Array.isArray(data.payments.payments) || !Array.isArray(data.payments.conversions)) {
+    return { snapshot: null, coveragePending: false };
+  }
+  const covered = data.coverageIdentity ? data.coverageIdentity === coverageIdentity : data.identity === legacyIdentity;
+  // Never reuse raw rows across coverage changes: the global matcher must see
+  // all eligible claims before assigning a payment. Keep per-request views instead.
+  return { snapshot: covered ? data : null, coveragePending: !covered };
+}
+
+export async function readSharedPaymentDisplay(plans: Plan[], now = new Date()) {
+  return (await readSharedPaymentDisplayState(plans, now)).snapshot;
 }
 
 /** Only the existing single-instance planning worker runs the full source read. */

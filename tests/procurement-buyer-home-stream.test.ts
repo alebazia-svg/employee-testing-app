@@ -10,6 +10,7 @@ test('actual home publishes cash/planning/delivery without waiting for payment e
   const cache=new Map<string,unknown>();
   const harness={cache,stamp,balance,waitEvidence};
   const modules:Record<string,string>={
+    '@/lib/procurement-shared-payment-display':`export const readSharedPaymentDisplay=async()=>{await harness.waitEvidence;return null;};`,
     '@/lib/procurement-admin-plans':`export const readAdminPlans=async()=>[];export const sameAdminPlanVersions=()=>true;`,
     '@/lib/procurement-buyer-display-cache':`export const readBuyerDisplay=async(scope,bucket)=>harness.cache.get(scope+bucket)||null;export const writeBuyerDisplay=async(scope,bucket,data)=>harness.cache.set(scope+bucket,{data,savedAt:harness.stamp});`,
     './ProcurementCalendarStream':`export const ProcurementCalendarStream=()=>null;export const ProcurementCalendarUpdate=()=>null;`,
@@ -29,6 +30,7 @@ test('actual home publishes cash/planning/delivery without waiting for payment e
     '@/lib/procurement-qr-funding-source':`export const readQrFunding=async()=>null;export const attachQrFunding=()=>{};`,
     '@/lib/procurement-supplier-settlements':`export const fetchSupplierSettlements=async()=>({complete:true,rows:[],checkedAt:harness.stamp});export const summarizeSupplierSettlements=()=>({bySupplier:{Supplier:{debt:1000,advance:0,closingBalance:1000,reviewRequired:false}},debtTotal:1000,unsupportedCurrencyRows:0});`,
   };
+  modules['./procurement-buyer-display-cache'] = modules['@/lib/procurement-buyer-display-cache'];
   const result=await build({entryPoints:['app/(dashboard)/procurement/ProcurementHome.tsx'],bundle:true,write:false,platform:'node',format:'cjs',packages:'external',jsx:'automatic',plugins:[{name:'isolated-sources',setup(b){
     b.onResolve({filter:/.*/},args=>modules[args.path]?{path:args.path,namespace:'fixture'}:args.path==='server-only'?{path:'empty',namespace:'fixture'}:null);
     b.onLoad({filter:/.*/,namespace:'fixture'},args=>({contents:modules[args.path]??'',loader:'tsx'}));
@@ -48,7 +50,9 @@ test('actual home publishes cash/planning/delivery without waiting for payment e
   assert.equal(second.props.initial.usdtBalance.balance,100);
   assert.equal(second.props.initial.supplierDebtTotal,1000);
   assert.equal(second.props.initial.evidenceSourceError,true);
-  assert.equal(second.props.initial.sourceError,'SOURCE_LOADING');
+  assert.equal(second.props.initial.sourceError,'');
+  assert.equal(second.props.initial.planningDisplayAvailable,true);
+  assert.equal(await second.props.children[0].props.children.type(),null);
   assert.equal(second.props.initial.balancesRefreshing,true);
   assert.deepEqual(second.props.initial.initialPlans,[]);
   releaseEvidence();await evidence;
