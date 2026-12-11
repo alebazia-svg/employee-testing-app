@@ -196,11 +196,21 @@ const nextDayKey = (value: string) => {
   return result.toISOString().slice(0, 10);
 };
 
+function formatPaymentCheck(value?: string) {
+  const time = Date.parse(value || '');
+  if (!Number.isFinite(time)) return '';
+  const stamp = new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+  }).format(time);
+  return stamp.replace(', ', ' в ') + ' МСК';
+}
+
 export default function AdminProcurementClient({
   initialPlans, forecastInput, savedForecast, refreshState = 'ready',
   revisionReview, revisionCount = 0, paymentLinks, paymentCardActions, paymentHistoryActions,
   sourceCheckedAt,
   sourceWarnings,
+  paymentCoveragePending = false,
   missingOrderRefs = [],
   unplannedOrderCount,
   openOrderCount,
@@ -228,6 +238,7 @@ export default function AdminProcurementClient({
   revisionReview?: ReactNode; revisionCount?: number; paymentLinks?: ReactNode; paymentCardActions?: Record<string, ReactNode>; paymentHistoryActions?: Record<string, ReactNode>;
   sourceCheckedAt: string;
   sourceWarnings: string[];
+  paymentCoveragePending?: boolean;
   missingOrderRefs?: string[];
   unplannedOrderCount: number | null;
   openOrderCount: number | null;
@@ -316,17 +327,12 @@ export default function AdminProcurementClient({
   const unknownPayments = active.filter(plan => plan.status === 'APPROVED' && plan.evidence.verification === 'unavailable');
   const disputedPayments = active.filter(plan => plan.evidence.paymentReviewReasons?.length);
   const stalePayments = active.some(plan => plan.evidence.verification === 'last-confirmed');
-  const paymentCheckTime = Date.parse(sourceCheckedAt);
-  const paymentCheckStamp = Number.isFinite(paymentCheckTime)
-    ? new Intl.DateTimeFormat('ru-RU', {
-      timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
-    }).format(paymentCheckTime).replace(', ', ' в ') + ' МСК'
-    : null;
+  const paymentCheckStamp = formatPaymentCheck(sourceCheckedAt);
   const showSavedPayments = refreshState !== 'ready' || stalePayments;
   const paymentCheckStatus = !paymentCheckStamp
     ? 'Данные об оплатах ещё не проверены'
     : showSavedPayments
-      ? `Показаны данные на ${paymentCheckStamp}${refreshState === 'error' ? ' · сверка не обновилась' : ''}`
+      ? `Последняя проверка ${paymentCheckStamp}${refreshState === 'error' && !paymentCoveragePending ? ' · сверка не обновилась' : ''}`
       : `Сверено ${paymentCheckStamp}`;
   const paymentTotalsUnavailable = disputedPayments.length > 0 || active.some(plan => plan.evidence.verification === 'last-confirmed' || plan.evidence.verification === 'unavailable');
   const calendarPlans = active.filter((plan) => plan.status === "APPROVED" && !isPaymentFinished(plan) && plan.evidence.verification !== 'unavailable' && !plan.evidence.paymentReviewReasons?.length);
@@ -590,7 +596,7 @@ export default function AdminProcurementClient({
       {!visualPreview?.fundingPlan&&visualPreview?.toolbar}
       {<div className="procurement-calendar-tools">{visualPreview?.rateSummary??<ProcurementCalendarRates admin today={todayKey} plans={plans} references={{USDT:usdtRateReference}}/>}<div className="procurement-calendar-refresh-target" ref={setRefreshTarget}/><div className="procurement-calendar-receipt-target" ref={setRateReceiptTarget}/></div>}
       <div className="pam-toolbar">{tab==='approved'&&!visualPreview?<ProcurementRequisitesBatch plans={plans} today={todayKey}/>:null}{tab==='plan'&&visualPreview?.fundingPlan?visualPreview.toolbar:tab!=="plan"?<label className="pam-search"><Search size={17}/><input type="search" aria-label="Найти поставщика или заказ" placeholder="Поставщик или № заказа" value={searchQuery} onChange={e=>setSearchQuery(e.target.value)}/></label>:null}{!visualPreview?<ProcurementAdminCreate availableUsdt={refreshState==='ready'?usdtRemainder:null} usdtRateReference={usdtRateReference} onCreated={()=>{setTab("pending");router.refresh();}}/>:null}{visualPreview?.fundingPlan&&<ProcurementDataRefresh checkedAt={sourceCheckedAt} label="Снимок" intervalMs={60_000} refreshing={refreshState==='loading'} pauseWhileDialogOpen desktopTarget={refreshTarget}/>}{visualPreview?.receiptControl ?? (!visualPreview || visualPreview.persistedReceipts ? <ProcurementReceipts admin plans={receiptPlans} allPlans={plans} onCounts={setReceiptCounts} onLoadState={setReceiptLoadState} renderEntry={state=><ProcurementCalendarReceiptEntry {...state} target={rateReceiptTarget}/>}/> : null)}</div>
-      {!visualPreview?.fundingPlan&&<ProcurementDataRefresh checkedAt={sourceCheckedAt} label="Сверка оплат" statusText={paymentCheckStatus} intervalMs={60_000} refreshing={refreshState==='loading'} pauseWhileDialogOpen compact/>}
+      {!visualPreview?.fundingPlan&&<ProcurementDataRefresh checkedAt={sourceCheckedAt} label="Сверка оплат" statusText={paymentCheckStatus} intervalMs={60_000} refreshing={refreshState==='loading'} quietWhileRefreshing pauseWhileDialogOpen compact/>}
       {completedCommand&&completedCommand.operation!=='APPROVE'?<p role="status" className="text-sm text-green-800">{procurementCommandLabel(completedCommand)} · {completedCommand.supplierPartner}</p>:null}
       {actionMessage?<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{actionMessage}</p>:null}
       <ProcurementMissingOrderWarning refs={missingOrderRefs} plans={plans} />
@@ -601,7 +607,6 @@ export default function AdminProcurementClient({
         </details>
       ) : null}
 
-      {unknownPayments.length ? <p role="status" className="text-sm text-amber-900">Оплата ещё не проверена: {unknownPayments.map(plan => plan.supplierPartner).join(', ')}. Эти заявки не считаются неоплаченными.</p> : null}
 
       {tab === 'plan' && visualPreview?.fundingPlan}
       {tab === 'plan' && !visualPreview?.fundingPlan && (forecast.funding
@@ -677,7 +682,7 @@ export default function AdminProcurementClient({
  }
  const remainder = paymentListRemainder(plan);
  return {id:plan.id,name:plan.supplierPartner,amount:remainder?.replace(/^Доплатить /,'')||amountLabel(plan),amountCaption:remainder?'Доплатить':undefined,amountSecondary:amountBudgetLabel(plan, Boolean(remainder)),rateLabel:procurementListRate(plan),meta:day?date(day):'Дата уточняется',dateLabel:day?date(day):'Дата уточняется',basis:orderLabel(plan),method:methodLabel(plan),priority:!stage(plan)&&sortDay<todayKey?'overdue' as const:day===todayKey?'today' as const:'later' as const,search:plan.orderNumbers.join(' '),group:stage(plan)?'Оплаты по QR':!day?'Дата уточняется':day<todayKey?'Просрочено':day===todayKey?'Сегодня':day===nextDayKey(todayKey)?'Завтра':'Далее',warning:approvalLabel(plan)|| (plan.evidence.paymentAmountNeedsConfirmation?'Проверьте найденную оплату':plan.evidence.state==='MISMATCH'?'Расхождение с 1С':stage(plan)||paymentScheduleLabel(plan)||(['PARTIALLY_ISSUED','PARTIALLY_PAID_BY_ONE_C'].includes(plan.evidence.state)?'Частично оплачено':plan.evidence.state==='NO_EVIDENCE'&&plan.evidence.verification==='current'&&refreshState==='ready'&&day&&day>=todayKey&&!plan.evidence.collection?'Деньги будут готовы':undefined))};
- })} empty={disputedPayments.length ? "Проверьте расходники ниже, прежде чем планировать оплату." : unknownPayments.length ? "Показаны сохранённые заявки. Сверка оплат не обновилась." : "Оплат в ожидании нет."} renderDetail={id=>{
+ })} empty={disputedPayments.length ? "Проверьте расходники ниже, прежде чем планировать оплату." : "Оплат в ожидании нет."} renderDetail={id=>{
           const unverified = unknownPayments.find(p => p.id === id);
           if (unverified) return <article className="procurement-detail procurement-approved-detail">
             <div className="sm:col-span-4">
@@ -697,7 +702,7 @@ export default function AdminProcurementClient({
           const needsCheck = !!paymentCardActions?.[id] || plan.evidence.paymentAmountNeedsConfirmation || plan.evidence.state === "MISMATCH" || ["PARTIALLY_ISSUED", "PARTIALLY_PAID_BY_ONE_C"].includes(plan.evidence.state);
           return (<><div className="procurement-payment-deadline" data-priority={priority}>
             <div className="flex items-center gap-2">{priority === "overdue" ? <AlertTriangle className="h-5 w-5 shrink-0"/> : <CalendarDays className="h-5 w-5 shrink-0"/>}<strong>{stage(plan)||paymentScheduleLabel(plan)|| (paymentCardActions?.[id] ? 'Сверка расходника' : priority === "overdue" ? "Срок оплаты прошёл" : priority === "today" ? "Оплата сегодня" : priority === "tomorrow" ? "Оплата завтра" : "Предстоящая оплата")}</strong></div>
-            <p>{stage(plan)?stage(plan)==='Ожидает чека'?'Деньги переданы в подотчёт. После оплаты Астемир добавит чек.':'Чек добавлен. Оформите оплату поставщику в 1С.':<>{deferred?paymentScheduleDetail(plan):date(plan.plannedDate)} · {refreshState!=='ready' ? "Сверка оплаты не обновилась" : plan.evidence.collection ? "Выдача из кассы назначена" : needsCheck ? "Проверьте найденную оплату и остаток" : deferred ? (deferred.comment||'Согласование сохраняется') : priority === "overdue" ? "Проверьте оплату — срок уже прошёл" : priority === "today" ? "Подготовьте деньги к оплате сегодня" : priority === "tomorrow" ? "Подготовьте деньги заранее" : "Подготовьте деньги к указанной дате"}</>}</p>
+            <p>{stage(plan)?stage(plan)==='Ожидает чека'?'Деньги переданы в подотчёт. После оплаты Астемир добавит чек.':'Чек добавлен. Оформите оплату поставщику в 1С.':<>{deferred?paymentScheduleDetail(plan):date(plan.plannedDate)} · {plan.evidence.verification==='last-confirmed' ? "Последняя проверка " + formatPaymentCheck(plan.evidence.verifiedAt) : plan.evidence.collection ? "Выдача из кассы назначена" : needsCheck ? "Проверьте найденную оплату и остаток" : deferred ? (deferred.comment||'Согласование сохраняется') : priority === "overdue" ? "Проверьте оплату — срок уже прошёл" : priority === "today" ? "Подготовьте деньги к оплате сегодня" : priority === "tomorrow" ? "Подготовьте деньги заранее" : "Подготовьте деньги к указанной дате"}</>}</p>
             {deferred?<p>В заявке: подготовить к {date(plan.plannedDate)}</p>:null}
             <ProcurementQrTransferDetails funding={plan.evidence?.qrFunding} plannedAmount={Number(plan.plannedAmount)}/>
             {plan.evidence.qrFunding?.lastConfirmed?<p>Перемещение: последняя проверка {new Date(plan.evidence.qrFunding.checkedAt).toLocaleString('ru-RU')}. Обновление пока не подтверждено.</p>:null}

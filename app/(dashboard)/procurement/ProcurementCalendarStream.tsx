@@ -16,8 +16,8 @@ export function ProcurementCalendarStream({initial,generation,children}:{initial
     return()=>clearTimeout(timer);
   },[generation]);
   const same=result?.generation===generation;
-  const settled=same&&result.done.planning&&result.done.evidence;
-  return <Updates.Provider value={publish}><Calendar {...initial} {...(same?result.patch:{})} sourceRefreshing={!settled}/>{children}</Updates.Provider>;
+  const planningReady=initial.planningDisplayAvailable||(same&&result.done.planning);
+  return <Updates.Provider value={publish}><Calendar {...initial} {...(same?result.patch:{})} sourceRefreshing={!planningReady}/>{children}</Updates.Provider>;
 }
 export function ProcurementCalendarUpdate({generation,part,data}:Update){
   const publish=useContext(Updates);

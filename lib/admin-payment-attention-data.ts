@@ -1,4 +1,4 @@
-import {readSharedPaymentDisplay} from './procurement-shared-payment-display';
+import {readSharedPaymentDisplayState} from './procurement-shared-payment-display';
 import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import 'server-only';
 import { prisma } from './prisma';
@@ -54,8 +54,8 @@ async function readSupplierAttention(now: Date, today: string) {
   });
   if (!due.length) return { decisions: savedDecisions, preparation: 0 };
 
-  const shared = await readSharedPaymentDisplay(rows, now);
-  if (!shared) return { decisions: savedDecisions, preparation: null };
+  const { snapshot: shared, coveragePending } = await readSharedPaymentDisplayState(rows, now);
+  if (!shared) return { decisions: savedDecisions, preparation: null, coveragePending };
   const hasWallet = plans.some(plan => plan.paymentMethod === 'USDT' && plan.fundingSource !== 'CASH_EXCHANGE');
   const [qrFunding, balances, receipts] = await Promise.allSettled([
     readQrFunding(plans, today),

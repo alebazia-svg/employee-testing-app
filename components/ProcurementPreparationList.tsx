@@ -31,7 +31,7 @@ export function ProcurementPreparationList({preparation,items,dailyRateCurrencie
       const sameCheck=checkedAt.getTime()===Date.parse(sharedPreparationCheckedAt||'');
       prepareAmount=money(saved.preparation.amount);
       if(!sameCheck) prepareAmount+=` · проверено ${checkedAt.toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`;
-    }else prepareAmount='Нет свежей сверки';
+    }else prepareAmount='—';
     ordered.push({...item,group:dayLabel(item.group,r?.day),prepareAmount});
    }
 
@@ -55,6 +55,6 @@ export function ProcurementPreparationList({preparation,items,dailyRateCurrencie
   }
  }
  return <ProcurementAdminList {...props} groupedDates showPreparation items={ordered} renderGroupAccessory={group=>{const item=ordered.find(p=>p.group===group);const day=item?preparation.get(item.id)?.day:null;const currencies=day?dailyRateCurrencies?.get(day):undefined;return day&&currencies?.length?<ProcurementDailyRates day={day} admin currencies={currencies}/>:null;}} renderAfterItem={id=>{
-  return !props.searchQuery?.trim()?totals.get(id)?.map(total=><div key={total.label} className="procurement-prepare-total"><strong>{total.label}</strong><strong>{total.amount===null?'Нет свежей сверки':(total.estimated?'≈ ':'')+money(total.amount)}</strong></div>):null;
+  return !props.searchQuery?.trim()?totals.get(id)?.map(total=><div key={total.label} className="procurement-prepare-total"><strong>{total.label}</strong><strong>{total.amount===null?'Расчёт недоступен':(total.estimated?'≈ ':'')+money(total.amount)}</strong></div>):null;
  }}/>;
 }

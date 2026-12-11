@@ -14,6 +14,7 @@ export function ProcurementDataRefresh({
   label = 'Данные из 1С',
   intervalMs = refreshIntervalMs,
   refreshing = false,
+  quietWhileRefreshing = false,
   pauseWhileDialogOpen = false,
   compact = false,
   mobileSummary = false,
@@ -25,6 +26,7 @@ export function ProcurementDataRefresh({
   label?: string;
   intervalMs?: number;
   refreshing?: boolean;
+  quietWhileRefreshing?: boolean;
   pauseWhileDialogOpen?: boolean;
   compact?: boolean;
   mobileSummary?: boolean;
@@ -75,7 +77,7 @@ export function ProcurementDataRefresh({
         : 'admin-material-control procurement-data-refresh inline-flex min-h-9 self-start items-center gap-2 rounded-xl bg-white px-3 py-2 text-left text-xs font-semibold text-slate-500 transition hover:text-slate-800 disabled:cursor-wait disabled:opacity-70 sm:self-auto'}
       title={checkedAt ? `${label}. Данные на ${new Date(checkedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} МСК. Обновить список` : 'Обновить список'}
     >
-      <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isPending || refreshing ? 'animate-spin' : ''}`} />
+      <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isPending || (refreshing && !quietWhileRefreshing) ? 'animate-spin' : ''}`} />
       {statusText ? <span aria-live="polite">{statusText}</span> : inToolbar?<span>{isPending||refreshing?'Обновляем 1С…':unavailable?'1С · недоступно':(label.startsWith('Последняя')?'1С · последняя сверка ':'1С · ')+shortStamp}</span>:<>
       <span className={mobileSummary ? 'hidden sm:inline' : undefined}>
         {label}: {checkedAt ? new Date(checkedAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', ...(compact ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' } as const : {}) }) : 'данные недоступны'}

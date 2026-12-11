@@ -1,3 +1,4 @@
+import { savedRequestContext } from '@/lib/procurement-request-context';
 import {readSharedPaymentDisplay} from '@/lib/procurement-shared-payment-display';
 import { paymentDisplayStatus } from '@/lib/procurement-pending-verification';
 import {Suspense} from 'react';
@@ -46,12 +47,15 @@ export async function ProcurementHome({user, readOnly = false}: {user: Procureme
   initial.draftStorageKey=readOnly?undefined:`procurement:${user.id}:${user.id}`;
   const startedAt=Date.now();
   const [savedPlanning,savedBalances,savedDelivery]=await Promise.all([
-    readBuyerDisplay<PlanningDisplay>(scope,'planning'),readBuyerDisplay<BalanceDisplay>(scope,'balances'),
+    savedRequestContext(user),readBuyerDisplay<BalanceDisplay>(scope,'balances'),
     deliveryUserAllowed(user)?readBuyerDisplay<DeliveryCashSnapshot>(scope,'delivery'):null,
   ]);
-  if(savedPlanning && Array.isArray(savedPlanning.data.initialOrders) && savedPlanning.data.supplierBalances && typeof savedPlanning.data.supplierDebtTotal==='number') {
-    const {initialOrders,supplierBalances,supplierDebtTotal,checkedAt}=savedPlanning.data;
-    Object.assign(initial,{initialOrders,supplierBalances,supplierDebtTotal,checkedAt,planningDisplayAvailable:true,planningDisplayAt:checkedAt});
+  if (savedPlanning) {
+    const current = Date.now() - Date.parse(savedPlanning.checkedAt) < 15 * 60_000;
+    Object.assign(initial, savedPlanning, {
+      planningDisplayAvailable: true, planningDisplayAt: savedPlanning.checkedAt,
+      sourceError: current ? '' : 'SOURCE_UNAVAILABLE', supplierDebtError: !current,
+    });
   }
   if(savedBalances && [savedBalances.data.usdtBalance,savedBalances.data.accountableBalance].every(b=>b&&Number.isFinite(b.balance)&&Number.isFinite(Date.parse(b.checkedAt)))) {
     const {usdtBalance,accountableBalance}=savedBalances.data;
@@ -64,11 +68,7 @@ export async function ProcurementHome({user, readOnly = false}: {user: Procureme
     </ProcurementDeliveryCash>;
   }
   async function Planning() {
-    if (initial.planningDisplayAvailable) {
-      const current = Date.now() - Date.parse(initial.planningDisplayAt || '') < 15 * 60_000;
-      return <ProcurementCalendarUpdate generation={generation} part="planning"
-        data={{sourceError:current?'':'SOURCE_UNAVAILABLE',supplierDebtError:!current}}/>;
-    }
+    if (savedPlanning) return null;
     try {
       const manager=user.oneCManagerName?.trim()||user.name;
       const [source,settlements,names]=await Promise.all([fetchRequestOrderCatalogue(),fetchSupplierSettlements(),fetchManagerSupplierNames(manager)]);

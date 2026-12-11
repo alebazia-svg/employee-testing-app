@@ -315,7 +315,7 @@ export default function ProcurementPaymentCalendarClient({
   };
   const paymentCommandPending = (plan:Plan) => isPaymentCommandPending(paymentCommandFor(plan));
   const paymentDisplayAt = initialPlans.flatMap(plan=>plan.evidence?.verifiedAt?[plan.evidence.verifiedAt]:[]).sort()[0];
-  const buyerSourceSummary = sourceError || supplierDebtError || evidenceSourceError || sourceRefreshing
+  const buyerSourceSummary = sourceError || supplierDebtError || sourceRefreshing || evidenceSourceError || initialPlans.some(plan => plan.evidence?.verification === 'last-confirmed')
     ? planningDisplayAt || paymentDisplayAt ? 'Данные последней проверки' : 'Данные 1С ещё не проверены'
     : 'Данные 1С проверены';
 
@@ -731,20 +731,18 @@ export default function ProcurementPaymentCalendarClient({
             <div><dt>Оплаты</dt><dd>{paymentDisplayAt?displayCheckedAt(paymentDisplayAt)+' МСК':'Ещё не проверены'}</dd></div>
           </dl>
           <div className="procurement-source-status-description">
-            {sourceRefreshing?<p>Портал загружает результаты проверки.</p>:null}
+            {sourceRefreshing?<p>Загружаем список поставщиков.</p>:null}
             {!sourceRefreshing&&sourceError?<p>Список поставщиков из 1С пока не обновился.{planningDisplayAvailable&&!plansSourceError?' Можно подать заявку по сохранённому поставщику.':''}</p>:null}
             {!sourceRefreshing&&supplierDebtError?<p>Долги поставщикам пока не удалось обновить.</p>:null}
-            {!sourceRefreshing&&evidenceSourceError?<p>Проверка оплат повторится автоматически.</p>:null}
           </div>
           <ProcurementDataRefresh checkedAt={checkedAt} label="Заказы 1С" statusText="Обновить список" compact refreshing={sourceRefreshing} pauseWhileDialogOpen />
         </div>
       </details>
       {plansSourceError ? <Notice title="Заявки сейчас недоступны" text="Обновите список. До загрузки действующих заявок нельзя создать новую." /> : null}
-      {unknownPayments.length ? <section className="rounded-xl border border-stone-200 bg-white p-3">
-        <h2 className="text-sm font-semibold">Сохранённые заявки · оплата ещё не проверена</h2>
-        <p className="mt-1 text-xs text-slate-600">Пока сверка не завершена, эти заявки не считаются неоплаченными.</p>
+      {paymentView === 'current' && unknownPayments.length ? <section className="rounded-xl border border-stone-200 bg-white p-3">
+        <h2 className="text-sm font-semibold">Сохранённые заявки</h2>
         <div className="mt-2 divide-y divide-stone-100">{unknownPayments.map(plan=><div key={plan.id} className="flex items-center justify-between gap-3 py-2">
-          <span className="text-sm font-semibold">{plan.supplierPartner}<span className="ml-2 text-xs font-normal text-slate-500">{plan.orderNumbers.length?'Заказ '+plan.orderNumbers.join(', '):supplierOnlyPaymentLabel(plan)}</span></span>
+          <span className="text-sm font-semibold">{plan.supplierPartner}<span className="ml-2 text-xs font-normal text-slate-500">{plan.orderNumbers.length?'Заказ '+plan.orderNumbers.join(', '):supplierOnlyPaymentLabel(plan)}</span>{!plan.evidence?.paymentReviewReasons?.length ? <span className="block text-xs font-normal text-slate-600">Согласовано · ожидает сверки</span> : null}</span>
           {plan.evidence?.paymentReviewReasons?.length ? <span className="text-xs text-amber-800">Проверка расходника</span> : <button type="button" className="pam-button shrink-0" disabled={editingBlocked||paymentCommandPending(plan)||!!plan.revision} onClick={()=>editPlan(plan)} aria-label={`Изменить оплату ${plan.supplierPartner}`}>Изменить</button>}
         </div>)}</div>
       </section> : null}
@@ -908,12 +906,12 @@ export default function ProcurementPaymentCalendarClient({
                 </div>
               </div>
             ))
-          ) : (
+          ) : unknownPayments.length ? null : (
             <div className="rounded-2xl bg-slate-50 p-5 text-center">
               <CalendarDays className="mx-auto h-6 w-6 text-slate-400" />
-              <p className="mt-2 font-black text-slate-700">{plansSourceError ? 'Не удалось загрузить заявки' : unknownPayments.length ? 'Оплаты ещё не проверены' : basisPreview ? 'Заявки не загружены в просмотр' : paidPlans.length ? "Текущих оплат нет" : "Заявок пока нет"}</p>
+              <p className="mt-2 font-black text-slate-700">{plansSourceError ? 'Не удалось загрузить заявки' : basisPreview ? 'Заявки не загружены в просмотр' : paidPlans.length ? "Текущих оплат нет" : "Заявок пока нет"}</p>
               <p className="mt-1 text-sm text-slate-500">
-                {evidenceSourceError ? 'Статусы обновятся автоматически после восстановления связи с 1С.' : planningBlocked ? 'Обновите данные, чтобы продолжить.' : paidPlans.length ? 'Оплаченные заявки — во вкладке «История оплат».' : "Нажмите «Добавить оплату», чтобы создать заявку."}
+                {planningBlocked ? 'Обновите данные, чтобы продолжить.' : paidPlans.length ? 'Оплаченные заявки — во вкладке «История оплат».' : "Нажмите «Добавить оплату», чтобы создать заявку."}
               </p>
             </div>
           )}
