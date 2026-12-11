@@ -23,7 +23,7 @@ export function isTimurOctoberPersonalPosting(row: LedgerMovement) {
 
 type NovemberPostingKind = 'monthly' | 'workdays' | 'first-payout';
 const novemberDocumentRef = 'bebd4408-ed7b-11f1-95c2-002590803daf'; // № 00OF-000130
-const novemberDocumentLines = new Map<string, [string, number, NovemberPostingKind]>([
+const novemberDocumentLines = new Map<string, [string, number | readonly number[], NovemberPostingKind]>([
   ['2', ['0ae3c1ac-6d4e-11f1-81d1-002590803daf', 11400, 'workdays']], // Костеренко Магомед
   ['3', ['410fc6a4-ccc5-11ea-8232-0025901e48ee', 50000, 'monthly']], // Атабиева Марианна
   ['4', ['830a355a-aeab-11df-8fe6-00241d5a8bc3', 10000, 'monthly']], // Улубиев Марат
@@ -33,7 +33,7 @@ const novemberDocumentLines = new Map<string, [string, number, NovemberPostingKi
   ['8', ['c1e71024-7e62-11f0-a242-002590803daf', 30000, 'monthly']], // Жамбекова Саида
   ['9', ['0fae75a8-b8d2-11ed-a2b7-0025901e48ee', 100000, 'monthly']], // Тохов Астемир
   ['10', ['13300392-e2e6-11e1-a47e-0025901e48ef', 100000, 'monthly']], // Кештова Бэла
-  ['11', ['420e990c-201d-11ef-ac00-002590803daf', 10800, 'workdays']], // Чеченова Милана
+  ['11', ['420e990c-201d-11ef-ac00-002590803daf', [10200, 10800], 'workdays']], // Чеченова Милана, включая прежнюю сумму в сохранённых сверках
   ['12', ['b46dff11-4e74-11eb-ad6f-0025901e48ee', 116000, 'monthly']], // Хурзокова Лиана
   ['13', ['b1f3de63-a3cd-11e9-b160-0025901e48ee', 15000, 'monthly']], // Даудова Татьяна
   ['14', ['204b11ea-9849-11ef-b77d-002590803daf', 90000, 'monthly']], // Абшаева Зухра
@@ -44,7 +44,10 @@ function novemberDocumentPosting(row: LedgerMovement): NovemberPostingKind | und
     || row.kind !== 'asset_liability_movement' || row.organizationRef !== '1c2d6c5c-251f-11ec-ac9f-0025901e48ee'
     || !/^ноябрь$/iu.test(row.comment.trim())) return;
   const entry = novemberDocumentLines.get(row.key.slice(novemberDocumentRef.length + 1));
-  if (entry && entry[0] === row.employeeRef && entry[1] * 100 === row.amountMinor) return entry[2];
+  if (!entry || entry[0] !== row.employeeRef) return;
+  const [, amount, kind] = entry;
+  const allowedAmounts = typeof amount === 'number' ? [amount] : amount;
+  if (allowedAmounts.some(value => value * 100 === row.amountMinor)) return kind;
 }
 
 export function isNovemberDocumentMonthlyPosting(row: LedgerMovement) {

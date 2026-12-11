@@ -65,12 +65,21 @@ test('the same November document has full salaries and workdays that require a s
     kind: 'asset_liability_movement', comment: 'ноябрь\n\n' };
   const marat = { ...movement, employeeRef: '830a355a-aeab-11df-8fe6-00241d5a8bc3', key: 'bebd4408-ed7b-11f1-95c2-002590803daf:4', amountMinor: 1000000 };
   const zalina = { ...movement, employeeRef: '55161477-dada-11ea-971d-0025901e48ee', key: 'bebd4408-ed7b-11f1-95c2-002590803daf:7', amountMinor: 1050000 };
+  const milana = { ...movement, employeeRef: '420e990c-201d-11ef-ac00-002590803daf',
+    key: 'bebd4408-ed7b-11f1-95c2-002590803daf:11', amountMinor: 1020000 };
   const commissions = { ...zalina, key: 'second:1', date: '2026-12-16', amountMinor: 10650000, comment: 'Проценты за ноябрь' };
-  const ledger = { ...parse(fixture()), dateFrom: '2026-11-01', dateTo: '2026-12-17', allocationEvidence: { opening: [], movements: [marat, zalina] } };
+  const ledger = { ...parse(fixture()), dateFrom: '2026-11-01', dateTo: '2026-12-17', allocationEvidence: { opening: [], movements: [marat, zalina, milana] } };
   assert.equal(payrollPostedAccrual(ledger, marat.employeeRef, '2026-11'), 10000);
   assert.equal(payrollPostedAccrual(ledger, marat.employeeRef, '2026-10'), null);
   assert.equal(isFullSalaryLedgerPosting(marat), true);
   assert.equal(isFullSalaryLedgerPosting(zalina), false);
+  assert.equal(payrollLedgerAccrualPeriod(milana), '2026-11');
+  assert.equal(isFullSalaryLedgerPosting(milana), false);
+  assert.deepEqual(payrollPostedComponents(ledger, [milana.employeeRef], '2026-11')?.single,
+    { kind: 'workdays', date: movement.date, amountMinor: 1020000 });
+  assert.equal(payrollLedgerAccrualPeriod({ ...milana, amountMinor: 1080000 }), '2026-11');
+  assert.equal(payrollLedgerAccrualPeriod({ ...milana, amountMinor: 1019900 }), null);
+  assert.equal(payrollLedgerAccrualPeriod({ ...milana, employeeRef: zalina.employeeRef }), null);
   assert.deepEqual(payrollPostedComponents(ledger, [zalina.employeeRef], '2026-11')?.single, { kind: 'workdays', date: movement.date, amountMinor: 1050000 });
   ledger.allocationEvidence.movements.push(commissions);
   assert.equal(payrollPostedComponents(ledger, [zalina.employeeRef], '2026-11')?.amountMinor, 11700000);
